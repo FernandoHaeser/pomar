@@ -4,23 +4,24 @@ mod apps;
 mod appbar;
 mod autohide;
 mod config;
+mod glass;
 mod icons;
 mod launch;
 mod log;
 mod menu;
 mod placement;
 mod running;
-mod shelf;
 mod state;
 
 use appbar::Appbar;
 use autohide::AutoHide;
-use config::DockSettings;
+use config::{Config, DockSettings, GlassSettings};
 use placement::Geometry;
 use state::{Shared, UserEvent};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
+use glass::{GlassWindow, Shape};
 use tao::dpi::PhysicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -65,6 +66,22 @@ fn cli_config_arg() -> Option<String> {
     None
 }
 
+fn cli_flag_value(name: &str) -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == name {
+            return args.next();
+        }
+    }
+    None
+}
+
+fn cli_has(name: &str) -> bool {
+    std::env::args().skip(1).any(|arg| arg == name)
+}
+
+const GLASS_PAD: f64 = 28.0;
+
 struct Layout {
     css_width: f64,
 }
@@ -75,6 +92,24 @@ fn main() {
         log::write(&format!("could not create default config: {e}"));
     }
     let initial = config::load(&config_path).unwrap_or_default();
+
+    let monitor_at_start = placement::primary_monitor();
+    let backdrop = cli_flag_value("--backdrop").and_then(|path| {
+        glass::load_backdrop(
+            &path,
+            (monitor_at_start.full.left, monitor_at_start.full.top),
+            (
+                monitor_at_start.full.right - monitor_at_start.full.left,
+                monitor_at_start.full.bottom - monitor_at_start.full.top,
+            ),
+        )
+    });
+    glass::init_debug(glass::DebugOptions {
+        capturable: cli_has("--capturable"),
+        backdrop: backdrop.map(Arc::new),
+        dump_dir: cli_flag_value("--dump-glass").map(std::path::PathBuf::from),
+        stats: cli_has("--stats"),
+    });
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -95,6 +130,7 @@ fn main() {
     let face_handle = window.hwnd();
     unsafe {
         let hwnd = HWND(face_handle as *mut c_void);
+        glass::exclude_from_capture(hwnd);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let extra = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra);
@@ -129,7 +165,16 @@ fn main() {
         .build(&window)
         .expect("webview");
 
-    let shelf = shelf::Shelf::create().expect("shelf window");
+    let mode_proxy = proxy.clone();
+    let shelf = GlassWindow::create(
+        "dock",
+        initial.glass.clone(),
+        Shape { radius: 22.0, pad: GLASS_PAD as i32, tint_strength: 0.85 },
+        move |dark| {
+            let _ = mode_proxy.send_event(UserEvent::GlassMode(dark));
+        },
+    )
+    .expect("glass window");
     let shelf_handle = shelf.hwnd;
 
     let shared = Arc::new(Shared::default());
@@ -138,12 +183,14 @@ fn main() {
     let geometry = Arc::new(Mutex::new(Geometry::default()));
     let offset = Arc::new(AtomicI32::new(0));
     let mut settings: DockSettings = initial.dock.clone();
+    let mut glass_settings: GlassSettings = initial.glass.clone();
     let mut layout = Layout { css_width: 0.0 };
     let mut appbar = Appbar::new(shelf.handle());
     let mut autohide: Option<AutoHide> = None;
     let mut last_region: (i32, i32) = (0, 0);
 
     let relayout = move |settings: &DockSettings,
+                    glass_settings: &GlassSettings,
                     layout: &Layout,
                     appbar: &mut Appbar,
                     autohide: &mut Option<AutoHide>,
@@ -169,12 +216,11 @@ fn main() {
             monitor.work.bottom - margin
         };
 
-        let computed = placement::compute(&monitor, bottom_edge, shelf_width, shelf_height, headroom, side);
+        let computed = placement::compute(&monitor, bottom_edge, shelf_width, shelf_height, headroom, side, px(GLASS_PAD));
         *geometry.lock().unwrap() = computed;
-        if *last_region != (shelf_width, shelf_height) {
-            shelf.set_round_region(shelf_width, shelf_height, px(22.0));
-            *last_region = (shelf_width, shelf_height);
-        }
+        shelf.set_settings(glass_settings.clone());
+        shelf.set_shape(Shape { radius: px(22.0) as f32, pad: px(GLASS_PAD), tint_strength: 0.85 });
+        *last_region = (shelf_width, shelf_height);
 
         if settings.auto_hide {
             if autohide.is_none() {
@@ -185,6 +231,7 @@ fn main() {
             offset.store(0, Ordering::Relaxed);
         }
         placement::apply(face_handle, shelf_handle, &computed, offset.load(Ordering::Relaxed));
+        shelf.nudge();
     };
 
     let config_dir = config_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -203,14 +250,19 @@ fn main() {
                     let _ = webview.evaluate_script(&format!("window.pomar && window.pomar.update({json})"));
                 }
             }
-            Event::UserEvent(UserEvent::Settings(new_settings)) => {
+            Event::UserEvent(UserEvent::GlassMode(dark)) => {
+                let mode = if dark { "dark" } else { "light" };
+                let _ = webview.evaluate_script(&format!("window.pomar && window.pomar.setMode('{mode}')"));
+            }
+            Event::UserEvent(UserEvent::Settings(new_settings, new_glass)) => {
                 settings = new_settings;
-                relayout(&settings, &layout, &mut appbar, &mut autohide, &mut last_region, scale);
+                glass_settings = new_glass;
+                relayout(&settings, &glass_settings, &layout, &mut appbar, &mut autohide, &mut last_region, scale);
             }
             Event::UserEvent(UserEvent::Layout(width)) => {
                 if (width - layout.css_width).abs() > 0.5 {
                     layout.css_width = width;
-                    relayout(&settings, &layout, &mut appbar, &mut autohide, &mut last_region, scale);
+                    relayout(&settings, &glass_settings, &layout, &mut appbar, &mut autohide, &mut last_region, scale);
                 }
             }
             Event::UserEvent(UserEvent::Activate(id)) => {

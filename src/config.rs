@@ -10,7 +10,6 @@ pub struct DockSettings {
     pub bottom_margin: u32,
     pub reserve_work_area: bool,
     pub auto_hide: bool,
-    pub tint: String,
 }
 
 impl Default for DockSettings {
@@ -22,7 +21,6 @@ impl Default for DockSettings {
             bottom_margin: 8,
             reserve_work_area: true,
             auto_hide: false,
-            tint: "#1c1c1e73".into(),
         }
     }
 }
@@ -34,10 +32,6 @@ impl DockSettings {
         self.magnify_radius = self.magnify_radius.clamp(40.0, 400.0);
         self.bottom_margin = self.bottom_margin.min(200);
         self
-    }
-
-    pub fn tint_rgba(&self) -> (u8, u8, u8, u8) {
-        parse_tint(&self.tint).unwrap_or((0x1c, 0x1c, 0x1e, 0x73))
     }
 
     pub fn shelf_height(&self) -> u32 {
@@ -54,6 +48,60 @@ impl DockSettings {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct GlassSettings {
+    pub quality: String,
+    pub intensity: f32,
+    pub blur: f32,
+    pub mode: String,
+    pub frame_budget_ms: f32,
+}
+
+impl Default for GlassSettings {
+    fn default() -> Self {
+        Self { quality: "auto".into(), intensity: 1.0, blur: 14.0, mode: "auto".into(), frame_budget_ms: 12.0 }
+    }
+}
+
+impl GlassSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.intensity = self.intensity.clamp(0.0, 1.5);
+        self.blur = self.blur.clamp(0.0, 40.0);
+        self.frame_budget_ms = self.frame_budget_ms.clamp(2.0, 50.0);
+        if !["auto", "high", "balanced", "simple", "flat"].contains(&self.quality.as_str()) {
+            self.quality = "auto".into();
+        }
+        if !["auto", "light", "dark"].contains(&self.mode.as_str()) {
+            self.mode = "auto".into();
+        }
+        self
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct BarSettings {
+    pub enabled: bool,
+    pub height: u32,
+    pub reserve_work_area: bool,
+    pub auto_hide: bool,
+    pub show_battery_percent: bool,
+}
+
+impl Default for BarSettings {
+    fn default() -> Self {
+        Self { enabled: true, height: 30, reserve_work_area: true, auto_hide: false, show_battery_percent: true }
+    }
+}
+
+impl BarSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.height = self.height.clamp(24, 48);
+        self
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct AppEntry {
     pub name: Option<String>,
     pub path: String,
@@ -65,6 +113,8 @@ pub struct AppEntry {
 #[serde(default)]
 pub struct Config {
     pub dock: DockSettings,
+    pub glass: GlassSettings,
+    pub bar: BarSettings,
     pub pinned_folder: Option<String>,
     pub apps: Vec<AppEntry>,
     pub show_running_unpinned: bool,
@@ -74,6 +124,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             dock: DockSettings::default(),
+            glass: GlassSettings::default(),
+            bar: BarSettings::default(),
             pinned_folder: Some("%APPDATA%\\Pomar\\Pinned".into()),
             apps: vec![
                 entry("File Explorer", "%WINDIR%\\explorer.exe"),
@@ -94,16 +146,6 @@ fn entry(name: &str, path: &str) -> AppEntry {
         path: path.into(),
         args: None,
     }
-}
-
-pub fn parse_tint(text: &str) -> Option<(u8, u8, u8, u8)> {
-    let hex = text.strip_prefix('#')?;
-    if hex.len() != 6 && hex.len() != 8 {
-        return None;
-    }
-    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
-    let alpha = if hex.len() == 8 { byte(6)? } else { 0xff };
-    Some((byte(0)?, byte(2)?, byte(4)?, alpha))
 }
 
 pub fn expand_env(text: &str) -> String {
@@ -159,20 +201,14 @@ pub fn load(path: &Path) -> Result<Config, String> {
     let mut config: Config =
         serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
     config.dock = config.dock.sanitized();
+    config.glass = config.glass.sanitized();
+    config.bar = config.bar.sanitized();
     Ok(config)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tint_parses_with_and_without_alpha() {
-        assert_eq!(parse_tint("#1c1c1ecc"), Some((0x1c, 0x1c, 0x1e, 0xcc)));
-        assert_eq!(parse_tint("#ffffff"), Some((255, 255, 255, 255)));
-        assert_eq!(parse_tint("1c1c1e"), None);
-        assert_eq!(parse_tint("#12345"), None);
-    }
 
     #[test]
     fn env_vars_expand_and_unknown_stay() {
@@ -188,6 +224,20 @@ mod tests {
         assert_eq!(config.dock.icon_size, 64);
         assert_eq!(config.dock.max_scale, 1.5);
         assert!(config.show_running_unpinned);
+    }
+
+    #[test]
+    fn glass_settings_reject_unknown_values() {
+        let glass = GlassSettings { quality: "ultra".into(), mode: "x".into(), intensity: 9.0, ..Default::default() }.sanitized();
+        assert_eq!(glass.quality, "auto");
+        assert_eq!(glass.mode, "auto");
+        assert_eq!(glass.intensity, 1.5);
+    }
+
+    #[test]
+    fn bar_height_is_clamped() {
+        assert_eq!(BarSettings { height: 2, ..Default::default() }.sanitized().height, 24);
+        assert_eq!(BarSettings { height: 900, ..Default::default() }.sanitized().height, 48);
     }
 
     #[test]

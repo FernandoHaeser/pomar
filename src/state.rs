@@ -1,5 +1,5 @@
 use crate::apps::{PinnedApp, resolve_pinned, same_app};
-use crate::config::{self, Config, DockSettings};
+use crate::config::{self, Config, DockSettings, GlassSettings};
 use crate::icons::icon_data_uri;
 use crate::running;
 use serde::Serialize;
@@ -13,7 +13,8 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
 pub enum UserEvent {
     Push(String),
-    Settings(DockSettings),
+    Settings(DockSettings, GlassSettings),
+    GlassMode(bool),
     Layout(f64),
     Ready,
     Activate(String),
@@ -51,7 +52,6 @@ struct SettingsView {
     shelf_height: u32,
     headroom: u32,
     side_margin: u32,
-    tint: String,
 }
 
 #[derive(Serialize)]
@@ -80,7 +80,7 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     let mut pinned = resolve_pinned(&config);
     let mut config_time = modified(&config_path);
     let mut icon_cache: HashMap<String, Option<String>> = HashMap::new();
-    let mut last_settings: Option<DockSettings> = None;
+    let mut last_settings: Option<(DockSettings, GlassSettings)> = None;
     let mut last_json = String::new();
     let mut order: Vec<String> = Vec::new();
 
@@ -97,9 +97,10 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
             }
         }
 
-        if last_settings.as_ref() != Some(&config.dock) {
-            last_settings = Some(config.dock.clone());
-            let _ = proxy.send_event(UserEvent::Settings(config.dock.clone()));
+        let current_settings = (config.dock.clone(), config.glass.clone());
+        if last_settings.as_ref() != Some(&current_settings) {
+            last_settings = Some(current_settings);
+            let _ = proxy.send_event(UserEvent::Settings(config.dock.clone(), config.glass.clone()));
         }
 
         let windows = running::list(own_pid);
@@ -127,7 +128,6 @@ fn settings_view(dock: &DockSettings) -> SettingsView {
         shelf_height: dock.shelf_height(),
         headroom: dock.headroom(),
         side_margin: dock.side_margin(),
-        tint: css_tint(dock),
     }
 }
 
@@ -218,9 +218,4 @@ fn display_name(exe_path: &str) -> String {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => stem,
     }
-}
-
-fn css_tint(dock: &DockSettings) -> String {
-    let (r, g, b, a) = dock.tint_rgba();
-    format!("rgba({r}, {g}, {b}, {:.3})", a as f32 / 255.0)
 }

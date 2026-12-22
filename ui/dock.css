@@ -2,8 +2,6 @@
   --icon: 48px;
   --shelf-h: 72px;
   --pomar-radius: 22px;
-  --pomar-tint: rgba(28, 28, 30, 0.45);
-  --pomar-outline: rgba(255, 255, 255, 0.2);
   --pomar-dot: rgba(255, 255, 255, 0.88);
   --pomar-label-bg: rgba(28, 28, 30, 0.88);
   --pomar-label-fg: #f2f2f7;
@@ -41,12 +39,12 @@ body {
 }
 
 #shelf-outline {
-  position: absolute;
-  inset: 0;
-  border: 1px solid var(--pomar-outline);
-  border-radius: var(--pomar-radius);
-  background: var(--pomar-tint);
-  pointer-events: none;
+  display: none;
+}
+
+html[data-mode="light"] {
+  --pomar-dot: rgba(20, 20, 24, 0.78);
+  --pomar-separator: rgba(20, 20, 24, 0.2);
 }
 
 #row {

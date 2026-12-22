@@ -13,6 +13,7 @@ pub struct Geometry {
     pub shelf: RECT,
     pub face: RECT,
     pub monitor: RECT,
+    pub pad: i32,
 }
 
 impl Geometry {
@@ -53,6 +54,7 @@ pub fn compute(
     shelf_height: i32,
     headroom: i32,
     side: i32,
+    pad: i32,
 ) -> Geometry {
     let center = (monitor.full.left + monitor.full.right) / 2;
     let shelf_left = center - shelf_width / 2;
@@ -71,6 +73,7 @@ pub fn compute(
             bottom: bottom_edge,
         },
         monitor: monitor.full,
+        pad,
     }
 }
 
@@ -90,11 +93,36 @@ pub fn apply(face: isize, shelf: isize, geometry: &Geometry, offset_y: i32) {
         let _ = SetWindowPos(
             shelf_hwnd,
             Some(face_hwnd),
-            geometry.shelf.left,
-            geometry.shelf.top + offset_y,
-            geometry.shelf_width(),
-            geometry.shelf_height(),
+            geometry.shelf.left - geometry.pad,
+            geometry.shelf.top + offset_y - geometry.pad,
+            geometry.shelf_width() + geometry.pad * 2,
+            geometry.shelf_height() + geometry.pad * 2,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor() -> MonitorAreas {
+        let full = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        MonitorAreas { full, work: full }
+    }
+
+    #[test]
+    fn shelf_is_centered_and_face_has_headroom() {
+        let geo = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
+        assert_eq!(geo.shelf.left, 660);
+        assert_eq!(geo.shelf.bottom, 1070);
+        assert_eq!(geo.face.top, geo.shelf.top - 60);
+        assert_eq!(geo.pad, 24);
+    }
+
+    #[test]
+    fn hidden_offset_pushes_face_below_monitor() {
+        let geo = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
+        assert_eq!(geo.face.top + geo.hidden_offset(), 1079);
     }
 }

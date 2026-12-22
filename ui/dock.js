@@ -41,7 +41,6 @@
     state.settings = settings;
     root.style.setProperty("--icon", settings.icon_size + "px");
     root.style.setProperty("--shelf-h", settings.shelf_height + "px");
-    if (settings.tint) root.style.setProperty("--pomar-tint", settings.tint);
   }
 
   function buildKey(items) {
@@ -187,6 +186,9 @@
   });
 
   window.pomar = {
+    setMode(mode) {
+      root.dataset.mode = mode;
+    },
     update(payload) {
       applySettings(payload.settings);
       render(payload.items);

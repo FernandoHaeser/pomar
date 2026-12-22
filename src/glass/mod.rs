@@ -1,0 +1,489 @@
+pub mod render;
+
+use crate::config::GlassSettings;
+use render::{Quality, Rgb, Style};
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt, CAPTUREBLT,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC,
+    HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, IsWindowVisible, RegisterClassW, SetWindowDisplayAffinity, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
+};
+use windows::core::w;
+
+#[derive(Default)]
+pub struct DebugOptions {
+    pub capturable: bool,
+    pub backdrop: Option<Arc<Backdrop>>,
+    pub dump_dir: Option<PathBuf>,
+    pub stats: bool,
+}
+
+pub struct Backdrop {
+    pub image: Rgb,
+    pub origin: (i32, i32),
+    pub size: (i32, i32),
+}
+
+static DEBUG: OnceLock<DebugOptions> = OnceLock::new();
+
+pub fn init_debug(options: DebugOptions) {
+    let _ = DEBUG.set(options);
+}
+
+pub fn debug() -> &'static DebugOptions {
+    DEBUG.get_or_init(DebugOptions::default)
+}
+
+pub fn load_backdrop(path: &str, origin: (i32, i32), size: (i32, i32)) -> Option<Backdrop> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buffer).ok()?;
+    let channels = info.color_type.samples();
+    let mut image = Rgb::new(info.width as usize, info.height as usize);
+    for i in 0..(info.width * info.height) as usize {
+        let (r, g, b) = if channels >= 3 {
+            (buffer[i * channels], buffer[i * channels + 1], buffer[i * channels + 2])
+        } else {
+            (buffer[i * channels], buffer[i * channels], buffer[i * channels])
+        };
+        image.data[i * 3] = r as f32 / 255.0;
+        image.data[i * 3 + 1] = g as f32 / 255.0;
+        image.data[i * 3 + 2] = b as f32 / 255.0;
+    }
+    Some(Backdrop { image, origin, size })
+}
+
+impl Backdrop {
+    fn crop(&self, rect: RECT) -> Rgb {
+        let width = (rect.right - rect.left).max(1) as usize;
+        let height = (rect.bottom - rect.top).max(1) as usize;
+        let mut out = Rgb::new(width, height);
+        let sx = self.image.width as f32 / self.size.0 as f32;
+        let sy = self.image.height as f32 / self.size.1 as f32;
+        for y in 0..height {
+            for x in 0..width {
+                let gx = (rect.left + x as i32 - self.origin.0) as f32 * sx;
+                let gy = (rect.top + y as i32 - self.origin.1) as f32 * sy;
+                let c = self.image.sample(gx, gy);
+                let i = (y * width + x) * 3;
+                out.data[i..i + 3].copy_from_slice(&c);
+            }
+        }
+        out
+    }
+}
+
+struct Control {
+    settings: Mutex<GlassSettings>,
+    shape: Mutex<Shape>,
+    generation: AtomicU32,
+    stop: AtomicBool,
+    boost_until_ms: AtomicU32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub radius: f32,
+    pub pad: i32,
+    pub tint_strength: f32,
+}
+
+pub struct GlassWindow {
+    pub hwnd: isize,
+    control: Arc<Control>,
+}
+
+unsafe extern "system" fn glass_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+pub fn exclude_from_capture(hwnd: HWND) {
+    if !debug().capturable {
+        unsafe {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        }
+    } else {
+        unsafe {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+        }
+    }
+}
+
+impl GlassWindow {
+    pub fn create(
+        name: &'static str,
+        settings: GlassSettings,
+        shape: Shape,
+        on_mode: impl Fn(bool) + Send + 'static,
+    ) -> Result<GlassWindow, String> {
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+            let class_name = w!("PomarGlass");
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(glass_proc),
+                hInstance: instance.into(),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                class_name,
+                w!("Pomar Glass"),
+                WS_POPUP,
+                0,
+                0,
+                16,
+                16,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .map_err(|e| e.to_string())?
+        };
+        exclude_from_capture(hwnd);
+        let control = Arc::new(Control {
+            settings: Mutex::new(settings),
+            shape: Mutex::new(shape),
+            generation: AtomicU32::new(1),
+            stop: AtomicBool::new(false),
+            boost_until_ms: AtomicU32::new(0),
+        });
+        let handle = hwnd.0 as isize;
+        let thread_control = control.clone();
+        std::thread::spawn(move || run(name, handle, thread_control, Box::new(on_mode)));
+        Ok(GlassWindow { hwnd: handle, control })
+    }
+
+    pub fn handle(&self) -> HWND {
+        HWND(self.hwnd as *mut c_void)
+    }
+
+    pub fn set_settings(&self, settings: GlassSettings) {
+        let mut guard = self.control.settings.lock().unwrap();
+        if *guard != settings {
+            *guard = settings;
+            self.control.generation.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_shape(&self, shape: Shape) {
+        let mut guard = self.control.shape.lock().unwrap();
+        if *guard != shape {
+            *guard = shape;
+            self.control.generation.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn nudge(&self) {
+        self.control.generation.fetch_add(1, Ordering::Relaxed);
+        self.control.boost_until_ms.store(now_ms() + 500, Ordering::Relaxed);
+    }
+}
+
+impl Drop for GlassWindow {
+    fn drop(&mut self) {
+        self.control.stop.store(true, Ordering::Relaxed);
+        unsafe {
+            let _ = DestroyWindow(self.handle());
+        }
+    }
+}
+
+fn now_ms() -> u32 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u32
+}
+
+struct Surface {
+    screen: HDC,
+    memory: HDC,
+    bitmap: HBITMAP,
+    bits: *mut c_void,
+    width: i32,
+    height: i32,
+}
+
+impl Surface {
+    fn new(width: i32, height: i32) -> Option<Surface> {
+        unsafe {
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            if bits.is_null() {
+                return None;
+            }
+            SelectObject(memory, HGDIOBJ(bitmap.0));
+            Some(Surface { screen, memory, bitmap, bits, width, height })
+        }
+    }
+
+    fn pixels(&mut self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.bits as *mut u8, (self.width * self.height * 4) as usize) }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            let _ = DeleteDC(self.memory);
+            ReleaseDC(None, self.screen);
+        }
+    }
+}
+
+fn capture(surface: &mut Surface, rect: RECT) -> bool {
+    unsafe {
+        BitBlt(
+            surface.memory,
+            0,
+            0,
+            surface.width,
+            surface.height,
+            Some(surface.screen),
+            rect.left,
+            rect.top,
+            SRCCOPY | CAPTUREBLT,
+        )
+        .is_ok()
+    }
+}
+
+fn window_rect(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect).ok()? };
+    Some(rect)
+}
+
+fn quality_of(settings: &GlassSettings) -> Quality {
+    match settings.quality.as_str() {
+        "balanced" => Quality::Balanced,
+        "simple" => Quality::Simple,
+        "flat" => Quality::Flat,
+        _ => Quality::High,
+    }
+}
+
+fn degrade(q: Quality) -> Quality {
+    match q {
+        Quality::High => Quality::Balanced,
+        Quality::Balanced => Quality::Simple,
+        other => other,
+    }
+}
+
+fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dyn Fn(bool) + Send>) {
+    let hwnd = HWND(handle as *mut c_void);
+    let mut capture_surface: Option<Surface> = None;
+    let mut layer_surface: Option<Surface> = None;
+    let mut last_hash = 0u64;
+    let mut last_rect = RECT::default();
+    let mut last_generation = 0u32;
+    let mut dark = true;
+    let mut announced: Option<bool> = None;
+    let mut auto_quality: Option<Quality> = None;
+    let mut ema_ms = 0.0f32;
+    let mut frames = 0u32;
+    let mut stats_started = Instant::now();
+    let mut stats_busy = Duration::ZERO;
+    let mut dump_counter = 0u32;
+    let mut frozen_backdrop: Option<Rgb> = None;
+
+    while !control.stop.load(Ordering::Relaxed) {
+        let boosted = now_ms() < control.boost_until_ms.load(Ordering::Relaxed);
+        let interval = if boosted { 33 } else { 330 };
+        std::thread::sleep(Duration::from_millis(interval));
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            continue;
+        }
+        let Some(rect) = window_rect(hwnd) else { continue };
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width < 8 || height < 8 || width > 8192 || height > 4096 {
+            continue;
+        }
+        let settings = control.settings.lock().unwrap().clone();
+        let shape = *control.shape.lock().unwrap();
+        let generation = control.generation.load(Ordering::Relaxed);
+        let rect_changed = (rect.left, rect.top, rect.right, rect.bottom)
+            != (last_rect.left, last_rect.top, last_rect.right, last_rect.bottom);
+        if rect_changed {
+            control.boost_until_ms.store(now_ms() + 250, Ordering::Relaxed);
+        }
+        if generation != last_generation {
+            auto_quality = None;
+        }
+        let started = Instant::now();
+        let mut quality = quality_of(&settings);
+        if settings.quality == "auto" {
+            quality = auto_quality.unwrap_or(Quality::High);
+        }
+
+        let backdrop_image: Rgb;
+        let mut hash = 0u64;
+        if quality == Quality::Flat {
+            backdrop_image = Rgb::filled(width as usize, height as usize, [0.5, 0.5, 0.5]);
+        } else if let Some(source) = debug().backdrop.as_ref() {
+            backdrop_image = source.crop(rect);
+        } else {
+            if capture_surface.as_ref().map(|s| (s.width, s.height)) != Some((width, height)) {
+                capture_surface = Surface::new(width, height);
+            }
+            let Some(surface) = capture_surface.as_mut() else { continue };
+            if debug().capturable && frozen_backdrop.as_ref().is_some_and(|f| f.width == width as usize) {
+                backdrop_image = Rgb { width: width as usize, height: height as usize, data: frozen_backdrop.as_ref().unwrap().data.clone() };
+            } else {
+                if !capture(surface, rect) {
+                    continue;
+                }
+                hash = render::hash_sampled(surface.pixels());
+                backdrop_image = Rgb::from_bgra(surface.pixels(), width as usize, height as usize);
+                if debug().capturable {
+                    frozen_backdrop = Some(Rgb { width: backdrop_image.width, height: backdrop_image.height, data: backdrop_image.data.clone() });
+                }
+            }
+        }
+        if hash != 0 && hash == last_hash && !rect_changed && generation == last_generation {
+            continue;
+        }
+        last_hash = hash;
+        last_rect = rect;
+        last_generation = generation;
+
+        let pad = shape.pad.max(0) as usize;
+        let mean = backdrop_image.mean_luminance(
+            pad,
+            pad,
+            (width as usize).saturating_sub(pad),
+            (height as usize).saturating_sub(pad),
+        );
+        dark = match settings.mode.as_str() {
+            "dark" => true,
+            "light" => false,
+            _ => render::choose_dark(mean, dark),
+        };
+        if announced != Some(dark) {
+            announced = Some(dark);
+            on_mode(dark);
+        }
+
+        let blur_radius = ((settings.blur * 0.4).round() as usize).max(1);
+        let passes = if quality == Quality::Simple { 2 } else { 3 };
+        let blurred = if quality == Quality::Flat { backdrop_image } else { render::blur(&backdrop_image, blur_radius, passes) };
+        let style = Style {
+            quality,
+            intensity: settings.intensity,
+            blur: settings.blur,
+            radius: shape.radius,
+            pad: shape.pad,
+            tint_strength: shape.tint_strength,
+            dark,
+        };
+        if layer_surface.as_ref().map(|s| (s.width, s.height)) != Some((width, height)) {
+            layer_surface = Surface::new(width, height);
+        }
+        let Some(layer) = layer_surface.as_mut() else { continue };
+        render::render(&blurred, &style, layer.pixels());
+        unsafe {
+            let size = SIZE { cx: width, cy: height };
+            let source = POINT { x: 0, y: 0 };
+            let destination = POINT { x: rect.left, y: rect.top };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                hwnd,
+                Some(layer.screen),
+                Some(&destination),
+                Some(&size),
+                Some(layer.memory),
+                Some(&source),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+        }
+
+        let elapsed = started.elapsed();
+        if let Some(dir) = debug().dump_dir.as_ref() {
+            dump_counter += 1;
+            if dump_counter % 6 == 1 {
+                dump_png(dir, name, width as u32, height as u32, layer.pixels());
+            }
+        }
+        let ms = elapsed.as_secs_f32() * 1000.0;
+        ema_ms = if ema_ms == 0.0 { ms } else { ema_ms * 0.8 + ms * 0.2 };
+        if settings.quality == "auto" && ema_ms > settings.frame_budget_ms {
+            let next = degrade(quality);
+            if next != quality {
+                auto_quality = Some(next);
+                ema_ms = 0.0;
+            }
+        }
+        frames += 1;
+        stats_busy += elapsed;
+        if debug().stats && stats_started.elapsed() >= Duration::from_secs(10) {
+            let wall = stats_started.elapsed().as_secs_f32();
+            crate::log::write(&format!(
+                "glass[{name}] {frames} frames in {wall:.1}s, avg {:.2} ms, busy {:.2}% of one core, quality {:?}",
+                stats_busy.as_secs_f32() * 1000.0 / frames.max(1) as f32,
+                stats_busy.as_secs_f32() / wall * 100.0,
+                quality
+            ));
+            frames = 0;
+            stats_busy = Duration::ZERO;
+            stats_started = Instant::now();
+        }
+    }
+}
+
+fn dump_png(dir: &std::path::Path, name: &str, width: u32, height: u32, bgra_premultiplied: &[u8]) {
+    let _ = std::fs::create_dir_all(dir);
+    let mut rgba = Vec::with_capacity(bgra_premultiplied.len());
+    for px in bgra_premultiplied.chunks(4) {
+        let a = px[3] as f32 / 255.0;
+        let un = |v: u8| if a > 0.0 { ((v as f32 / a).min(255.0)) as u8 } else { 0 };
+        rgba.extend_from_slice(&[un(px[2]), un(px[1]), un(px[0]), px[3]]);
+    }
+    let path = dir.join(format!("{name}.png"));
+    if let Ok(file) = std::fs::File::create(path) {
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        if let Ok(mut writer) = encoder.write_header() {
+            let _ = writer.write_image_data(&rgba);
+        }
+    }
+}
