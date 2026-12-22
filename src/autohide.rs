@@ -8,7 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 const POLL: Duration = Duration::from_millis(16);
 const HIDE_DELAY: Duration = Duration::from_millis(500);
-const ANIMATION_MS: f32 = 180.0;
+const ANIMATION_MS: f32 = 360.0;
 
 pub struct AutoHide {
     stop: Arc<AtomicBool>,
@@ -57,7 +57,7 @@ impl AutoHide {
                 let current = offset.load(Ordering::Relaxed);
                 if current != to {
                     let t = (started.elapsed().as_millis() as f32 / ANIMATION_MS).min(1.0);
-                    let eased = 1.0 - (1.0 - t).powi(3);
+                    let eased = if t >= 1.0 { 1.0 } else { 1.0 - 2f32.powf(-10.0 * t) };
                     let next = from + ((to - from) as f32 * eased).round() as i32;
                     offset.store(next, Ordering::Relaxed);
                     apply(face, shelf, &geo, next);

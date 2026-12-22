@@ -12,6 +12,8 @@
         "</svg>"
     );
 
+  const SPRING_STIFFNESS = 320;
+  const SPRING_DAMPING = 24;
   const root = document.documentElement;
   const face = document.getElementById("face");
   const shelf = document.getElementById("shelf");
@@ -29,6 +31,8 @@
     active: false,
     frame: 0,
     reportedWidth: 0,
+    velocity: [],
+    lastTime: 0,
   };
 
   function send(message) {
@@ -60,6 +64,7 @@
     row.textContent = "";
     state.slots = [];
     state.current = [];
+    state.velocity = [];
     let separatorAdded = false;
     const hasPinned = items.some((i) => i.pinned);
     items.forEach((item, index) => {
@@ -97,6 +102,7 @@
       });
       state.slots.push({ element: slot, button, index });
       state.current.push(1);
+      state.velocity.push(0);
     });
     reportLayout();
   }
@@ -125,8 +131,10 @@
     return 0.5 * (1 + Math.cos((Math.PI * distance) / radius));
   }
 
-  function step() {
+  function step(now) {
     state.frame = 0;
+    const dt = Math.min(0.032, state.lastTime ? (now - state.lastTime) / 1000 : 0.016);
+    state.lastTime = now;
     const { max_scale, magnify_radius, icon_size } = state.settings;
     let moving = false;
     let hovered = -1;
@@ -135,14 +143,21 @@
       const center = rect.left + rect.width / 2;
       const distance = Math.abs(state.pointerX - center);
       const target = state.active ? 1 + (max_scale - 1) * falloff(distance, magnify_radius) : 1;
-      const next = state.current[i] + (target - state.current[i]) * 0.35;
-      state.current[i] = Math.abs(next - target) < 0.002 ? target : next;
-      if (state.current[i] !== target) moving = true;
+      const accel = SPRING_STIFFNESS * (target - state.current[i]) - SPRING_DAMPING * state.velocity[i];
+      state.velocity[i] += accel * dt;
+      state.current[i] += state.velocity[i] * dt;
+      if (Math.abs(state.current[i] - target) < 0.0015 && Math.abs(state.velocity[i]) < 0.02) {
+        state.current[i] = target;
+        state.velocity[i] = 0;
+      } else {
+        moving = true;
+      }
       slot.button.style.transform = state.current[i] === 1 ? "" : "scale(" + state.current[i].toFixed(4) + ")";
       if (state.active && distance <= rect.width / 2 + 7) hovered = i;
     });
     updateLabel(hovered, icon_size);
     if (moving) schedule();
+    else state.lastTime = 0;
   }
 
   function updateLabel(index, iconSize) {

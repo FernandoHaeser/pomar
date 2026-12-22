@@ -46,7 +46,7 @@ impl Bar {
         let geometry = placement::compute_top(&monitor, top, height, px(BAR_PAD));
         *self.geometry.lock().unwrap() = geometry;
         self.glass.set_settings(glass.clone());
-        self.glass.set_shape(Shape { radius: 2.0, pad: px(BAR_PAD), tint_strength: 0.9 });
+        self.glass.set_shape(Shape { radius: 2.0, pad: px(BAR_PAD), tint_strength: 0.4 });
         if settings.auto_hide {
             if self.autohide.is_none() {
                 self.autohide = Some(AutoHide::start(Target {

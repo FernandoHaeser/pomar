@@ -60,7 +60,7 @@ pub fn compute(
     side: i32,
     pad: i32,
 ) -> Geometry {
-    let center = (monitor.full.left + monitor.full.right) / 2;
+    let center = (monitor.work.left + monitor.work.right) / 2;
     let shelf_left = center - shelf_width / 2;
     let shelf_top = bottom_edge - shelf_height;
     Geometry {
@@ -82,7 +82,7 @@ pub fn compute(
 }
 
 pub fn compute_top(monitor: &MonitorAreas, top_edge: i32, height: i32, pad: i32) -> Geometry {
-    let rect = RECT { left: monitor.full.left, top: top_edge, right: monitor.full.right, bottom: top_edge + height };
+    let rect = RECT { left: monitor.work.left, top: top_edge, right: monitor.work.right, bottom: top_edge + height };
     Geometry { shelf: rect, face: rect, monitor: monitor.full, pad }
 }
 
@@ -120,6 +120,11 @@ mod tests {
         MonitorAreas { full, work: full }
     }
 
+    fn monitor_with_left_taskbar() -> MonitorAreas {
+        let full = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        MonitorAreas { full, work: RECT { left: 48, ..full } }
+    }
+
     #[test]
     fn shelf_is_centered_and_face_has_headroom() {
         let geo = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
@@ -127,6 +132,12 @@ mod tests {
         assert_eq!(geo.shelf.bottom, 1070);
         assert_eq!(geo.face.top, geo.shelf.top - 60);
         assert_eq!(geo.pad, 24);
+    }
+
+    #[test]
+    fn top_bar_avoids_left_taskbar() {
+        let geo = compute_top(&monitor_with_left_taskbar(), 0, 30, 14);
+        assert_eq!((geo.shelf.left, geo.shelf.right), (48, 1920));
     }
 
     #[test]

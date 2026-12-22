@@ -26,7 +26,11 @@
   padding: 0 9px;
   border-radius: 7px;
   white-space: nowrap;
-  transition: background 0.12s ease;
+  transition: background 0.2s ease, transform 0.18s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+.item:active {
+  transform: scale(0.94);
 }
 
 .item:hover,

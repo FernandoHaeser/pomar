@@ -47,19 +47,22 @@
   function tile(key, icon, title, subtitle, on, options) {
     const o = options || {};
     return (
-      '<button class="tile' + (on ? " on" : "") + (o.disabled ? " disabled" : "") + '" data-tile="' + key + '">' +
+      '<button class="tile' + (on ? " on" : "") + (o.disabled ? " disabled" : "") + (o.round ? " round" : "") + '" data-tile="' + key + '" title="' + esc(title) + '" aria-label="' + esc(title) + '">' +
       '<span class="orb" data-orb="' + key + '">' + Icons.svg(icon) + "</span>" +
-      '<span class="txt"><b>' + esc(title) + "</b><small>" + esc(subtitle) + "</small></span>" +
+      (o.round ? "" : '<span class="txt"><b>' + esc(title) + "</b><small>" + esc(subtitle) + "</small></span>") +
       (o.more ? '<span class="more" data-more="' + key + '">' + Icons.svg("chevron") + "</span>" : "") +
       "</button>"
     );
   }
 
   function slider(key, icon, label, available) {
+    const low = key === "brightness" ? "sun" : "volume-low";
+    const high = key === "brightness" ? "sun" : "volume";
     return (
       '<div class="card"><div class="label">' + label + "</div>" +
       '<div class="slider' + (available ? "" : " disabled") + '" data-slider="' + key + '">' +
-      '<div class="fill"></div><div class="glyph" data-glyph="' + key + '">' + Icons.svg(icon) + "</div></div>" +
+      '<span class="end">' + Icons.svg(low, 14) + '</span><div class="rail"><div class="fill"></div><div class="knob"></div></div>' +
+      '<span class="end" data-glyph="' + key + '">' + Icons.svg(high, 16) + "</span></div>" +
       (available ? "" : '<div class="note">' + (key === "brightness" ? "Not adjustable on this display." : "No audio device.") + "</div>") +
       "</div>"
     );
@@ -71,10 +74,9 @@
       '<div class="grid">' +
       tile("wifi", "wifi", "Wi-Fi", "", false, { more: true }) +
       tile("bluetooth", "bluetooth", "Bluetooth", "", false, { more: true }) +
-      tile("airplane", "airplane", "Airplane Mode", "", false) +
       tile("dnd", "moon", "Do Not Disturb", "", false) +
-      tile("dark", "theme", "Dark Mode", "", false) +
-      tile("settings", "settings", "Settings", "Open Windows Settings", false) +
+      tile("airplane", "airplane", "Airplane Mode", "", false, { round: true }) +
+      tile("dark", "theme", "Dark Mode", "", false, { round: true }) +
       "</div>" +
       slider("brightness", "sun", "Display", true) +
       slider("volume", "volume", "Sound", true) +
@@ -228,14 +230,19 @@
     if (!node) return;
     node.classList.toggle("on", !!on);
     node.classList.toggle("disabled", !!disabled);
-    if (subtitle !== null) node.querySelector("small").textContent = subtitle;
+    const small = node.querySelector("small");
+    if (small && subtitle !== null) small.textContent = subtitle;
   }
 
   function patchSlider(key, value, glyph) {
     const node = panel.querySelector('[data-slider="' + key + '"]');
     if (!node) return;
-    if (state.dragging !== key) node.querySelector(".fill").style.width = Math.max(0, Math.min(1, value)) * 100 + "%";
-    if (glyph) node.querySelector(".glyph").innerHTML = Icons.svg(glyph);
+    const percent = Math.max(0, Math.min(1, value)) * 100 + "%";
+    if (state.dragging !== key) {
+      node.querySelector(".fill").style.width = percent;
+      node.querySelector(".knob").style.left = percent;
+    }
+    if (glyph) node.querySelector("[data-glyph]").innerHTML = Icons.svg(glyph, 16);
   }
 
   function patch() {
@@ -303,9 +310,10 @@
   }
 
   function setSliderFromEvent(node, event, key) {
-    const rect = node.getBoundingClientRect();
+    const rect = node.querySelector(".rail").getBoundingClientRect();
     const value = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
     node.querySelector(".fill").style.width = value * 100 + "%";
+    node.querySelector(".knob").style.left = value * 100 + "%";
     const now = Date.now();
     const interval = key === "brightness" ? 350 : 50;
     if (event.type === "pointerup" || now - (state.lastSent[key] || 0) > interval) {

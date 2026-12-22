@@ -3,13 +3,13 @@
   --fg: #f5f6f8;
   --fg-dim: rgba(245, 246, 248, 0.66);
   --fg-faint: rgba(245, 246, 248, 0.38);
-  --card: rgba(255, 255, 255, 0.13);
-  --card-hover: rgba(255, 255, 255, 0.2);
-  --card-line: rgba(255, 255, 255, 0.14);
+  --card: rgba(255, 255, 255, 0.15);
+  --card-hover: rgba(255, 255, 255, 0.24);
+  --card-line: rgba(255, 255, 255, 0.22);
   --hover: rgba(255, 255, 255, 0.16);
   --track: rgba(255, 255, 255, 0.2);
   --accent: #8fd467;
-  --accent-ink: #12210a;
+  --accent-ink: #2f7d1a;
   --warn: #f2b35a;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
@@ -24,7 +24,7 @@ html[data-mode="light"] {
   --hover: rgba(0, 0, 0, 0.09);
   --track: rgba(0, 0, 0, 0.16);
   --accent: #4f9d2f;
-  --accent-ink: #ffffff;
+  --accent-ink: #2f7d1a;
   --shadow: none;
 }
 

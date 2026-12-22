@@ -205,12 +205,12 @@ pub fn render(blurred: &Rgb, style: &Style, out: &mut [u8]) {
         _ => 0.0,
     };
     let dispersion = if style.quality == Quality::High { 0.07 } else { 0.0 };
-    let (tint, tint_alpha) = if style.dark { ([0.07, 0.075, 0.09], 0.30) } else { ([0.98, 0.985, 1.0], 0.34) };
+    let (tint, tint_alpha) = if style.dark { ([0.07, 0.075, 0.09], 0.17) } else { ([0.98, 0.985, 1.0], 0.20) };
     let tint_alpha = (tint_alpha * style.tint_strength).min(0.85);
     let flat = style.quality == Quality::Flat;
     let light_dir = (-0.62f32, -0.78f32);
     let shadow_reach = pad.max(1.0);
-    let shadow_strength = 0.30 * style.intensity.min(1.5);
+    let shadow_strength = if style.dark { 0.32 } else { 0.17 } * style.intensity.min(1.5);
 
     for y in 0..height {
         for x in 0..width {
@@ -263,7 +263,7 @@ pub fn render(blurred: &Rgb, style: &Style, out: &mut [u8]) {
             let backing = (-(nx * light_dir.0 + ny * light_dir.1)).max(0.0);
             let rim_width = 1.7;
             let rim = (1.0 - depth / rim_width).clamp(0.0, 1.0);
-            let specular = rim * (0.20 + 0.65 * facing + 0.25 * backing) * style.intensity.min(1.4);
+            let specular = rim * (0.30 + 0.80 * facing + 0.35 * backing) * style.intensity.min(1.4);
             let lift = glow + top_gloss + specular;
             for c in 0..3 {
                 color[c] = (color[c] + lift * (1.0 - color[c] * 0.35)).clamp(0.0, 1.0);

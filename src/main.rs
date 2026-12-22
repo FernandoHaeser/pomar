@@ -122,7 +122,7 @@ fn main() {
     let shelf = GlassWindow::create(
         "dock",
         initial.glass.clone(),
-        Shape { radius: 22.0, pad: DOCK_GLASS_PAD as i32, tint_strength: 0.85 },
+        Shape { radius: 22.0, pad: DOCK_GLASS_PAD as i32, tint_strength: 0.7 },
         glass_proxy(Surface::Dock),
     )
     .expect("glass window");
@@ -133,7 +133,7 @@ fn main() {
     let bar_glass = GlassWindow::create(
         "bar",
         initial.glass.clone(),
-        Shape { radius: 2.0, pad: BAR_PAD as i32, tint_strength: 0.9 },
+        Shape { radius: 2.0, pad: BAR_PAD as i32, tint_strength: 0.4 },
         glass_proxy(Surface::Bar),
     )
     .expect("bar glass");
@@ -144,7 +144,7 @@ fn main() {
     let popover_glass = GlassWindow::create(
         "popover",
         initial.glass.clone(),
-        Shape { radius: 26.0, pad: POPOVER_PAD as i32, tint_strength: 1.25 },
+        Shape { radius: 26.0, pad: POPOVER_PAD as i32, tint_strength: 1.0 },
         glass_proxy(Surface::Popover),
     )
     .expect("popover glass");
@@ -199,7 +199,7 @@ fn main() {
             placement::compute(&monitor, bottom_edge, shelf_width, shelf_height, headroom, side, px(DOCK_GLASS_PAD));
         *geometry.lock().unwrap() = computed;
         shelf.set_settings(glass_settings.clone());
-        shelf.set_shape(Shape { radius: px(22.0) as f32, pad: px(DOCK_GLASS_PAD), tint_strength: 0.85 });
+        shelf.set_shape(Shape { radius: px(22.0) as f32, pad: px(DOCK_GLASS_PAD), tint_strength: 0.7 });
 
         if settings.auto_hide {
             if autohide.is_none() {
@@ -385,13 +385,14 @@ fn main() {
                     let width = value.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     let height = value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     if width > 0.0 && height > 0.0 && (popover.pending.is_some() || popover.visible) {
-                        let bar_bottom = if bar_enabled {
-                            bar.geometry.lock().unwrap().shelf.bottom
+                        let (bar_bottom, origin_x) = if bar_enabled {
+                            let shelf = bar.geometry.lock().unwrap().shelf;
+                            (shelf.bottom, shelf.left)
                         } else {
-                            placement::primary_monitor().full.top
+                            (placement::primary_monitor().full.top, 0)
                         };
                         let scale = bar_window.scale_factor();
-                        popover.place(width, height, scale, bar_bottom, &glass_settings);
+                        popover.place(width, height, scale, bar_bottom, origin_x, &glass_settings);
                         if !popover.visible {
                             popover.show(proxy.clone());
                             bar.hold.store(true, Ordering::Relaxed);

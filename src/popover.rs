@@ -18,7 +18,7 @@ use wry::WebView;
 
 pub const POPOVER_PAD: f64 = 30.0;
 pub const POPOVER_RADIUS: f64 = 26.0;
-pub const FADE_OUT_MS: u64 = 170;
+pub const FADE_OUT_MS: u64 = 150;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pending {
@@ -89,16 +89,16 @@ impl Popover {
         self.window.hwnd()
     }
 
-    pub fn place(&mut self, width_css: f64, height_css: f64, scale: f64, bar_bottom: i32, glass_settings: &GlassSettings) {
+    pub fn place(&mut self, width_css: f64, height_css: f64, scale: f64, bar_bottom: i32, origin_x: i32, glass_settings: &GlassSettings) {
         let px = |v: f64| (v * scale).round() as i32;
         let monitor = placement::primary_monitor().full;
         let (x_css, right) = self.anchor;
         let align = if right { Align::Right } else { Align::Left };
-        let rect = panel_rect(monitor, bar_bottom, px(x_css), align, px(width_css), px(height_css), px(6.0), px(8.0));
+        let rect = panel_rect(monitor, bar_bottom, origin_x + px(x_css), align, px(width_css), px(height_css), px(6.0), px(8.0));
         *self.rect.lock().unwrap() = rect;
         let pad = px(POPOVER_PAD);
         self.glass.set_settings(glass_settings.clone());
-        self.glass.set_shape(Shape { radius: px(POPOVER_RADIUS) as f32, pad, tint_strength: 1.25 });
+        self.glass.set_shape(Shape { radius: px(POPOVER_RADIUS) as f32, pad, tint_strength: 1.0 });
         unsafe {
             let face = HWND(self.face_handle() as *mut c_void);
             let _ = SetWindowPos(
