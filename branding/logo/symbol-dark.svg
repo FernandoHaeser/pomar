@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="t d">
+<title id="t">Pomar</title>
+<desc id="d">Pomar symbol: a pear resting on a shelf</desc>
+<defs>
+<linearGradient id="s-pear" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DDEB7A"/><stop offset="1" stop-color="#6CC25A"/></linearGradient>
+<linearGradient id="s-leaf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3E9B4F"/><stop offset="1" stop-color="#3E9B4F"/></linearGradient>
+</defs>
+<rect x="136" y="452" width="240" height="20" rx="10" fill="#F2B35A"/>
+<path d="M304 156 C313 192 338.2 238.1 359.4 288.9 A112 112 0 1 1 152.6 288.9 C173.8 238.1 199 192 208 156 A52 52 0 0 1 304 156 Z" fill="url(#s-pear)"/>
+<path d="M174 326 C174 280 190 246 218 224" fill="none" stroke="#fff" stroke-opacity="0.38" stroke-width="16" stroke-linecap="round"/>
+<path d="M256 128 C256 108 260 92 270 78" fill="none" stroke="#3E9B4F" stroke-width="14" stroke-linecap="round"/>
+<path d="M264 94 C246 54 200 46 168 62 C176 106 224 124 264 94 Z" fill="#3E9B4F"/>
+<path d="M258 98 C232 84 208 78 188 74" fill="none" stroke="#DDEB7A" stroke-opacity="0.55" stroke-width="5" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="t d">
+<title id="t">Pomar (monochrome white)</title>
+<desc id="d">Pomar (monochrome white)</desc>
+<rect x="136" y="452" width="240" height="20" rx="10" fill="#FFFFFF"/>
+<path d="M304 156 C313 192 338.2 238.1 359.4 288.9 A112 112 0 1 1 152.6 288.9 C173.8 238.1 199 192 208 156 A52 52 0 0 1 304 156 Z" fill="#FFFFFF"/>
+<path d="M256 128 C256 108 260 92 270 78" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round"/>
+<path d="M264 94 C246 54 200 46 168 62 C176 106 224 124 264 94 Z" fill="#FFFFFF"/>
+</svg>
