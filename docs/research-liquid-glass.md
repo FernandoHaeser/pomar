@@ -37,7 +37,7 @@ Legenda: **Usuário** = funciona sem elevação; **Parcial** = lê, mas alterar 
 | Bluetooth (rádio) | `Windows.Devices.Radios.Radio` (tipo `Bluetooth`) | Sim | Sim | Não |
 | Dispositivos Bluetooth | `Windows.Devices.Enumeration.DeviceInformation` + `BluetoothDevice` (pareados, estado de conexão) | Sim | Não há API pública para conectar/desconectar dispositivo clássico: abre Configurações | Não |
 | Volume | Core Audio (`IMMDeviceEnumerator`, `IAudioEndpointVolume`) | Sim | Sim (volume e mudo) | Não |
-| Brilho (monitor externo) | DDC/CI via `dxva2` (`GetMonitorBrightness`, `SetMonitorBrightness`) | Sim, se o monitor suportar | Sim | Não |
+| Brilho (monitor externo) | DDC/CI via `dxva2` (`GetMonitorBrightness`, `SetMonitorBrightness`) | Sim, se o monitor suportar | Sim | Não | (não implementado nesta fase) |
 | Brilho (tela interna de notebook) | WMI `root\wmi`: `WmiMonitorBrightness`, `WmiMonitorBrightnessMethods.WmiSetBrightness` | Sim | Sim | Não para o usuário interativo |
 | Tema claro/escuro | `HKCU\...\Themes\Personalize` (`AppsUseLightTheme`, `SystemUsesLightTheme`) + `WM_SETTINGCHANGE` ("ImmersiveColorSet") | Sim | Sim | Não |
 | Bateria e energia | `GetSystemPowerStatus` | Sim | Modo de energia: abre Configurações | Não |
