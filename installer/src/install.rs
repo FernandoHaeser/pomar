@@ -44,7 +44,7 @@ fn quiet(program: &Path) -> Command {
 
 pub fn stop_running(dir: &Path) {
     let installed = dir.join(EXE_NAME);
-    let _ = quiet(Path::new("taskkill")).args(["/F", "/IM", EXE_NAME]).status();
+    let _ = quiet(&crate::paths::system_tool("taskkill.exe")).args(["/F", "/IM", EXE_NAME]).status();
     std::thread::sleep(std::time::Duration::from_millis(400));
     if installed.exists() {
         let _ = quiet(&installed).arg("--restore-taskbar").status();
@@ -120,10 +120,10 @@ pub fn run_install(
     if let Some(link) = paths::start_menu_shortcut() {
         shell::create_shortcut(&link, &exe, dir, "Pomar")?;
     }
-    if options.desktop_shortcut {
-        if let Some(link) = paths::desktop_shortcut() {
-            shell::create_shortcut(&link, &exe, dir, "Pomar")?;
-        }
+    if options.desktop_shortcut
+        && let Some(link) = paths::desktop_shortcut()
+    {
+        shell::create_shortcut(&link, &exe, dir, "Pomar")?;
     }
 
     report(Step::Registry, 70);
@@ -185,10 +185,8 @@ pub fn run_uninstall(dir: &Path, remove_settings: bool, report: &mut dyn FnMut(S
     }
 
     report(Step::Settings, 90);
-    if remove_settings {
-        if let Some(config) = paths::roaming_config_dir() {
-            let _ = std::fs::remove_dir_all(config);
-        }
+    if remove_settings && let Some(config) = paths::roaming_config_dir() {
+        let _ = std::fs::remove_dir_all(config);
     }
 
     report(Step::Done, 100);

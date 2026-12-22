@@ -45,8 +45,12 @@ fn resolve_dir(options: &Options) -> Result<PathBuf, String> {
 }
 
 fn schedule_self_delete(exe: &Path) {
-    let command = format!("ping -n 4 127.0.0.1 >nul & del /f /q \"{}\"", exe.display());
-    let _ = Command::new("cmd").args(["/C", &command]).creation_flags(CREATE_NO_WINDOW).spawn();
+    let command = format!("/C ping -n 4 127.0.0.1 >nul & del /f /q \"{}\"", exe.display());
+    let _ = Command::new(paths::system_tool("cmd.exe"))
+        .current_dir(paths::system_tool(""))
+        .raw_arg(command)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
 }
 
 fn relaunch_uninstaller_from_temp(exe: &Path, dir: &Path, invocation: &Invocation) -> Result<(), String> {

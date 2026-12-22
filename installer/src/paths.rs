@@ -17,12 +17,12 @@ pub fn validate_install_dir(path: &Path) -> Result<PathBuf, &'static str> {
     if path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
         return Err("path_not_clean");
     }
+    if path.to_string_lossy().starts_with("\\\\") {
+        return Err("path_not_local");
+    }
     let depth = path.components().filter(|c| matches!(c, Component::Normal(_))).count();
     if depth < 2 {
         return Err("path_too_shallow");
-    }
-    if path.to_string_lossy().starts_with("\\\\") {
-        return Err("path_not_local");
     }
     Ok(path.to_path_buf())
 }
@@ -45,6 +45,11 @@ pub fn local_data_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join(APP_NAME))
 }
 
+pub fn system_tool(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join("System32").join(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,7 +68,8 @@ mod tests {
     #[test]
     fn rejects_drive_roots_and_unc() {
         assert_eq!(validate_install_dir(Path::new("C:\\")), Err("path_too_shallow"));
-        assert_eq!(validate_install_dir(Path::new("C:\\Apps")), Ok(PathBuf::from("C:\\Apps")));
+        assert_eq!(validate_install_dir(Path::new("C:\\Apps")), Err("path_too_shallow"));
+        assert_eq!(validate_install_dir(Path::new("C:\\Apps\\Pomar")), Ok(PathBuf::from("C:\\Apps\\Pomar")));
         assert_eq!(validate_install_dir(Path::new("\\\\server\\share\\Pomar")), Err("path_not_local"));
     }
 
