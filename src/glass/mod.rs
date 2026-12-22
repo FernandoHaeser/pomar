@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt, CAPTUREBLT,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ,
     ReleaseDC, SRCCOPY, SelectObject,
 };
@@ -17,8 +17,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowRect, IsWindowVisible, RegisterClassW,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowDisplayAffinity, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
@@ -126,18 +126,6 @@ unsafe extern "system" fn glass_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-pub fn exclude_from_capture(hwnd: HWND) {
-    if !debug().capturable {
-        unsafe {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        }
-    } else {
-        unsafe {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
-        }
-    }
-}
-
 impl GlassWindow {
     pub fn create(
         name: &'static str,
@@ -171,7 +159,6 @@ impl GlassWindow {
             )
             .map_err(|e| e.to_string())?
         };
-        exclude_from_capture(hwnd);
         let control = Arc::new(Control {
             settings: Mutex::new(settings),
             shape: Mutex::new(shape),
@@ -313,7 +300,7 @@ fn capture(surface: &mut Surface, rect: RECT) -> bool {
             Some(surface.screen),
             rect.left,
             rect.top,
-            SRCCOPY | CAPTUREBLT,
+            SRCCOPY,
         )
         .is_ok()
     }

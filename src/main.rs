@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appbar;
+mod capture_probe;
 mod apps;
 mod autohide;
 mod autostart;
@@ -794,6 +795,14 @@ impl App {
 }
 
 fn main() {
+    if cli_has("--capture-probe") {
+        let seconds = cli_flag_value("--seconds").and_then(|v| v.parse().ok()).unwrap_or(2.0);
+        match capture_probe::run(seconds) {
+            Ok(report) => println!("{}", report.summary()),
+            Err(e) => println!("capture probe failed: {e}"),
+        }
+        return;
+    }
     if cli_has("--dump-icons") {
         println!("{}", serde_json::to_string_pretty(&desktop_icons::capture()).unwrap_or_default());
         return;

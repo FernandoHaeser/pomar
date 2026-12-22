@@ -69,7 +69,6 @@ fn build_face(target: &EventLoopWindowTarget<UserEvent>, title: &str, interactiv
             if interactive { WS_EX_TOOLWINDOW.0 as isize } else { (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize };
         let cleared = style & !(WS_EX_APPWINDOW.0 as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleared | extra);
-        crate::glass::exclude_from_capture(hwnd);
     }
     window
 }
