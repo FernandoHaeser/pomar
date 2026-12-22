@@ -115,6 +115,7 @@ pub struct Config {
     pub dock: DockSettings,
     pub glass: GlassSettings,
     pub bar: BarSettings,
+    pub hide_windows_taskbar: bool,
     pub pinned_folder: Option<String>,
     pub apps: Vec<AppEntry>,
     pub show_running_unpinned: bool,
@@ -126,6 +127,7 @@ impl Default for Config {
             dock: DockSettings::default(),
             glass: GlassSettings::default(),
             bar: BarSettings::default(),
+            hide_windows_taskbar: true,
             pinned_folder: Some("%APPDATA%\\Pomar\\Pinned".into()),
             apps: vec![
                 entry("File Explorer", "%WINDIR%\\explorer.exe"),

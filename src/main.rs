@@ -15,6 +15,7 @@ mod popover;
 mod running;
 mod state;
 mod system;
+mod taskbar;
 mod ui;
 
 use appbar::{Appbar, Edge};
@@ -71,6 +72,19 @@ fn eval_json_arg(text: &str) -> String {
 }
 
 fn main() {
+    if cli_has("--restore-taskbar") {
+        taskbar::restore();
+        println!("autohide={} tray_visible={}", taskbar::autohide_enabled(), taskbar::tray_visible());
+        return;
+    }
+    if let Some(pid) = cli_flag_value("--taskbar-watchdog").and_then(|v| v.parse::<u32>().ok()) {
+        taskbar::watchdog(pid);
+        return;
+    }
+    if cli_has("--taskbar-state") {
+        println!("autohide={} tray_visible={}", taskbar::autohide_enabled(), taskbar::tray_visible());
+        return;
+    }
     if cli_has("--probe") {
         println!("{}", system::probe(cli_flag_value("--do").as_deref()));
         return;
@@ -84,6 +98,12 @@ fn main() {
         log::write(&format!("could not create default config: {e}"));
     }
     let initial = config::load(&config_path).unwrap_or_default();
+    taskbar::install_panic_restore();
+    if initial.hide_windows_taskbar && !cli_has("--keep-taskbar") {
+        taskbar::hide();
+    } else {
+        taskbar::restore_if_stuck();
+    }
 
     let monitor_at_start = placement::primary_monitor();
     let backdrop = cli_flag_value("--backdrop").and_then(|path| {
@@ -330,6 +350,7 @@ fn main() {
                             Some(menu::MenuAction::Quit) => {
                                 appbar.release();
                                 bar.release();
+                                taskbar::restore();
                                 *control_flow = ControlFlow::Exit;
                             }
                             None => {}
@@ -436,6 +457,7 @@ fn main() {
                         "quit" => {
                             appbar.release();
                             bar.release();
+                            taskbar::restore();
                             *control_flow = ControlFlow::Exit;
                         }
                         _ => {}
@@ -449,6 +471,7 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 appbar.release();
                 bar.release();
+                taskbar::restore();
                 *control_flow = ControlFlow::Exit;
             }
             _ => {}

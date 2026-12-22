@@ -47,7 +47,8 @@ pub fn primary_monitor() -> MonitorAreas {
             ..Default::default()
         };
         let _ = GetMonitorInfoW(monitor, &mut info);
-        MonitorAreas { full: info.rcMonitor, work: info.rcWork }
+        let work = if crate::taskbar::hidden_by_window() { info.rcMonitor } else { info.rcWork };
+        MonitorAreas { full: info.rcMonitor, work }
     }
 }
 
