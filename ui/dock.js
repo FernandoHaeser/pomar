@@ -23,6 +23,8 @@
   const state = {
     settings: { icon_size: 56, max_scale: 1.6, magnify_radius: 140, shelf_height: 84, position: "bottom" },
     vertical: false,
+    resizing: false,
+    shift: [],
     pointerAxis: 0,
     items: [],
     key: "",
@@ -76,9 +78,7 @@
     const hasPinned = items.some((i) => i.pinned);
     items.forEach((item, index) => {
       if (!item.pinned && hasPinned && !separatorAdded) {
-        const separator = document.createElement("div");
-        separator.className = "sep";
-        row.appendChild(separator);
+        row.appendChild(makeGrip());
         separatorAdded = true;
       }
       const slot = document.createElement("div");
@@ -111,7 +111,82 @@
       state.current.push(1);
       state.velocity.push(0);
     });
+    if (!separatorAdded) row.appendChild(makeGrip());
     reportLayout();
+  }
+
+  function makeGrip() {
+    const grip = document.createElement("div");
+    grip.className = "sep";
+    const line = document.createElement("i");
+    grip.appendChild(line);
+    grip.addEventListener("pointerdown", startResize);
+    grip.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      send({ type: "contextmenu", id: null, grip: true });
+    });
+    return grip;
+  }
+
+  function startResize(event) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const grip = event.currentTarget;
+    grip.setPointerCapture(event.pointerId);
+    grip.classList.add("dragging");
+    state.resizing = true;
+    state.active = false;
+    schedule();
+    const origin = { x: event.screenX, y: event.screenY, size: state.settings.icon_size };
+    const position = state.settings.position;
+    let sent = origin.size;
+    let pending = 0;
+    const apply = () => {
+      pending = 0;
+      const delta = position === "bottom" ? origin.y - lastY : position === "left" ? lastX - origin.x : origin.x - lastX;
+      const size = Math.max(32, Math.min(112, Math.round(origin.size + delta)));
+      showSize(grip, size);
+      if (size !== sent) {
+        sent = size;
+        send({ type: "resize", icon_size: size });
+      }
+    };
+    let lastX = origin.x;
+    let lastY = origin.y;
+    const move = (e) => {
+      lastX = e.screenX;
+      lastY = e.screenY;
+      if (!pending) pending = requestAnimationFrame(apply);
+    };
+    const finish = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", finish);
+      grip.removeEventListener("pointercancel", finish);
+      grip.classList.remove("dragging");
+      state.resizing = false;
+      label.classList.remove("visible");
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", finish);
+    grip.addEventListener("pointercancel", finish);
+    showSize(grip, origin.size);
+  }
+
+  function showSize(grip, size) {
+    const rect = grip.getBoundingClientRect();
+    label.textContent = size + " px";
+    label.style.left = label.style.right = label.style.top = label.style.bottom = "auto";
+    const offset = state.settings.shelf_height + 10;
+    if (state.vertical) {
+      label.style.top = rect.top + rect.height / 2 + "px";
+      if (state.settings.position === "left") label.style.left = offset + "px";
+      else label.style.right = offset + "px";
+    } else {
+      label.style.left = rect.left + rect.width / 2 + "px";
+      label.style.bottom = offset + "px";
+    }
+    label.classList.add("visible");
   }
 
   function reportLayout() {
@@ -146,6 +221,7 @@
     const { max_scale, magnify_radius, icon_size } = state.settings;
     let moving = false;
     let hovered = -1;
+    const extras = [];
     state.slots.forEach((slot, i) => {
       const rect = slot.element.getBoundingClientRect();
       const center = state.vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2;
@@ -160,8 +236,24 @@
       } else {
         moving = true;
       }
-      slot.button.style.transform = state.current[i] === 1 ? "" : "scale(" + state.current[i].toFixed(4) + ")";
+      extras.push((state.current[i] - 1) * icon_size);
       if (state.active && distance <= rect.width / 2 + 7) hovered = i;
+    });
+    const total = extras.reduce((sum, value) => sum + value, 0);
+    const room = Math.min(22, Math.max(0, state.settings.side_margin - 2));
+    const factor = total > 0 ? Math.min(1, room / (total / 2)) : 1;
+    let before = 0;
+    state.slots.forEach((slot, i) => {
+      const shift = (before + extras[i] / 2 - total / 2) * factor;
+      before += extras[i];
+      state.shift[i] = shift;
+      const scale = state.current[i];
+      if (scale === 1 && Math.abs(shift) < 0.05) {
+        slot.button.style.transform = "";
+        return;
+      }
+      const move = state.vertical ? "translateY(" + shift.toFixed(2) + "px)" : "translateX(" + shift.toFixed(2) + "px)";
+      slot.button.style.transform = move + " scale(" + scale.toFixed(4) + ")";
     });
     updateLabel(hovered, icon_size);
     if (moving) schedule();
@@ -176,15 +268,16 @@
     const slot = state.slots[index];
     const rect = slot.element.getBoundingClientRect();
     const lift = iconSize * (state.current[index] - 1);
+    const shift = state.shift[index] || 0;
     label.textContent = state.items[slot.index].name;
     const offset = state.settings.shelf_height + lift + 8;
     label.style.left = label.style.right = label.style.top = label.style.bottom = "auto";
     if (state.vertical) {
-      label.style.top = rect.top + rect.height / 2 + "px";
+      label.style.top = rect.top + rect.height / 2 + shift + "px";
       if (state.settings.position === "left") label.style.left = offset + "px";
       else label.style.right = offset + "px";
     } else {
-      label.style.left = rect.left + rect.width / 2 + "px";
+      label.style.left = rect.left + rect.width / 2 + shift + "px";
       label.style.bottom = offset + "px";
     }
     label.classList.add("visible");
@@ -203,6 +296,7 @@
   }
 
   function track(x, y) {
+    if (state.resizing) return;
     state.pointerX = x;
     state.pointerY = y;
     state.pointerAxis = state.vertical ? y : x;

@@ -66,3 +66,7 @@ Reverificar as licenças a cada alteração de dependências (por exemplo com `c
 ## Privacidade
 
 O Pomar não coleta telemetria nem envia dados. A lista de redes Wi-Fi e de dispositivos Bluetooth é lida localmente e só aparece no painel; não é gravada nem registrada em log. As páginas da interface têm política CSP restritiva e o IPC só aceita mensagens da origem `pomar://`. O estado de memória do modo avião fica em `%LOCALAPPDATA%\Pomar\airplane.json`.
+
+## Ícones próprios dos apps padrão
+
+Os ícones de Calculadora, Terminal, Bloco de Notas, Configurações e Paint exibidos no dock (`assets/icons/*.svg`) são desenhos originais do projeto, licenciados em Apache-2.0 junto com o código. Eles substituem o ícone do executável só nesses apps; os demais continuam usando o ícone do próprio executável, que o Windows entrega via `IShellItemImageFactory`. Ícones quadrados sem canto transparente ganham máscara arredondada em tempo de execução.

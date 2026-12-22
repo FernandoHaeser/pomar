@@ -18,7 +18,7 @@ impl Default for DockSettings {
     fn default() -> Self {
         Self {
             icon_size: 56,
-            max_scale: 1.6,
+            max_scale: 1.5,
             magnify_radius: 140.0,
             margin: 10,
             position: "bottom".into(),
@@ -49,7 +49,7 @@ impl DockSettings {
     }
 
     pub fn side_margin(&self) -> u32 {
-        (self.icon_size as f32 * (self.max_scale - 1.0) / 2.0).ceil() as u32 + 6
+        (self.icon_size as f32 * (self.max_scale - 1.0) * 0.8).ceil() as u32 + 10
     }
 }
 
@@ -287,7 +287,7 @@ mod tests {
     fn partial_config_uses_defaults() {
         let config: Config = serde_json::from_str(r#"{"dock":{"icon_size":64}}"#).unwrap();
         assert_eq!(config.dock.icon_size, 64);
-        assert_eq!(config.dock.max_scale, 1.6);
+        assert_eq!(config.dock.max_scale, 1.5);
         assert!(config.show_running_unpinned);
     }
 

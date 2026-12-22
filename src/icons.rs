@@ -66,6 +66,7 @@ fn encode_png(bgra: &mut [u8], width: u32, height: u32) -> Option<Vec<u8>> {
             px[3] = 255;
         }
     }
+    round_square_corners(bgra, width as usize, height as usize);
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, width, height);
@@ -75,4 +76,59 @@ fn encode_png(bgra: &mut [u8], width: u32, height: u32) -> Option<Vec<u8>> {
         writer.write_image_data(bgra).ok()?;
     }
     Some(out)
+}
+
+fn square_corner_opaque(rgba: &[u8], width: usize, height: usize) -> bool {
+    let alpha = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3];
+    let inset = (width / 64).max(1);
+    [(inset, inset), (width - 1 - inset, inset), (inset, height - 1 - inset), (width - 1 - inset, height - 1 - inset)]
+        .iter()
+        .all(|&(x, y)| alpha(x, y) > 240)
+}
+
+pub fn round_square_corners(rgba: &mut [u8], width: usize, height: usize) {
+    if width < 16 || height < 16 || rgba.len() < width * height * 4 || !square_corner_opaque(rgba, width, height) {
+        return;
+    }
+    let radius = width.min(height) as f32 * 0.225;
+    for y in 0..height {
+        for x in 0..width {
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            let cx = px.clamp(radius, width as f32 - radius);
+            let cy = py.clamp(radius, height as f32 - radius);
+            let distance = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - radius;
+            let coverage = (0.5 - distance).clamp(0.0, 1.0);
+            if coverage < 1.0 {
+                let index = (y * width + x) * 4 + 3;
+                rgba[index] = (rgba[index] as f32 * coverage).round() as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opaque(size: usize) -> Vec<u8> {
+        vec![255; size * size * 4]
+    }
+
+    #[test]
+    fn opaque_square_gets_transparent_corners_and_solid_center() {
+        let mut image = opaque(64);
+        round_square_corners(&mut image, 64, 64);
+        assert_eq!(image[3], 0);
+        assert_eq!(image[(32 * 64 + 32) * 4 + 3], 255);
+    }
+
+    #[test]
+    fn icons_that_already_have_transparent_corners_are_untouched() {
+        let mut image = opaque(64);
+        image[(64 + 1) * 4 + 3] = 0;
+        let before = image.clone();
+        round_square_corners(&mut image, 64, 64);
+        assert_eq!(image, before);
+    }
 }

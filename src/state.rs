@@ -179,7 +179,7 @@ fn cached_icon(cache: &mut HashMap<String, Option<String>>, path: &str) -> Optio
     if let Some(hit) = cache.get(path) {
         return hit.clone();
     }
-    let icon = icon_data_uri(path);
+    let icon = crate::builtin_icons::builtin_icon(path).or_else(|| icon_data_uri(path));
     cache.insert(path.to_string(), icon.clone());
     icon
 }

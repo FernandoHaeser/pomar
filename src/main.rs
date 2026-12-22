@@ -5,6 +5,7 @@ mod apps;
 mod autohide;
 mod autostart;
 mod bar;
+mod builtin_icons;
 mod config;
 mod dock;
 mod glass;
@@ -109,6 +110,7 @@ struct App {
     popover_dark: bool,
     settings_dark: bool,
     save_pending: bool,
+    last_written: Option<Sections>,
     taskbar_hidden: bool,
     menu_owner: HWND,
 }
@@ -230,9 +232,10 @@ impl App {
     }
 
     fn on_settings_from_file(&mut self, sections: Sections) {
-        if sections == self.sections() {
+        if sections == self.sections() || self.last_written.as_ref() == Some(&sections) {
             return;
         }
+        self.last_written = None;
         self.config.dock = sections.dock;
         self.config.glass = sections.glass;
         self.config.bar = sections.bar;
@@ -298,6 +301,42 @@ impl App {
                         Some(hwnd) if launch::window_alive(hwnd) => launch::activate(hwnd),
                         _ => launch::open(&target.launch_path, target.args.as_deref()),
                     }
+                }
+            }
+            Some("resize") => {
+                let size = value.get("icon_size").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if config::apply_setting(&mut self.config, "dock.icon_size", &serde_json::json!(size)) {
+                    self.relayout_all();
+                    self.schedule_save();
+                }
+            }
+            Some("contextmenu") if value.get("grip").and_then(|v| v.as_bool()) == Some(true) => {
+                let state = menu::DockMenuState {
+                    auto_hide: self.config.dock.auto_hide,
+                    magnification: self.config.dock.max_scale > 1.01,
+                    position: self.config.dock.position.clone(),
+                };
+                let applied = match menu::show_dock(self.menu_owner, &state) {
+                    Some(menu::DockMenuAction::ToggleAutoHide) => {
+                        let next = !self.config.dock.auto_hide;
+                        config::apply_setting(&mut self.config, "dock.auto_hide", &serde_json::json!(next))
+                    }
+                    Some(menu::DockMenuAction::ToggleMagnification) => {
+                        let next = if state.magnification { 1.0 } else { 1.5 };
+                        config::apply_setting(&mut self.config, "dock.max_scale", &serde_json::json!(next))
+                    }
+                    Some(menu::DockMenuAction::Position(position)) => {
+                        config::apply_setting(&mut self.config, "dock.position", &serde_json::json!(position))
+                    }
+                    Some(menu::DockMenuAction::Settings) => {
+                        let _ = self.proxy.send_event(UserEvent::Tray(TrayAction::Settings));
+                        false
+                    }
+                    None => false,
+                };
+                if applied {
+                    self.relayout_all();
+                    self.schedule_save();
                 }
             }
             Some("contextmenu") => {
@@ -514,6 +553,7 @@ impl App {
             Event::UserEvent(UserEvent::Relayout) => self.relayout_all(),
             Event::UserEvent(UserEvent::SaveConfig) => {
                 self.save_pending = false;
+                self.last_written = Some(self.sections());
                 if let Err(e) = config::save_sections(&self.config_path, &self.config) {
                     log::write(&format!("could not save config: {e}"));
                 }
@@ -704,6 +744,7 @@ fn main() {
         popover_dark: true,
         settings_dark: true,
         save_pending: false,
+        last_written: None,
         taskbar_hidden: hide_taskbar,
         menu_owner,
     };
