@@ -107,7 +107,7 @@
         event.stopPropagation();
         send({ type: "contextmenu", id: state.items[index].id });
       });
-      state.slots.push({ element: slot, button, index });
+      state.slots.push({ element: slot, button, dot, index });
       state.current.push(1);
       state.velocity.push(0);
     });
@@ -239,21 +239,13 @@
       extras.push((state.current[i] - 1) * icon_size);
       if (state.active && distance <= rect.width / 2 + 7) hovered = i;
     });
-    const total = extras.reduce((sum, value) => sum + value, 0);
-    const room = Math.min(22, Math.max(0, state.settings.side_margin - 2));
-    const factor = total > 0 ? Math.min(1, room / (total / 2)) : 1;
-    let before = 0;
+    const shifts = DockGeometry.layoutShifts(extras, state.settings.side_margin);
     state.slots.forEach((slot, i) => {
-      const shift = (before + extras[i] / 2 - total / 2) * factor;
-      before += extras[i];
-      state.shift[i] = shift;
+      const shift = shifts[i];
       const scale = state.current[i];
-      if (scale === 1 && Math.abs(shift) < 0.05) {
-        slot.button.style.transform = "";
-        return;
-      }
-      const move = state.vertical ? "translateY(" + shift.toFixed(2) + "px)" : "translateX(" + shift.toFixed(2) + "px)";
-      slot.button.style.transform = move + " scale(" + scale.toFixed(4) + ")";
+      state.shift[i] = shift;
+      slot.button.style.transform = DockGeometry.iconTransform(shift, scale, state.vertical);
+      slot.dot.style.translate = DockGeometry.dotTranslate(shift, scale, state.vertical);
     });
     updateLabel(hovered, icon_size);
     if (moving) schedule();
