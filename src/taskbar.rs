@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, DETACHED_PROCESS, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
-use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, FindWindowW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow,
+};
 use windows::core::w;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -245,10 +247,10 @@ pub fn watchdog(parent_pid: u32) {
             let _ = CloseHandle(handle);
         }
     }
-    if let Some(saved) = read_saved() {
-        if saved.owner_pid == parent_pid {
-            apply_restore(&saved);
-        }
+    if let Some(saved) = read_saved()
+        && saved.owner_pid == parent_pid
+    {
+        apply_restore(&saved);
     }
 }
 

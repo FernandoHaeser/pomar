@@ -1,13 +1,13 @@
 use windows::Win32::Foundation::{CloseHandle, HWND, MAX_PATH};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, SC_MAXIMIZE,
-    SC_MINIMIZE, SC_RESTORE, SendMessageW, WM_CLOSE, WM_SYSCOMMAND,
+    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, SC_MAXIMIZE, SC_MINIMIZE,
+    SC_RESTORE, SendMessageW, WM_CLOSE, WM_SYSCOMMAND,
 };
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Foreground {
@@ -44,7 +44,8 @@ fn process_display_name(pid: u32) -> Option<String> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = [0u16; MAX_PATH as usize];
         let mut length = buffer.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length).is_ok();
+        let ok =
+            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length).is_ok();
         let _ = CloseHandle(process);
         if !ok {
             return None;
@@ -67,14 +68,24 @@ fn file_description(path: &str) -> Option<String> {
         GetFileVersionInfoW(&wide, None, size, data.as_mut_ptr() as *mut _).ok()?;
         let mut translation: *mut std::ffi::c_void = std::ptr::null_mut();
         let mut length = 0u32;
-        if !VerQueryValueW(data.as_ptr() as *const _, windows::core::w!("\\VarFileInfo\\Translation"), &mut translation, &mut length).as_bool() || length < 4 {
+        if !VerQueryValueW(
+            data.as_ptr() as *const _,
+            windows::core::w!("\\VarFileInfo\\Translation"),
+            &mut translation,
+            &mut length,
+        )
+        .as_bool()
+            || length < 4
+        {
             return None;
         }
         let pair = std::slice::from_raw_parts(translation as *const u16, 2);
         let query = HSTRING::from(format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", pair[0], pair[1]));
         let mut value: *mut std::ffi::c_void = std::ptr::null_mut();
         let mut value_length = 0u32;
-        if !VerQueryValueW(data.as_ptr() as *const _, PCWSTR(query.as_ptr()), &mut value, &mut value_length).as_bool() || value_length == 0 {
+        if !VerQueryValueW(data.as_ptr() as *const _, PCWSTR(query.as_ptr()), &mut value, &mut value_length).as_bool()
+            || value_length == 0
+        {
             return None;
         }
         let text = std::slice::from_raw_parts(value as *const u16, value_length as usize);

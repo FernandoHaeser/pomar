@@ -57,11 +57,11 @@ impl Drop for Session {
 }
 
 pub fn scan() {
-    if let Some(session) = Session::open() {
-        if let Some(guid) = session.interface() {
-            unsafe {
-                let _ = WlanScan(session.handle, &guid, None, None, None);
-            }
+    if let Some(session) = Session::open()
+        && let Some(guid) = session.interface()
+    {
+        unsafe {
+            let _ = WlanScan(session.handle, &guid, None, None, None);
         }
     }
 }
@@ -151,7 +151,13 @@ mod tests {
 
     #[test]
     fn merge_sorts_connected_first_and_dedupes() {
-        let merged = merge(vec![net("a", 40, false), net("b", 80, false), net("a", 90, false), net("c", 10, true), net("", 99, false)]);
+        let merged = merge(vec![
+            net("a", 40, false),
+            net("b", 80, false),
+            net("a", 90, false),
+            net("c", 10, true),
+            net("", 99, false),
+        ]);
         let names: Vec<&str> = merged.iter().map(|n| n.ssid.as_str()).collect();
         assert_eq!(names, vec!["c", "a", "b"]);
         assert_eq!(merged[1].signal, 90);

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::MAX_PATH;
 use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
+use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
 use windows::core::{HSTRING, Interface};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,10 +44,7 @@ pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
             crate::log::write(&format!("skip missing app: {path}"));
             continue;
         }
-        let name = entry
-            .name
-            .clone()
-            .unwrap_or_else(|| file_stem(Path::new(&path)));
+        let name = entry.name.clone().unwrap_or_else(|| file_stem(Path::new(&path)));
         push_unique(
             &mut pinned,
             PinnedApp {
@@ -96,18 +93,11 @@ fn from_file(path: &Path) -> Option<PinnedApp> {
     } else {
         normalize(&launch_path)
     };
-    Some(PinnedApp {
-        name: file_stem(path),
-        launch_path,
-        args: None,
-        exe_key,
-    })
+    Some(PinnedApp { name: file_stem(path), launch_path, args: None, exe_key })
 }
 
 fn file_stem(path: &Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "App".into())
+    path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "App".into())
 }
 
 pub fn link_target(path: &Path) -> Option<String> {

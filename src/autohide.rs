@@ -98,18 +98,14 @@ fn cursor_in_zone(cursor: POINT, geometry: &Geometry, shown: bool, edge: Edge) -
                 let face = geometry.face;
                 return cursor.y >= face.top && cursor.y < face.bottom && cursor.x <= geometry.shelf.right + 40;
             }
-            cursor.x <= geometry.monitor.left + 1
-                && cursor.y >= geometry.shelf.top
-                && cursor.y < geometry.shelf.bottom
+            cursor.x <= geometry.monitor.left + 1 && cursor.y >= geometry.shelf.top && cursor.y < geometry.shelf.bottom
         }
         Edge::Right => {
             if shown {
                 let face = geometry.face;
                 return cursor.y >= face.top && cursor.y < face.bottom && cursor.x >= geometry.shelf.left - 40;
             }
-            cursor.x >= geometry.monitor.right - 2
-                && cursor.y >= geometry.shelf.top
-                && cursor.y < geometry.shelf.bottom
+            cursor.x >= geometry.monitor.right - 2 && cursor.y >= geometry.shelf.top && cursor.y < geometry.shelf.bottom
         }
         Edge::Top => {
             if shown {
@@ -117,7 +113,9 @@ fn cursor_in_zone(cursor: POINT, geometry: &Geometry, shown: bool, edge: Edge) -
                     && cursor.x < geometry.monitor.right
                     && cursor.y <= geometry.face.bottom + 8;
             }
-            cursor.y <= geometry.monitor.top + 1 && cursor.x >= geometry.monitor.left && cursor.x < geometry.monitor.right
+            cursor.y <= geometry.monitor.top + 1
+                && cursor.x >= geometry.monitor.left
+                && cursor.x < geometry.monitor.right
         }
     }
 }

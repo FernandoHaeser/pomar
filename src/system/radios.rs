@@ -47,11 +47,7 @@ pub fn set(kind: Kind, on: bool) -> Result<(), String> {
     }
     let radio = find(kind).ok_or("radio not found")?;
     let target = if on { RadioState::On } else { RadioState::Off };
-    let status = radio
-        .SetStateAsync(target)
-        .map_err(|e| e.to_string())?
-        .join()
-        .map_err(|e| e.to_string())?;
+    let status = radio.SetStateAsync(target).map_err(|e| e.to_string())?.join().map_err(|e| e.to_string())?;
     if status == RadioAccessStatus::Allowed { Ok(()) } else { Err(format!("radio change refused: {status:?}")) }
 }
 
@@ -64,38 +60,38 @@ pub struct BluetoothEntry {
 
 pub fn bluetooth_devices() -> Vec<BluetoothEntry> {
     let mut entries: Vec<BluetoothEntry> = Vec::new();
-    if let Ok(selector) = BluetoothDevice::GetDeviceSelectorFromPairingState(true) {
-        if let Ok(found) = DeviceInformation::FindAllAsyncAqsFilter(&selector).and_then(|op| op.join()) {
-            for info in found {
-                let id = info.Id().map(|s| s.to_string()).unwrap_or_default();
-                let name = info.Name().map(|s| s.to_string()).unwrap_or_default();
-                if name.is_empty() {
-                    continue;
-                }
-                let connected = BluetoothDevice::FromIdAsync(&info.Id().unwrap_or_default())
-                    .and_then(|op| op.join())
-                    .and_then(|d| d.ConnectionStatus())
-                    .map(|s| s == BluetoothConnectionStatus::Connected)
-                    .unwrap_or(false);
-                entries.push(BluetoothEntry { id, name, connected });
+    if let Ok(selector) = BluetoothDevice::GetDeviceSelectorFromPairingState(true)
+        && let Ok(found) = DeviceInformation::FindAllAsyncAqsFilter(&selector).and_then(|op| op.join())
+    {
+        for info in found {
+            let id = info.Id().map(|s| s.to_string()).unwrap_or_default();
+            let name = info.Name().map(|s| s.to_string()).unwrap_or_default();
+            if name.is_empty() {
+                continue;
             }
+            let connected = BluetoothDevice::FromIdAsync(&info.Id().unwrap_or_default())
+                .and_then(|op| op.join())
+                .and_then(|d| d.ConnectionStatus())
+                .map(|s| s == BluetoothConnectionStatus::Connected)
+                .unwrap_or(false);
+            entries.push(BluetoothEntry { id, name, connected });
         }
     }
-    if let Ok(selector) = BluetoothLEDevice::GetDeviceSelectorFromPairingState(true) {
-        if let Ok(found) = DeviceInformation::FindAllAsyncAqsFilter(&selector).and_then(|op| op.join()) {
-            for info in found {
-                let id = info.Id().map(|s| s.to_string()).unwrap_or_default();
-                let name = info.Name().map(|s| s.to_string()).unwrap_or_default();
-                if name.is_empty() || entries.iter().any(|e| e.name == name) {
-                    continue;
-                }
-                let connected = BluetoothLEDevice::FromIdAsync(&info.Id().unwrap_or_default())
-                    .and_then(|op| op.join())
-                    .and_then(|d| d.ConnectionStatus())
-                    .map(|s| s == BluetoothConnectionStatus::Connected)
-                    .unwrap_or(false);
-                entries.push(BluetoothEntry { id, name, connected });
+    if let Ok(selector) = BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)
+        && let Ok(found) = DeviceInformation::FindAllAsyncAqsFilter(&selector).and_then(|op| op.join())
+    {
+        for info in found {
+            let id = info.Id().map(|s| s.to_string()).unwrap_or_default();
+            let name = info.Name().map(|s| s.to_string()).unwrap_or_default();
+            if name.is_empty() || entries.iter().any(|e| e.name == name) {
+                continue;
             }
+            let connected = BluetoothLEDevice::FromIdAsync(&info.Id().unwrap_or_default())
+                .and_then(|op| op.join())
+                .and_then(|d| d.ConnectionStatus())
+                .map(|s| s == BluetoothConnectionStatus::Connected)
+                .unwrap_or(false);
+            entries.push(BluetoothEntry { id, name, connected });
         }
     }
     entries.sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));

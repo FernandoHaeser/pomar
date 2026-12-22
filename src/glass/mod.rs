@@ -10,14 +10,15 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt, CAPTUREBLT,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC,
-    HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ,
+    ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowRect, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, RegisterClassW, SetWindowDisplayAffinity, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowRect, IsWindowVisible, RegisterClassW,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetWindowDisplayAffinity, ULW_ALPHA,
+    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -357,7 +358,11 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         let fading = (shown_opacity - target_opacity).abs() > 0.5;
         if fading {
             let step = 255.0 * 33.0 / 160.0;
-            shown_opacity = if shown_opacity < target_opacity { (shown_opacity + step).min(target_opacity) } else { (shown_opacity - step).max(target_opacity) };
+            shown_opacity = if shown_opacity < target_opacity {
+                (shown_opacity + step).min(target_opacity)
+            } else {
+                (shown_opacity - step).max(target_opacity)
+            };
         }
         let started = Instant::now();
         let mut quality = quality_of(&settings);
@@ -378,7 +383,11 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             }
             let Some(surface) = capture_surface.as_mut() else { continue };
             if debug().capturable && frozen_backdrop.as_ref().is_some_and(|f| f.width == width as usize) {
-                backdrop_image = Rgb { width: width as usize, height: height as usize, data: frozen_backdrop.as_ref().unwrap().data.clone() };
+                backdrop_image = Rgb {
+                    width: width as usize,
+                    height: height as usize,
+                    data: frozen_backdrop.as_ref().unwrap().data.clone(),
+                };
             } else {
                 let capture_started = Instant::now();
                 if !capture(surface, rect) {
@@ -395,14 +404,30 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
                         GetSystemMetrics(SM_CYVIRTUALSCREEN),
                     )
                 };
-                render::extend_edges(&mut image, vx - rect.left, vy - rect.top, vx + vw - rect.left, vy + vh - rect.top);
+                render::extend_edges(
+                    &mut image,
+                    vx - rect.left,
+                    vy - rect.top,
+                    vx + vw - rect.left,
+                    vy + vh - rect.top,
+                );
                 backdrop_image = image;
                 if debug().capturable {
-                    frozen_backdrop = Some(Rgb { width: backdrop_image.width, height: backdrop_image.height, data: backdrop_image.data.clone() });
+                    frozen_backdrop = Some(Rgb {
+                        width: backdrop_image.width,
+                        height: backdrop_image.height,
+                        data: backdrop_image.data.clone(),
+                    });
                 }
             }
         }
-        if hash != 0 && hash == last_hash && !rect_changed && generation == last_generation && !fading && last_opacity_sent == shown_opacity as i32 {
+        if hash != 0
+            && hash == last_hash
+            && !rect_changed
+            && generation == last_generation
+            && !fading
+            && last_opacity_sent == shown_opacity as i32
+        {
             continue;
         }
         last_hash = hash;
@@ -497,7 +522,9 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         }
         frames += 1;
         if debug().stats && frames <= 6 {
-            crate::log::write(&format!("glass[{name}] frame {width}x{height} took {ms:.2} ms, capture {capture_ms:.2} ms ({quality:?})"));
+            crate::log::write(&format!(
+                "glass[{name}] frame {width}x{height} took {ms:.2} ms, capture {capture_ms:.2} ms ({quality:?})"
+            ));
         }
         stats_busy += elapsed;
         if debug().stats && stats_started.elapsed() >= Duration::from_secs(10) {

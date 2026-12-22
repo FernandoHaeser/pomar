@@ -213,11 +213,8 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
     let panel_w = width as f32 - pad * 2.0;
     let panel_h = height as f32 - pad * 2.0;
     let radius = style.radius.min(panel_w / 2.0).min(panel_h / 2.0).max(1.0);
-    let shape = Shape {
-        center: (width as f32 / 2.0, height as f32 / 2.0),
-        half: (panel_w / 2.0, panel_h / 2.0),
-        radius,
-    };
+    let shape =
+        Shape { center: (width as f32 / 2.0, height as f32 / 2.0), half: (panel_w / 2.0, panel_h / 2.0), radius };
     let bezel = (style.radius * 0.75).clamp(6.0, 18.0).min(panel_h / 2.0);
     let refract = match style.quality {
         Quality::High | Quality::Balanced => bezel * 0.85 * style.intensity,
@@ -258,7 +255,8 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
                     color[c] = color[c] * (1.0 - veil_alpha) + veil_tint[c] * veil_alpha;
                 }
                 let t = ((py - pad) / panel_h.max(1.0)).clamp(0.0, 1.0);
-                let fade = 1.0 - ((t - 0.5) / 0.5).clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * ((t - 0.5) / 0.5).clamp(0.0, 1.0));
+                let fade =
+                    1.0 - ((t - 0.5) / 0.5).clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * ((t - 0.5) / 0.5).clamp(0.0, 1.0));
                 let alpha = coverage * fade;
                 out[o] = (color[2] * alpha * 255.0).round() as u8;
                 out[o + 1] = (color[1] * alpha * 255.0).round() as u8;
@@ -278,9 +276,15 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
             let mut color = if flat {
                 [0.5, 0.5, 0.5]
             } else if shift > 0.01 {
-                let r = blurred.sample((px - nx * shift * (1.0 + dispersion)) * inv_scale, (py - ny * shift * (1.0 + dispersion)) * inv_scale)[0];
+                let r = blurred.sample(
+                    (px - nx * shift * (1.0 + dispersion)) * inv_scale,
+                    (py - ny * shift * (1.0 + dispersion)) * inv_scale,
+                )[0];
                 let g = blurred.sample((px - nx * shift) * inv_scale, (py - ny * shift) * inv_scale)[1];
-                let b = blurred.sample((px - nx * shift * (1.0 - dispersion)) * inv_scale, (py - ny * shift * (1.0 - dispersion)) * inv_scale)[2];
+                let b = blurred.sample(
+                    (px - nx * shift * (1.0 - dispersion)) * inv_scale,
+                    (py - ny * shift * (1.0 - dispersion)) * inv_scale,
+                )[2];
                 [r, g, b]
             } else {
                 blurred.sample(px * inv_scale, py * inv_scale)
@@ -305,8 +309,8 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
             let rim = (1.0 - depth / rim_width).clamp(0.0, 1.0);
             let specular = rim * (0.20 + 0.60 * facing + 0.22 * backing) * style.intensity.min(1.4);
             let lift = glow + top_gloss + specular + 0.05 * style.tint_strength.min(1.0);
-            for c in 0..3 {
-                color[c] = (color[c] + lift * (1.0 - color[c] * 0.35)).clamp(0.0, 1.0);
+            for value in color.iter_mut() {
+                *value = (*value + lift * (1.0 - *value * 0.35)).clamp(0.0, 1.0);
             }
 
             let panel_a = coverage;
@@ -335,7 +339,16 @@ mod tests {
     use super::*;
 
     fn style(quality: Quality) -> Style {
-        Style { quality, intensity: 1.0, blur: 12.0, radius: 20.0, pad: 10, tint_strength: 1.0, dark: true, veil: false }
+        Style {
+            quality,
+            intensity: 1.0,
+            blur: 12.0,
+            radius: 20.0,
+            pad: 10,
+            tint_strength: 1.0,
+            dark: true,
+            veil: false,
+        }
     }
 
     fn gradient(width: usize, height: usize) -> Rgb {
@@ -413,7 +426,8 @@ mod tests {
         render(&image, 1.0, (160, 80), &style(Quality::Simple), &mut simple);
         let edge = (40 * 160 + 16) * 4;
         let middle = (40 * 160 + 80) * 4;
-        let diff = |i: usize| (high[i] as i32 - simple[i] as i32).abs() + (high[i + 2] as i32 - simple[i + 2] as i32).abs();
+        let diff =
+            |i: usize| (high[i] as i32 - simple[i] as i32).abs() + (high[i + 2] as i32 - simple[i + 2] as i32).abs();
         assert!(diff(edge) > diff(middle));
     }
 
@@ -447,7 +461,7 @@ mod tests {
         }
         extend_edges(&mut image, 0, 2, 10, 10);
         assert!((image.data[0] - 0.8).abs() < 1e-6);
-        assert!((image.data[(1 * 10 + 5) * 3] - 0.8).abs() < 1e-6);
+        assert!((image.data[(10 + 5) * 3] - 0.8).abs() < 1e-6);
     }
 
     #[test]

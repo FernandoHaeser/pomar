@@ -205,11 +205,7 @@ fn build_items(
         });
         targets.insert(
             app.exe_key.clone(),
-            Target {
-                launch_path: app.launch_path.clone(),
-                args: app.args.clone(),
-                hwnd: window.map(|w| w.hwnd),
-            },
+            Target { launch_path: app.launch_path.clone(), args: app.args.clone(), hwnd: window.map(|w| w.hwnd) },
         );
     }
 
@@ -241,11 +237,7 @@ fn build_items(
             });
             targets.insert(
                 window.exe_key.clone(),
-                Target {
-                    launch_path: window.exe_path.clone(),
-                    args: None,
-                    hwnd: Some(window.hwnd),
-                },
+                Target { launch_path: window.exe_path.clone(), args: None, hwnd: Some(window.hwnd) },
             );
         }
     }

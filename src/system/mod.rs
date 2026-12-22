@@ -177,11 +177,11 @@ fn read_view(own_pid: u32, previous_brightness: &BrightnessView, refresh_brightn
     let foreground = focus::current(own_pid);
 
     let mut wifi = WifiView { available: wifi_radio.available, on: wifi_radio.on, ssid: None, signal: 0 };
-    if wifi.on {
-        if let Some(connected) = wifi::networks().networks.into_iter().find(|n| n.connected) {
-            wifi.ssid = Some(connected.ssid);
-            wifi.signal = connected.signal;
-        }
+    if wifi.on
+        && let Some(connected) = wifi::networks().networks.into_iter().find(|n| n.connected)
+    {
+        wifi.ssid = Some(connected.ssid);
+        wifi.signal = connected.signal;
     }
     let brightness = if refresh_brightness {
         match brightness::read() {
@@ -231,15 +231,22 @@ pub fn probe(action_json: Option<&str>) -> String {
     }
     let view = read_view(0, &BrightnessView::default(), true);
     lines.push(serde_json::to_string_pretty(&view).unwrap_or_default());
-    if let Some(Action::ListWifi) = action_json.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).and_then(|v| parse_action(&v)) {
+    if let Some(Action::ListWifi) =
+        action_json.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).and_then(|v| parse_action(&v))
+    {
         wifi::scan();
         std::thread::sleep(Duration::from_millis(1500));
         let scan = wifi::networks();
         lines.push(format!("wifi networks: {}", serde_json::to_string(&scan.networks).unwrap_or_default()));
         lines.push(format!("unnamed: {}", scan.unnamed));
     }
-    if let Some(Action::ListBluetooth) = action_json.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).and_then(|v| parse_action(&v)) {
-        lines.push(format!("bluetooth devices: {}", serde_json::to_string(&radios::bluetooth_devices()).unwrap_or_default()));
+    if let Some(Action::ListBluetooth) =
+        action_json.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).and_then(|v| parse_action(&v))
+    {
+        lines.push(format!(
+            "bluetooth devices: {}",
+            serde_json::to_string(&radios::bluetooth_devices()).unwrap_or_default()
+        ));
     }
     lines.join("\n")
 }
@@ -247,11 +254,41 @@ pub fn probe(action_json: Option<&str>) -> String {
 fn execute_without_proxy(action: &Action) -> (Option<String>, bool) {
     let result: Result<(), String> = match action {
         Action::SetRadio(kind, on) => radios::set(*kind, *on),
-        Action::SetVolume(level) => if audio::set_level(*level) { Ok(()) } else { Err("volume unavailable".into()) },
-        Action::SetMute(muted) => if audio::set_muted(*muted) { Ok(()) } else { Err("volume unavailable".into()) },
-        Action::SetBrightness(level) => if brightness::set(*level) { Ok(()) } else { Err("brightness unavailable".into()) },
-        Action::SetDark(dark) => if theme::set_dark(*dark) { Ok(()) } else { Err("theme failed".into()) },
-        Action::SetDnd(on) => if theme::set_notifications_muted(*on) { Ok(()) } else { Err("notifications failed".into()) },
+        Action::SetVolume(level) => {
+            if audio::set_level(*level) {
+                Ok(())
+            } else {
+                Err("volume unavailable".into())
+            }
+        }
+        Action::SetMute(muted) => {
+            if audio::set_muted(*muted) {
+                Ok(())
+            } else {
+                Err("volume unavailable".into())
+            }
+        }
+        Action::SetBrightness(level) => {
+            if brightness::set(*level) {
+                Ok(())
+            } else {
+                Err("brightness unavailable".into())
+            }
+        }
+        Action::SetDark(dark) => {
+            if theme::set_dark(*dark) {
+                Ok(())
+            } else {
+                Err("theme failed".into())
+            }
+        }
+        Action::SetDnd(on) => {
+            if theme::set_notifications_muted(*on) {
+                Ok(())
+            } else {
+                Err("notifications failed".into())
+            }
+        }
         Action::SetAirplane(on) => set_airplane(*on),
         Action::ConnectWifi(profile) => wifi::connect(profile),
         Action::DisconnectWifi => wifi::disconnect(),
@@ -295,25 +332,25 @@ fn worker(proxy: EventLoopProxy<UserEvent>, receiver: Receiver<Action>) {
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let foreground = focus::current(own_pid);
-        if tick % 5 != 0 && foreground == last_foreground {
+        if !tick.is_multiple_of(5) && foreground == last_foreground {
             continue;
         }
         last_foreground = foreground.clone();
-        let mut view = read_view(own_pid, &brightness, refresh_brightness || tick % 75 == 0);
-        if view.app.name.is_empty() {
-            if let Some(f) = &foreground {
-                view.app = AppView { name: f.name.clone(), focused: true };
-            }
+        let mut view = read_view(own_pid, &brightness, refresh_brightness || tick.is_multiple_of(75));
+        if view.app.name.is_empty()
+            && let Some(f) = &foreground
+        {
+            view.app = AppView { name: f.name.clone(), focused: true };
         }
         brightness = view.brightness.clone();
         refresh_brightness = false;
         view.error = last_error.clone();
-        if let Ok(json) = serde_json::to_string(&view) {
-            if json != last_json {
-                last_json = json.clone();
-                if proxy.send_event(UserEvent::System(json, foreground.map(|f| f.hwnd))).is_err() {
-                    return;
-                }
+        if let Ok(json) = serde_json::to_string(&view)
+            && json != last_json
+        {
+            last_json = json.clone();
+            if proxy.send_event(UserEvent::System(json, foreground.map(|f| f.hwnd))).is_err() {
+                return;
             }
         }
     }
@@ -323,19 +360,39 @@ fn execute(action: &Action, proxy: &EventLoopProxy<UserEvent>) -> (Option<String
     let result: Result<(), String> = match action {
         Action::SetRadio(kind, on) => radios::set(*kind, *on),
         Action::SetVolume(level) => {
-            if audio::set_level(*level) { Ok(()) } else { Err("volume unavailable".into()) }
+            if audio::set_level(*level) {
+                Ok(())
+            } else {
+                Err("volume unavailable".into())
+            }
         }
         Action::SetMute(muted) => {
-            if audio::set_muted(*muted) { Ok(()) } else { Err("volume unavailable".into()) }
+            if audio::set_muted(*muted) {
+                Ok(())
+            } else {
+                Err("volume unavailable".into())
+            }
         }
         Action::SetBrightness(level) => {
-            if brightness::set(*level) { Ok(()) } else { Err("brightness unavailable on this display".into()) }
+            if brightness::set(*level) {
+                Ok(())
+            } else {
+                Err("brightness unavailable on this display".into())
+            }
         }
         Action::SetDark(dark) => {
-            if theme::set_dark(*dark) { Ok(()) } else { Err("could not change theme".into()) }
+            if theme::set_dark(*dark) {
+                Ok(())
+            } else {
+                Err("could not change theme".into())
+            }
         }
         Action::SetDnd(on) => {
-            if theme::set_notifications_muted(*on) { Ok(()) } else { Err("could not change notifications".into()) }
+            if theme::set_notifications_muted(*on) {
+                Ok(())
+            } else {
+                Err("could not change notifications".into())
+            }
         }
         Action::SetAirplane(on) => set_airplane(*on),
         Action::ConnectWifi(profile) => wifi::connect(profile),
@@ -369,10 +426,7 @@ fn execute(action: &Action, proxy: &EventLoopProxy<UserEvent>) -> (Option<String
 fn set_airplane(on: bool) -> Result<(), String> {
     let path = airplane_memory_path();
     if on {
-        let memory = AirplaneMemory {
-            wifi: radios::read(Kind::WiFi).on,
-            bluetooth: radios::read(Kind::Bluetooth).on,
-        };
+        let memory = AirplaneMemory { wifi: radios::read(Kind::WiFi).on, bluetooth: radios::read(Kind::Bluetooth).on };
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -388,7 +442,8 @@ fn set_airplane(on: bool) -> Result<(), String> {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or(AirplaneMemory { wifi: true, bluetooth: true });
-        let wifi = if memory.wifi && radios::read(Kind::WiFi).available { radios::set(Kind::WiFi, true) } else { Ok(()) };
+        let wifi =
+            if memory.wifi && radios::read(Kind::WiFi).available { radios::set(Kind::WiFi, true) } else { Ok(()) };
         let bluetooth = if memory.bluetooth && radios::read(Kind::Bluetooth).available {
             radios::set(Kind::Bluetooth, true)
         } else {

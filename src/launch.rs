@@ -2,8 +2,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, SW_RESTORE, SW_SHOWNORMAL,
-    SetForegroundWindow, ShowWindow,
+    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow,
+    ShowWindow,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 

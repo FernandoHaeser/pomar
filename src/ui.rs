@@ -31,10 +31,9 @@ const FILES: [(&str, &str, &str); 15] = [
 
 pub fn serve(path: &str) -> Response<Cow<'static, [u8]>> {
     match FILES.iter().find(|(name, _, _)| *name == path) {
-        Some((_, body, mime)) => Response::builder()
-            .header(CONTENT_TYPE, *mime)
-            .body(Cow::Borrowed(body.as_bytes()))
-            .unwrap(),
+        Some((_, body, mime)) => {
+            Response::builder().header(CONTENT_TYPE, *mime).body(Cow::Borrowed(body.as_bytes())).unwrap()
+        }
         None => Response::builder().status(404).body(Cow::Borrowed(&b""[..])).unwrap(),
     }
 }

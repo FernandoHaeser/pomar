@@ -1,13 +1,11 @@
 use crate::appbar::Edge;
 use std::ffi::c_void;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
-use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
-};
+use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Geometry {
@@ -60,10 +58,7 @@ pub struct MonitorAreas {
 pub fn primary_monitor() -> MonitorAreas {
     unsafe {
         let monitor: HMONITOR = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(monitor, &mut info);
         let work = if crate::taskbar::hidden_by_window() { info.rcMonitor } else { info.rcWork };
         MonitorAreas { full: info.rcMonitor, work }
@@ -116,12 +111,7 @@ pub fn compute(
     let shelf_left = center - shelf_width / 2;
     let shelf_top = bottom_edge - shelf_height;
     Geometry {
-        shelf: RECT {
-            left: shelf_left,
-            top: shelf_top,
-            right: shelf_left + shelf_width,
-            bottom: bottom_edge,
-        },
+        shelf: RECT { left: shelf_left, top: shelf_top, right: shelf_left + shelf_width, bottom: bottom_edge },
         face: RECT {
             left: shelf_left - side,
             top: shelf_top - headroom,

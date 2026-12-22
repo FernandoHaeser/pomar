@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod apps;
 mod appbar;
+mod apps;
 mod autohide;
 mod autostart;
 mod bar;
@@ -208,7 +208,9 @@ impl App {
         let dark = self.settings_dark;
         let glass = self.config.glass.clone();
         if let Some(settings) = self.settings.as_mut() {
-            let _ = settings.webview.evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(dark)));
+            let _ = settings
+                .webview
+                .evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(dark)));
             let _ = settings.webview.evaluate_script(&format!("window.pomar && window.pomar.load({payload})"));
             settings.show(scale, &glass);
         }
@@ -244,7 +246,12 @@ impl App {
         }
     }
 
-    fn handle_tray(&mut self, action: TrayAction, target: &EventLoopWindowTarget<UserEvent>, control_flow: &mut ControlFlow) {
+    fn handle_tray(
+        &mut self,
+        action: TrayAction,
+        target: &EventLoopWindowTarget<UserEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
         match action {
             TrayAction::Settings => self.open_settings(target),
             TrayAction::ToggleDock => {
@@ -274,11 +281,13 @@ impl App {
                 }
             }
             Some("layout") => {
-                if let Some(length) = value.get("length").and_then(|v| v.as_f64()) {
-                    if length.is_finite() && length > 0.0 && (length - self.layout_length).abs() > 0.5 {
-                        self.layout_length = length;
-                        self.relayout_dock();
-                    }
+                if let Some(length) = value.get("length").and_then(|v| v.as_f64())
+                    && length.is_finite()
+                    && length > 0.0
+                    && (length - self.layout_length).abs() > 0.5
+                {
+                    self.layout_length = length;
+                    self.relayout_dock();
                 }
             }
             Some("activate") => {
@@ -314,12 +323,13 @@ impl App {
         match value.get("type").and_then(|v| v.as_str()) {
             Some("ready") => {
                 if !self.system_json.is_empty() {
-                    let _ = self.bar_webview.evaluate_script(&format!("window.pomar && window.pomar.system({})", self.system_json));
+                    let _ = self
+                        .bar_webview
+                        .evaluate_script(&format!("window.pomar && window.pomar.system({})", self.system_json));
                 }
-                let _ = self.bar_webview.evaluate_script(&format!(
-                    "window.pomar && window.pomar.setMode('{}')",
-                    mode_name(self.bar_dark)
-                ));
+                let _ = self
+                    .bar_webview
+                    .evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(self.bar_dark)));
                 let _ = self.bar_webview.evaluate_script(&format!(
                     "window.pomar && window.pomar.config({})",
                     serde_json::json!({ "battery_percent": self.config.bar.show_battery_percent })
@@ -340,15 +350,15 @@ impl App {
                         "window.pomar && window.pomar.setMode('{}')",
                         mode_name(self.popover_dark)
                     ));
-                    let system = if self.system_json.is_empty() { "null".to_string() } else { self.system_json.clone() };
+                    let system =
+                        if self.system_json.is_empty() { "null".to_string() } else { self.system_json.clone() };
                     let _ = self.popover.webview.evaluate_script(&format!(
                         "window.pomar && window.pomar.open({}, {system})",
                         eval_json_arg(&view)
                     ));
-                    let _ = self.bar_webview.evaluate_script(&format!(
-                        "window.pomar && window.pomar.setPopover({})",
-                        eval_json_arg(&view)
-                    ));
+                    let _ = self
+                        .bar_webview
+                        .evaluate_script(&format!("window.pomar && window.pomar.setPopover({})", eval_json_arg(&view)));
                     self.system_handle.send(system::Action::Refresh);
                 }
             }
@@ -428,7 +438,9 @@ impl App {
                 let payload = self.settings_payload();
                 let dark = self.settings_dark;
                 if let Some(settings) = self.settings.as_ref() {
-                    let _ = settings.webview.evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(dark)));
+                    let _ = settings
+                        .webview
+                        .evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(dark)));
                     let _ = settings.webview.evaluate_script(&format!("window.pomar && window.pomar.load({payload})"));
                     if settings.visible {
                         let _ = settings.webview.evaluate_script("window.pomar && window.pomar.shown()");
@@ -467,7 +479,12 @@ impl App {
         }
     }
 
-    fn handle(&mut self, event: Event<UserEvent>, target: &EventLoopWindowTarget<UserEvent>, control_flow: &mut ControlFlow) {
+    fn handle(
+        &mut self,
+        event: Event<UserEvent>,
+        target: &EventLoopWindowTarget<UserEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
         match event {
             Event::UserEvent(UserEvent::Push(json)) => {
                 self.eval_dock(&format!("window.pomar && window.pomar.update({json})"));
@@ -644,7 +661,8 @@ fn main() {
     let bar = Bar::new(bar_glass, bar_window.hwnd());
 
     let popover_window = ui::make_face(&event_loop, "Pomar Panel");
-    let popover_webview = ui::make_webview(&mut web_context, &popover_window, Surface::Popover, "popover.html", proxy.clone());
+    let popover_webview =
+        ui::make_webview(&mut web_context, &popover_window, Surface::Popover, "popover.html", proxy.clone());
     let popover_glass = GlassWindow::create(
         "popover",
         initial.glass.clone(),

@@ -24,7 +24,6 @@ pub struct SettingsWindow {
     pub webview: WebView,
     pub glass: GlassWindow,
     pub visible: bool,
-    pub dark: bool,
     pad: i32,
 }
 
@@ -54,7 +53,7 @@ impl SettingsWindow {
             },
         )
         .ok()?;
-        Some(SettingsWindow { window, webview, glass, visible: false, dark: true, pad: SETTINGS_PAD as i32 })
+        Some(SettingsWindow { window, webview, glass, visible: false, pad: SETTINGS_PAD as i32 })
     }
 
     pub fn show(&mut self, scale: f64, glass_settings: &GlassSettings) {
@@ -63,7 +62,12 @@ impl SettingsWindow {
         let rect = centered_rect(monitor.work, px(SETTINGS_WIDTH), px(SETTINGS_HEIGHT), px(24.0));
         self.pad = px(SETTINGS_PAD);
         self.glass.set_settings(glass_settings.clone());
-        self.glass.set_shape(Shape { radius: px(SETTINGS_RADIUS) as f32, pad: self.pad, tint_strength: 1.0, veil: false });
+        self.glass.set_shape(Shape {
+            radius: px(SETTINGS_RADIUS) as f32,
+            pad: self.pad,
+            tint_strength: 1.0,
+            veil: false,
+        });
         self.glass.set_opacity(255);
         unsafe {
             let face = HWND(self.window.hwnd() as *mut c_void);

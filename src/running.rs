@@ -4,9 +4,8 @@ use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongW,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowThreadProcessId, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -73,11 +72,7 @@ unsafe fn inspect(hwnd: HWND) -> Option<RunningWindow> {
             return None;
         }
         let exe_path = process_path(hwnd)?;
-        Some(RunningWindow {
-            hwnd: hwnd.0 as isize,
-            exe_key: crate::apps::normalize(&exe_path),
-            exe_path,
-        })
+        Some(RunningWindow { hwnd: hwnd.0 as isize, exe_key: crate::apps::normalize(&exe_path), exe_path })
     }
 }
 

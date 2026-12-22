@@ -44,10 +44,6 @@ impl DockSettings {
         self.icon_size + 28
     }
 
-    pub fn is_vertical(&self) -> bool {
-        self.position != "bottom"
-    }
-
     pub fn headroom(&self) -> u32 {
         (self.icon_size as f32 * (self.max_scale - 1.0)).ceil() as u32 + 36
     }
@@ -101,7 +97,14 @@ pub struct BarSettings {
 
 impl Default for BarSettings {
     fn default() -> Self {
-        Self { enabled: true, height: 28, opacity: 0.55, reserve_work_area: true, auto_hide: false, show_battery_percent: true }
+        Self {
+            enabled: true,
+            height: 28,
+            opacity: 0.55,
+            reserve_work_area: true,
+            auto_hide: false,
+            show_battery_percent: true,
+        }
     }
 }
 
@@ -155,11 +158,7 @@ impl Default for Config {
 }
 
 fn entry(name: &str, path: &str) -> AppEntry {
-    AppEntry {
-        name: Some(name.into()),
-        path: path.into(),
-        args: None,
-    }
+    AppEntry { name: Some(name.into()), path: path.into(), args: None }
 }
 
 pub fn expand_env(text: &str) -> String {
@@ -265,8 +264,7 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
 
 pub fn load(path: &Path) -> Result<Config, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let mut config: Config =
-        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    let mut config: Config = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
     config.dock = config.dock.sanitized();
     config.glass = config.glass.sanitized();
     config.bar = config.bar.sanitized();
@@ -295,7 +293,8 @@ mod tests {
 
     #[test]
     fn glass_settings_reject_unknown_values() {
-        let glass = GlassSettings { quality: "ultra".into(), mode: "x".into(), intensity: 9.0, ..Default::default() }.sanitized();
+        let glass = GlassSettings { quality: "ultra".into(), mode: "x".into(), intensity: 9.0, ..Default::default() }
+            .sanitized();
         assert_eq!(glass.quality, "auto");
         assert_eq!(glass.mode, "auto");
         assert_eq!(glass.intensity, 1.5);
@@ -324,8 +323,6 @@ mod tests {
     fn unknown_dock_position_falls_back_to_bottom() {
         let dock = DockSettings { position: "top".into(), ..Default::default() }.sanitized();
         assert_eq!(dock.position, "bottom");
-        assert!(!dock.is_vertical());
-        assert!(DockSettings { position: "left".into(), ..Default::default() }.is_vertical());
     }
 
     #[test]

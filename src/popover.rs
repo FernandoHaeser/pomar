@@ -33,6 +33,7 @@ pub enum Align {
     Right,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn panel_rect(
     monitor: RECT,
     bar_bottom: i32,
@@ -89,12 +90,29 @@ impl Popover {
         self.window.hwnd()
     }
 
-    pub fn place(&mut self, width_css: f64, height_css: f64, scale: f64, bar_bottom: i32, origin_x: i32, glass_settings: &GlassSettings) {
+    pub fn place(
+        &mut self,
+        width_css: f64,
+        height_css: f64,
+        scale: f64,
+        bar_bottom: i32,
+        origin_x: i32,
+        glass_settings: &GlassSettings,
+    ) {
         let px = |v: f64| (v * scale).round() as i32;
         let monitor = placement::primary_monitor().full;
         let (x_css, right) = self.anchor;
         let align = if right { Align::Right } else { Align::Left };
-        let rect = panel_rect(monitor, bar_bottom, origin_x + px(x_css), align, px(width_css), px(height_css), px(6.0), px(8.0));
+        let rect = panel_rect(
+            monitor,
+            bar_bottom,
+            origin_x + px(x_css),
+            align,
+            px(width_css),
+            px(height_css),
+            px(6.0),
+            px(8.0),
+        );
         *self.rect.lock().unwrap() = rect;
         let pad = px(POPOVER_PAD);
         self.glass.set_settings(glass_settings.clone());

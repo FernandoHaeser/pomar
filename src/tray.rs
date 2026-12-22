@@ -10,10 +10,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos,
-    GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MF_CHECKED, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_LBUTTONUP,
-    WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -58,7 +58,9 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     };
     unsafe {
         let module = GetModuleHandleW(None).unwrap_or_default();
-        if let Ok(handle) = LoadImageW(Some(module.into()), PCWSTR(1 as *const u16), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR) {
+        if let Ok(handle) =
+            LoadImageW(Some(module.into()), PCWSTR(std::ptr::dangling::<u16>()), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR)
+        {
             data.hIcon = HICON(handle.0);
         }
     }
@@ -72,12 +74,7 @@ fn show_menu(hwnd: HWND) {
         let Ok(menu) = CreatePopupMenu() else { return };
         let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings..."));
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING | check(DOCK_VISIBLE.load(Ordering::Relaxed)),
-            MENU_DOCK,
-            w!("Show dock"),
-        );
+        let _ = AppendMenuW(menu, MF_STRING | check(DOCK_VISIBLE.load(Ordering::Relaxed)), MENU_DOCK, w!("Show dock"));
         let _ = AppendMenuW(menu, MF_STRING | check(autostart::is_enabled()), MENU_AUTOSTART, w!("Start with Windows"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("Open config folder"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
