@@ -396,7 +396,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         HOOK_NANOS_TOTAL.fetch_add(nanos, Ordering::Relaxed);
         HOOK_NANOS_MAX.fetch_max(nanos, Ordering::Relaxed);
         let calls = HOOK_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
-        if calls % 200 == 0 {
+        if calls.is_multiple_of(200) {
             crate::log::write(&format!(
                 "keyboard hook: {calls} events, mean {:.1} us, max {:.1} us",
                 HOOK_NANOS_TOTAL.load(Ordering::Relaxed) as f64 / calls as f64 / 1000.0,
