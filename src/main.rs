@@ -1,12 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appbar;
-mod capture_probe;
 mod apps;
 mod autohide;
 mod autostart;
 mod bar;
 mod builtin_icons;
+mod capture_probe;
 mod config;
 mod desktop_icons;
 mod dock;
@@ -182,6 +182,7 @@ impl App {
             self.bar_enabled = false;
             self.bar.hide();
         }
+        taskbar::reclaim_hidden_tray_area();
     }
 
     fn apply_taskbar_setting(&mut self) {
@@ -973,6 +974,7 @@ fn main() {
     if app.bar_enabled {
         app.relayout_bar();
     }
+    taskbar::reclaim_hidden_tray_area();
     if cli_has("--open-settings") {
         let _ = proxy.send_event(UserEvent::Tray(TrayAction::Settings));
     }

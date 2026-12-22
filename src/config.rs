@@ -22,7 +22,7 @@ impl Default for DockSettings {
             magnify_radius: 140.0,
             margin: 10,
             position: "bottom".into(),
-            reserve_work_area: true,
+            reserve_work_area: false,
             auto_hide: false,
         }
     }
@@ -180,6 +180,14 @@ pub struct Config {
     pub pinned_folder: Option<String>,
     pub apps: Vec<AppEntry>,
     pub show_running_unpinned: bool,
+    #[serde(default = "legacy_schema_version")]
+    pub schema_version: u32,
+}
+
+pub const SCHEMA_VERSION: u32 = 2;
+
+fn legacy_schema_version() -> u32 {
+    0
 }
 
 impl Default for Config {
@@ -201,6 +209,7 @@ impl Default for Config {
                 entry("Terminal", "%WINDIR%\\System32\\cmd.exe"),
             ],
             show_running_unpinned: true,
+            schema_version: SCHEMA_VERSION,
         }
     }
 }
@@ -271,6 +280,7 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("desktop".into(), serde_json::to_value(&config.desktop).expect("desktop serializes"));
     object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
     object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
+    object.insert("schema_version".into(), config.schema_version.into());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -330,12 +340,42 @@ pub fn load(path: &Path) -> Result<Config, String> {
     config.glass = config.glass.sanitized();
     config.bar = config.bar.sanitized();
     config.launcher = config.launcher.sanitized();
+    if migrate(&mut config) {
+        let _ = save_sections(path, &config);
+    }
     Ok(config)
+}
+
+pub fn migrate(config: &mut Config) -> bool {
+    if config.schema_version >= SCHEMA_VERSION {
+        return false;
+    }
+    config.dock.reserve_work_area = false;
+    config.schema_version = SCHEMA_VERSION;
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_config_migrates_dock_to_overlap_once() {
+        let mut legacy: Config = serde_json::from_str(r#"{"dock":{"reserve_work_area":true}}"#).unwrap();
+        assert_eq!(legacy.schema_version, 0);
+        assert!(migrate(&mut legacy));
+        assert!(!legacy.dock.reserve_work_area);
+        legacy.dock.reserve_work_area = true;
+        assert!(!migrate(&mut legacy));
+        assert!(legacy.dock.reserve_work_area);
+    }
+
+    #[test]
+    fn new_config_does_not_reserve_for_the_dock() {
+        let fresh = Config::default();
+        assert!(!fresh.dock.reserve_work_area);
+        assert_eq!(fresh.schema_version, SCHEMA_VERSION);
+    }
 
     #[test]
     fn env_vars_expand_and_unknown_stay() {

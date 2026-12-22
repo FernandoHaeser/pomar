@@ -1,8 +1,9 @@
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
+    ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput,
@@ -68,8 +69,15 @@ pub fn run(seconds: f32) -> Result<Report, String> {
         let context = context.ok_or("no context")?;
         let duplication = output1.DuplicateOutput(&device).map_err(|e| format!("DuplicateOutput: {e}"))?;
         let started = Instant::now();
-        let mut report =
-            Report { frames: 0, seconds: 0.0, mean_luma: 0.0, bar_mean_luma: 0.0, black_frames: 0, width: 0, height: 0 };
+        let mut report = Report {
+            frames: 0,
+            seconds: 0.0,
+            mean_luma: 0.0,
+            bar_mean_luma: 0.0,
+            black_frames: 0,
+            width: 0,
+            height: 0,
+        };
         let mut luma_sum = 0.0f32;
         let mut bar_sum = 0.0f32;
         let mut staging: Option<ID3D11Texture2D> = None;
@@ -105,7 +113,10 @@ pub fn run(seconds: f32) -> Result<Report, String> {
             let (width, height) = (desc.Width as usize, desc.Height as usize);
             let (mut total, mut bar_total, mut bar_count, mut count) = (0.0f32, 0.0f32, 0u32, 0u32);
             for y in (0..height).step_by(4) {
-                let row = std::slice::from_raw_parts((mapped.pData as *const u8).add(y * mapped.RowPitch as usize), width * 4);
+                let row = std::slice::from_raw_parts(
+                    (mapped.pData as *const u8).add(y * mapped.RowPitch as usize),
+                    width * 4,
+                );
                 for x in (0..width).step_by(4) {
                     let value = luma(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
                     total += value;

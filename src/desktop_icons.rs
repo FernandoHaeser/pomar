@@ -30,6 +30,8 @@ pub struct Layout {
     pub spacing_y: i32,
     pub auto_arrange: bool,
     pub snap_to_grid: bool,
+    #[serde(default)]
+    pub origin: [i32; 2],
 }
 
 struct View {
@@ -90,6 +92,8 @@ pub fn capture() -> Option<Layout> {
     let view = open_view()?;
     unsafe {
         let mut layout = Layout::default();
+        let work = work_area();
+        layout.origin = [work[0], work[1]];
         let mut spacing = POINT::default();
         if view.view.GetSpacing(&mut spacing).is_ok() {
             layout.spacing_x = spacing.x;
@@ -109,14 +113,110 @@ pub fn capture() -> Option<Layout> {
     }
 }
 
+pub fn shifted(saved: &Layout, work: [i32; 4]) -> Vec<IconPosition> {
+    let (dx, dy) = (work[0] - saved.origin[0], work[1] - saved.origin[1]);
+    saved.icons.iter().map(|icon| IconPosition { name: icon.name.clone(), x: icon.x + dx, y: icon.y + dy }).collect()
+}
+
+fn find_list_view() -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW};
+    use windows::core::w;
+    unsafe {
+        let mut hosts = Vec::new();
+        if let Ok(progman) = FindWindowW(w!("Progman"), None) {
+            hosts.push(progman);
+        }
+        let mut previous = None;
+        while let Ok(worker) = FindWindowExW(None, previous, w!("WorkerW"), None) {
+            hosts.push(worker);
+            previous = Some(worker);
+        }
+        for host in hosts {
+            if let Ok(view) = FindWindowExW(Some(host), None, w!("SHELLDLL_DefView"), None)
+                && let Ok(list) = FindWindowExW(Some(view), None, w!("SysListView32"), None)
+            {
+                return Some(list);
+            }
+        }
+        None
+    }
+}
+
+const DEFAULT_SPACING_X: i32 = 78;
+
+pub fn list_area_for(work: [i32; 4], spacing_x: i32) -> [i32; 4] {
+    let inset = if spacing_x > 0 { spacing_x } else { DEFAULT_SPACING_X };
+    [work[0] - inset, work[1], work[2], work[3]]
+}
+
+fn set_list_area(area: [i32; 4]) {
+    use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
+    use windows::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+    use windows::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_WRITE};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+    const LVM_SETWORKAREAS: u32 = 0x1041;
+    let Some(list) = find_list_view() else { return };
+    let send = |count: usize, rect: isize| unsafe {
+        let _ = SendMessageTimeoutW(list, LVM_SETWORKAREAS, WPARAM(count), LPARAM(rect), SMTO_ABORTIFHUNG, 500, None);
+    };
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(list, Some(&mut pid));
+        let Ok(process) = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_WRITE, false, pid) else { return };
+        let remote = VirtualAllocEx(process, None, 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if !remote.is_null() {
+            let bytes: Vec<u8> = area.iter().flat_map(|v| v.to_le_bytes()).collect();
+            if WriteProcessMemory(process, remote, bytes.as_ptr().cast(), bytes.len(), None).is_ok() {
+                send(1, remote as isize);
+            }
+            let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        }
+        let _ = CloseHandle(process);
+    }
+}
+
+fn set_spacing(x: i32, y: i32) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+    const LVM_SETICONSPACING: u32 = 0x1035;
+    if let Some(list) = find_list_view() {
+        let packed = ((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF);
+        unsafe {
+            let _ = SendMessageTimeoutW(
+                list,
+                LVM_SETICONSPACING,
+                WPARAM(0),
+                LPARAM(packed as isize),
+                SMTO_ABORTIFHUNG,
+                500,
+                None,
+            );
+        }
+    }
+}
+
 pub fn restore(saved: &Layout) -> usize {
     let Some(view) = open_view() else { return 0 };
-    let wanted: HashMap<&str, (i32, i32)> = saved.icons.iter().map(|i| (i.name.as_str(), (i.x, i.y))).collect();
+    unsafe {
+        let mut spacing = POINT::default();
+        if saved.spacing_x > 0
+            && view.view.GetSpacing(&mut spacing).is_ok()
+            && (spacing.x, spacing.y) != (saved.spacing_x, saved.spacing_y)
+        {
+            set_spacing(saved.spacing_x, saved.spacing_y);
+        }
+    }
+    let work = work_area();
+    set_list_area(list_area_for(work, saved.spacing_x));
+    let targets: HashMap<String, (i32, i32)> = shifted(saved, work).into_iter().map(|i| (i.name, (i.x, i.y))).collect();
     let items = view.items();
     let mut pidls: Vec<*const ITEMIDLIST> = Vec::new();
     let mut points: Vec<POINT> = Vec::new();
     for (pidl, name) in &items {
-        if let Some((x, y)) = wanted.get(name.as_str()) {
+        if let Some((x, y)) = targets.get(name.as_str()) {
             pidls.push(*pidl as *const ITEMIDLIST);
             points.push(POINT { x: *x, y: *y });
         }
@@ -124,12 +224,33 @@ pub fn restore(saved: &Layout) -> usize {
     let moved = pidls.len();
     if moved > 0 {
         unsafe {
+            let flags = view.view.GetCurrentFolderFlags().unwrap_or(0);
+            let snap = FWF_SNAPTOGRID.0 as u32;
+            let auto = FWF_AUTOARRANGE.0 as u32;
+            if flags & auto == 0 {
+                let _ = view.view.SetCurrentFolderFlags(auto, auto);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = view.view.SetCurrentFolderFlags(auto, 0);
+            }
+            if flags & snap != 0 {
+                let _ = view.view.SetCurrentFolderFlags(snap, 0);
+            }
             let _ = view.view.SelectAndPositionItems(
                 moved as u32,
                 pidls.as_ptr(),
                 Some(points.as_ptr()),
                 SVSI_POSITIONITEM.0 as u32,
             );
+            if flags & snap != 0 {
+                let _ = view.view.SetCurrentFolderFlags(snap, snap);
+            }
+            let mut spacing = POINT::default();
+            if saved.spacing_x > 0
+                && view.view.GetSpacing(&mut spacing).is_ok()
+                && (spacing.x, spacing.y) != (saved.spacing_x, saved.spacing_y)
+            {
+                set_spacing(saved.spacing_x, saved.spacing_y);
+            }
         }
     }
     for (pidl, _) in items {
@@ -358,6 +479,26 @@ mod tests {
     }
 
     #[test]
+    fn list_area_tracks_the_work_area_origin() {
+        assert_eq!(list_area_for([0, 28, 1920, 1080], 78), [-78, 28, 1920, 1080]);
+        assert_eq!(list_area_for([48, 0, 1920, 1080], 78), [-30, 0, 1920, 1080]);
+        assert_eq!(list_area_for([48, 0, 1920, 1080], 0), [-30, 0, 1920, 1080]);
+    }
+
+    #[test]
+    fn icons_follow_the_work_area_origin() {
+        let saved = Layout {
+            icons: vec![IconPosition { name: "a".into(), x: 71, y: 2 }],
+            origin: [48, 0],
+            ..Default::default()
+        };
+        let moved = shifted(&saved, [0, 28, 1920, 1080]);
+        assert_eq!((moved[0].x, moved[0].y), (23, 30));
+        let same = shifted(&saved, [48, 0, 1920, 1080]);
+        assert_eq!((same[0].x, same[0].y), (71, 2));
+    }
+
+    #[test]
     fn layout_round_trips_through_json() {
         let stored = Stored {
             owner_pid: 7,
@@ -368,6 +509,7 @@ mod tests {
                 spacing_y: 82,
                 auto_arrange: false,
                 snap_to_grid: true,
+                origin: [48, 0],
             },
         };
         let text = serde_json::to_string(&stored).unwrap();

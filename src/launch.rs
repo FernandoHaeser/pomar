@@ -35,10 +35,6 @@ pub fn activate(hwnd: isize) {
         if IsIconic(target).as_bool() {
             let _ = ShowWindow(target, SW_RESTORE);
         }
-        if std::env::var_os("POMAR_NOATTACH").is_some() {
-            let _ = SetForegroundWindow(target);
-            return;
-        }
         let foreground = GetForegroundWindow();
         let foreground_thread = GetWindowThreadProcessId(foreground, None);
         let current_thread = GetCurrentThreadId();
