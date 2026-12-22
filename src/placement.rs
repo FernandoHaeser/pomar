@@ -1,0 +1,100 @@
+use std::ffi::c_void;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+};
+use windows::Win32::Foundation::POINT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Geometry {
+    pub shelf: RECT,
+    pub face: RECT,
+    pub monitor: RECT,
+}
+
+impl Geometry {
+    pub fn shelf_width(&self) -> i32 {
+        self.shelf.right - self.shelf.left
+    }
+
+    pub fn shelf_height(&self) -> i32 {
+        self.shelf.bottom - self.shelf.top
+    }
+
+    pub fn hidden_offset(&self) -> i32 {
+        (self.monitor.bottom - 1) - self.face.top
+    }
+}
+
+pub struct MonitorAreas {
+    pub full: RECT,
+    pub work: RECT,
+}
+
+pub fn primary_monitor() -> MonitorAreas {
+    unsafe {
+        let monitor: HMONITOR = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        MonitorAreas { full: info.rcMonitor, work: info.rcWork }
+    }
+}
+
+pub fn compute(
+    monitor: &MonitorAreas,
+    bottom_edge: i32,
+    shelf_width: i32,
+    shelf_height: i32,
+    headroom: i32,
+    side: i32,
+) -> Geometry {
+    let center = (monitor.full.left + monitor.full.right) / 2;
+    let shelf_left = center - shelf_width / 2;
+    let shelf_top = bottom_edge - shelf_height;
+    Geometry {
+        shelf: RECT {
+            left: shelf_left,
+            top: shelf_top,
+            right: shelf_left + shelf_width,
+            bottom: bottom_edge,
+        },
+        face: RECT {
+            left: shelf_left - side,
+            top: shelf_top - headroom,
+            right: shelf_left + shelf_width + side,
+            bottom: bottom_edge,
+        },
+        monitor: monitor.full,
+    }
+}
+
+pub fn apply(face: isize, shelf: isize, geometry: &Geometry, offset_y: i32) {
+    let face_hwnd = HWND(face as *mut c_void);
+    let shelf_hwnd = HWND(shelf as *mut c_void);
+    unsafe {
+        let _ = SetWindowPos(
+            face_hwnd,
+            Some(HWND_TOPMOST),
+            geometry.face.left,
+            geometry.face.top + offset_y,
+            geometry.face.right - geometry.face.left,
+            geometry.face.bottom - geometry.face.top,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        let _ = SetWindowPos(
+            shelf_hwnd,
+            Some(face_hwnd),
+            geometry.shelf.left,
+            geometry.shelf.top + offset_y,
+            geometry.shelf_width(),
+            geometry.shelf_height(),
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}

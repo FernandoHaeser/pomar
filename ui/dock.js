@@ -1,0 +1,203 @@
+(() => {
+  const FALLBACK_ICON =
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0" stop-color="#8e9aaf"/><stop offset="1" stop-color="#4a5568"/>' +
+        "</linearGradient></defs>" +
+        '<rect x="4" y="4" width="56" height="56" rx="14" fill="url(#g)"/>' +
+        '<rect x="14" y="18" width="36" height="28" rx="4" fill="none" stroke="#fff" stroke-width="3"/>' +
+        '<line x1="14" y1="25" x2="50" y2="25" stroke="#fff" stroke-width="3"/>' +
+        "</svg>"
+    );
+
+  const root = document.documentElement;
+  const face = document.getElementById("face");
+  const shelf = document.getElementById("shelf");
+  const row = document.getElementById("row");
+  const label = document.getElementById("label");
+
+  const state = {
+    settings: { icon_size: 48, max_scale: 1.5, magnify_radius: 130, shelf_height: 72 },
+    items: [],
+    key: "",
+    slots: [],
+    current: [],
+    pointerX: 0,
+    pointerY: 0,
+    active: false,
+    frame: 0,
+    reportedWidth: 0,
+  };
+
+  function send(message) {
+    if (window.ipc && window.ipc.postMessage) {
+      window.ipc.postMessage(JSON.stringify(message));
+    }
+  }
+
+  function applySettings(settings) {
+    state.settings = settings;
+    root.style.setProperty("--icon", settings.icon_size + "px");
+    root.style.setProperty("--shelf-h", settings.shelf_height + "px");
+  }
+
+  function buildKey(items) {
+    return items.map((i) => [i.id, i.name, i.pinned, i.icon ? i.icon.length : 0].join("|")).join("\n");
+  }
+
+  function render(items) {
+    state.items = items;
+    const key = buildKey(items);
+    if (key === state.key) {
+      state.slots.forEach((slot, index) => {
+        slot.element.classList.toggle("running", items[slot.index].running);
+      });
+      return;
+    }
+    state.key = key;
+    row.textContent = "";
+    state.slots = [];
+    state.current = [];
+    let separatorAdded = false;
+    const hasPinned = items.some((i) => i.pinned);
+    items.forEach((item, index) => {
+      if (!item.pinned && hasPinned && !separatorAdded) {
+        const separator = document.createElement("div");
+        separator.className = "sep";
+        row.appendChild(separator);
+        separatorAdded = true;
+      }
+      const slot = document.createElement("div");
+      slot.className = "slot" + (item.running ? " running" : "");
+      const button = document.createElement("button");
+      button.className = "item";
+      button.type = "button";
+      button.setAttribute("aria-label", item.name);
+      const image = document.createElement("img");
+      image.className = "icon";
+      image.alt = "";
+      image.draggable = false;
+      image.src = item.icon || FALLBACK_ICON;
+      image.addEventListener("error", () => {
+        image.src = FALLBACK_ICON;
+      });
+      const dot = document.createElement("div");
+      dot.className = "dot";
+      button.appendChild(image);
+      slot.appendChild(button);
+      slot.appendChild(dot);
+      row.appendChild(slot);
+      button.addEventListener("click", () => onActivate(index, image));
+      button.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        send({ type: "contextmenu", id: state.items[index].id });
+      });
+      state.slots.push({ element: slot, button, index });
+      state.current.push(1);
+    });
+    reportLayout();
+  }
+
+  function reportLayout() {
+    const width = shelf.getBoundingClientRect().width;
+    if (Math.abs(width - state.reportedWidth) > 0.5) {
+      state.reportedWidth = width;
+      send({ type: "layout", width });
+    }
+  }
+
+  function onActivate(index, image) {
+    const item = state.items[index];
+    if (!item.running) {
+      image.classList.remove("bouncing");
+      void image.offsetWidth;
+      image.classList.add("bouncing");
+      image.addEventListener("animationend", () => image.classList.remove("bouncing"), { once: true });
+    }
+    send({ type: "activate", id: item.id });
+  }
+
+  function falloff(distance, radius) {
+    if (distance >= radius) return 0;
+    return 0.5 * (1 + Math.cos((Math.PI * distance) / radius));
+  }
+
+  function step() {
+    state.frame = 0;
+    const { max_scale, magnify_radius, icon_size } = state.settings;
+    let moving = false;
+    let hovered = -1;
+    state.slots.forEach((slot, i) => {
+      const rect = slot.element.getBoundingClientRect();
+      const center = rect.left + rect.width / 2;
+      const distance = Math.abs(state.pointerX - center);
+      const target = state.active ? 1 + (max_scale - 1) * falloff(distance, magnify_radius) : 1;
+      const next = state.current[i] + (target - state.current[i]) * 0.35;
+      state.current[i] = Math.abs(next - target) < 0.002 ? target : next;
+      if (state.current[i] !== target) moving = true;
+      slot.button.style.transform = state.current[i] === 1 ? "" : "scale(" + state.current[i].toFixed(4) + ")";
+      if (state.active && distance <= rect.width / 2 + 7) hovered = i;
+    });
+    updateLabel(hovered, icon_size);
+    if (moving) schedule();
+  }
+
+  function updateLabel(index, iconSize) {
+    if (index < 0) {
+      label.classList.remove("visible");
+      return;
+    }
+    const slot = state.slots[index];
+    const rect = slot.element.getBoundingClientRect();
+    const lift = iconSize * (state.current[index] - 1);
+    label.textContent = state.items[slot.index].name;
+    label.style.left = rect.left + rect.width / 2 + "px";
+    label.style.bottom = state.settings.shelf_height + lift + 6 + "px";
+    label.classList.add("visible");
+  }
+
+  function schedule() {
+    if (!state.frame) state.frame = requestAnimationFrame(step);
+  }
+
+  function inActiveZone(y) {
+    const { icon_size, max_scale, shelf_height } = state.settings;
+    return y >= window.innerHeight - shelf_height - icon_size * (max_scale - 1) - 6;
+  }
+
+  face.addEventListener("pointermove", (event) => {
+    state.pointerX = event.clientX;
+    state.pointerY = event.clientY;
+    state.active = inActiveZone(event.clientY);
+    schedule();
+  });
+
+  document.documentElement.addEventListener("pointerleave", () => {
+    state.active = false;
+    schedule();
+  });
+
+  document.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    send({ type: "contextmenu", id: null });
+  });
+
+  window.pomar = {
+    update(payload) {
+      applySettings(payload.settings);
+      render(payload.items);
+      reportLayout();
+    },
+    pointer(x, y) {
+      state.pointerX = x;
+      state.pointerY = y;
+      state.active = inActiveZone(y);
+      schedule();
+    },
+  };
+
+  send({ type: "ready" });
+})();

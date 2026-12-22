@@ -1,0 +1,139 @@
+use crate::config::{Config, expand_env};
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::MAX_PATH;
+use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
+use windows::core::{HSTRING, Interface};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PinnedApp {
+    pub name: String,
+    pub launch_path: String,
+    pub args: Option<String>,
+    pub exe_key: String,
+}
+
+pub fn normalize(path: &str) -> String {
+    path.replace('/', "\\").to_lowercase()
+}
+
+pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
+    let mut pinned: Vec<PinnedApp> = Vec::new();
+
+    if let Some(folder) = &config.pinned_folder {
+        let folder = PathBuf::from(expand_env(folder));
+        for path in sorted_entries(&folder) {
+            if let Some(app) = from_file(&path) {
+                push_unique(&mut pinned, app);
+            }
+        }
+    }
+
+    for entry in &config.apps {
+        let path = expand_env(&entry.path);
+        if !Path::new(&path).exists() {
+            crate::log::write(&format!("skip missing app: {path}"));
+            continue;
+        }
+        let name = entry
+            .name
+            .clone()
+            .unwrap_or_else(|| file_stem(Path::new(&path)));
+        push_unique(
+            &mut pinned,
+            PinnedApp {
+                name,
+                exe_key: normalize(&path),
+                launch_path: path,
+                args: entry.args.clone().filter(|a| !a.is_empty()),
+            },
+        );
+    }
+    pinned
+}
+
+fn push_unique(list: &mut Vec<PinnedApp>, app: PinnedApp) {
+    if !list.iter().any(|existing| existing.exe_key == app.exe_key) {
+        list.push(app);
+    }
+}
+
+fn sorted_entries(folder: &Path) -> Vec<PathBuf> {
+    let Ok(read) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = read
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            matches!(
+                p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref(),
+                Some("lnk") | Some("exe")
+            )
+        })
+        .collect();
+    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    files
+}
+
+fn from_file(path: &Path) -> Option<PinnedApp> {
+    let is_link = path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("lnk")) == Some(true);
+    let launch_path = path.to_string_lossy().to_string();
+    let exe_key = if is_link {
+        match link_target(path) {
+            Some(target) => normalize(&target),
+            None => normalize(&launch_path),
+        }
+    } else {
+        normalize(&launch_path)
+    };
+    Some(PinnedApp {
+        name: file_stem(path),
+        launch_path,
+        args: None,
+        exe_key,
+    })
+}
+
+fn file_stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "App".into())
+}
+
+pub fn link_target(path: &Path) -> Option<String> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(&HSTRING::from(path.as_os_str()), STGM_READ).ok()?;
+        let mut buffer = [0u16; MAX_PATH as usize];
+        let mut data = WIN32_FIND_DATAW::default();
+        link.GetPath(&mut buffer, &mut data, SLGP_RAWPATH.0 as u32).ok()?;
+        let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+        let raw = String::from_utf16_lossy(&buffer[..len]);
+        if raw.is_empty() {
+            return None;
+        }
+        Some(expand_env(&raw))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_is_case_and_slash_insensitive() {
+        assert_eq!(normalize("C:/Windows/Notepad.EXE"), "c:\\windows\\notepad.exe");
+    }
+
+    #[test]
+    fn duplicates_are_dropped() {
+        let app = |p: &str| PinnedApp { name: "x".into(), launch_path: p.into(), args: None, exe_key: normalize(p) };
+        let mut list = Vec::new();
+        push_unique(&mut list, app("C:\\a.exe"));
+        push_unique(&mut list, app("c:\\A.exe"));
+        assert_eq!(list.len(), 1);
+    }
+}
