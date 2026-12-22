@@ -1,4 +1,4 @@
-use crate::apps::{PinnedApp, resolve_pinned};
+use crate::apps::{PinnedApp, resolve_pinned, same_app};
 use crate::config::{self, Config, DockSettings};
 use crate::icons::icon_data_uri;
 use crate::running;
@@ -51,6 +51,7 @@ struct SettingsView {
     shelf_height: u32,
     headroom: u32,
     side_margin: u32,
+    tint: String,
 }
 
 #[derive(Serialize)]
@@ -126,6 +127,7 @@ fn settings_view(dock: &DockSettings) -> SettingsView {
         shelf_height: dock.shelf_height(),
         headroom: dock.headroom(),
         side_margin: dock.side_margin(),
+        tint: css_tint(dock),
     }
 }
 
@@ -149,7 +151,7 @@ fn build_items(
     let mut targets = HashMap::new();
 
     for app in pinned {
-        let window = windows.iter().find(|w| w.exe_key == app.exe_key);
+        let window = windows.iter().find(|w| same_app(&app.exe_key, &w.exe_key));
         items.push(ItemView {
             id: app.exe_key.clone(),
             name: app.name.clone(),
@@ -170,7 +172,7 @@ fn build_items(
     if config.show_running_unpinned {
         let mut unpinned: Vec<&running::RunningWindow> = Vec::new();
         for window in windows {
-            let is_pinned = pinned.iter().any(|p| p.exe_key == window.exe_key);
+            let is_pinned = pinned.iter().any(|p| same_app(&p.exe_key, &window.exe_key));
             let seen = unpinned.iter().any(|u| u.exe_key == window.exe_key);
             if !is_pinned && !seen {
                 unpinned.push(window);
@@ -216,4 +218,9 @@ fn display_name(exe_path: &str) -> String {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => stem,
     }
+}
+
+fn css_tint(dock: &DockSettings) -> String {
+    let (r, g, b, a) = dock.tint_rgba();
+    format!("rgba({r}, {g}, {b}, {:.3})", a as f32 / 255.0)
 }

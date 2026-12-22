@@ -22,7 +22,7 @@ impl Default for DockSettings {
             bottom_margin: 8,
             reserve_work_area: true,
             auto_hide: false,
-            tint: "#1c1c1ecc".into(),
+            tint: "#1c1c1e73".into(),
         }
     }
 }
@@ -37,7 +37,7 @@ impl DockSettings {
     }
 
     pub fn tint_rgba(&self) -> (u8, u8, u8, u8) {
-        parse_tint(&self.tint).unwrap_or((0x1c, 0x1c, 0x1e, 0xcc))
+        parse_tint(&self.tint).unwrap_or((0x1c, 0x1c, 0x1e, 0x73))
     }
 
     pub fn shelf_height(&self) -> u32 {

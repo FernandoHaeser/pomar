@@ -41,6 +41,7 @@
     state.settings = settings;
     root.style.setProperty("--icon", settings.icon_size + "px");
     root.style.setProperty("--shelf-h", settings.shelf_height + "px");
+    if (settings.tint) root.style.setProperty("--pomar-tint", settings.tint);
   }
 
   function buildKey(items) {

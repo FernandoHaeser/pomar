@@ -18,6 +18,14 @@ pub fn normalize(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
 }
 
+pub fn same_app(pinned_key: &str, running_key: &str) -> bool {
+    if pinned_key == running_key {
+        return true;
+    }
+    let file_name = |key: &str| key.rsplit('\\').next().unwrap_or("").to_string();
+    running_key.contains("\\windowsapps\\") && file_name(pinned_key) == file_name(running_key)
+}
+
 pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
     let mut pinned: Vec<PinnedApp> = Vec::new();
 
@@ -126,6 +134,13 @@ mod tests {
     #[test]
     fn normalize_is_case_and_slash_insensitive() {
         assert_eq!(normalize("C:/Windows/Notepad.EXE"), "c:\\windows\\notepad.exe");
+    }
+
+    #[test]
+    fn store_alias_matches_by_file_name() {
+        assert!(same_app("c:\\windows\\notepad.exe", "c:\\program files\\windowsapps\\x\\notepad.exe"));
+        assert!(!same_app("c:\\windows\\notepad.exe", "c:\\tools\\notepad.exe"));
+        assert!(!same_app("c:\\windows\\calc.exe", "c:\\program files\\windowsapps\\x\\notepad.exe"));
     }
 
     #[test]

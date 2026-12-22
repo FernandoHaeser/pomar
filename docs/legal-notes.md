@@ -36,7 +36,7 @@ O Pomar é implementação independente. Práticas:
 
 ## APIs do sistema
 
-- Todas as APIs usadas são documentadas pela Microsoft, exceto `SetWindowCompositionAttribute`, não documentada mas usada amplamente. Fica isolada em `shelf.rs`, com fallback documentado (`DWMSBT_TRANSIENTWINDOW`).
+- Todas as APIs usadas são documentadas pela Microsoft (appbar, DWM blur-behind com região, EnumWindows, IShellItemImageFactory, ShellExecute).
 - WebView2 Runtime é distribuído pela Microsoft sob os termos próprios dela. O Pomar não o redistribui.
 
 ## Dependências (licenças)

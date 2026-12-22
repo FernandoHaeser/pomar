@@ -129,7 +129,7 @@ fn main() {
         .build(&window)
         .expect("webview");
 
-    let shelf = shelf::Shelf::create(&initial.dock).expect("shelf window");
+    let shelf = shelf::Shelf::create().expect("shelf window");
     let shelf_handle = shelf.hwnd;
 
     let shared = Arc::new(Shared::default());
@@ -175,7 +175,6 @@ fn main() {
             shelf.set_round_region(shelf_width, shelf_height, px(22.0));
             *last_region = (shelf_width, shelf_height);
         }
-        shelf.apply_effect(settings);
 
         if settings.auto_hide {
             if autohide.is_none() {

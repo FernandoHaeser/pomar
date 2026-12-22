@@ -2,17 +2,17 @@
 
 ## MVP (Fase 1): dock
 
-- [ ] Dock inferior sem borda, sempre acima, com blur (acrílico) e cantos arredondados
-- [ ] Itens fixados lidos de uma pasta de atalhos e/ou da lista em `config.json`
-- [ ] Ícones extraídos dos próprios apps
-- [ ] Ampliação ao passar o mouse
-- [ ] Indicador de app aberto
-- [ ] Clique abre o app, ou ativa a janela se já estiver aberto
-- [ ] Reserva de área de trabalho (appbar), opcional
-- [ ] Auto-ocultar, opcional
-- [ ] Menu de contexto (Abrir, Recarregar config, Abrir pasta de config, Sair)
-- [ ] Recarga automática do config
-- [ ] Build e execução documentados
+- [x] Dock inferior sem borda, sempre acima, com blur (acrílico) e cantos arredondados
+- [x] Itens fixados lidos de uma pasta de atalhos e/ou da lista em `config.json`
+- [x] Ícones extraídos dos próprios apps
+- [x] Ampliação ao passar o mouse
+- [x] Indicador de app aberto
+- [x] Clique abre o app, ou ativa a janela se já estiver aberto
+- [x] Reserva de área de trabalho (appbar), opcional
+- [x] Auto-ocultar, opcional
+- [x] Menu de contexto (Abrir, Recarregar config, Abrir pasta de config, Sair)
+- [x] Recarga automática do config
+- [x] Build e execução documentados
 
 Fora do MVP, de propósito: apps da Microsoft Store (UWP) como itens abertos corretos, arrastar para reordenar, miniaturas, vários monitores, executar na inicialização do Windows.
 

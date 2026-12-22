@@ -41,7 +41,7 @@ ui/
 
 O WebView2 não faz blur do que está atrás da janela. Por isso o dock usa duas janelas topmost:
 
-1. **Shelf** (janela Win32 nativa): fundo com acrílico (`SetWindowCompositionAttribute`, com `DWMSBT_TRANSIENTWINDOW` como fallback), região arredondada. É a "prateleira" de vidro.
+1. **Shelf** (janela Win32 nativa): blur do DWM (`DwmEnableBlurBehindWindow` com região arredondada) atrás do WebView. A tinta e o contorno são CSS (`tint` no config). `SetWindowCompositionAttribute` (acrílico) foi testado e descartado: ignora a região arredondada e deixa cantos quadrados. É a "prateleira" de vidro.
 2. **Face** (janela `tao` com WebView2 transparente): fica logo acima da shelf no eixo Z, sem moldura e sem ativação, e desenha ícones, indicadores e animação. Os ícones ampliados podem subir acima da prateleira, como no macOS, porque a face é mais alta que a shelf.
 
 Limite conhecido do MVP: a área transparente acima da prateleira, do tamanho da face, captura cliques. Mitigação na v1: região dinâmica da janela ou hit-test por camada.
@@ -54,12 +54,12 @@ Caminho: `%APPDATA%\Pomar\config.json` (ou `--config <caminho>`). Criado com pad
 {
   "dock": {
     "icon_size": 48,
-    "max_scale": 1.6,
+    "max_scale": 1.5,
     "magnify_radius": 130,
     "bottom_margin": 8,
     "reserve_work_area": true,
     "auto_hide": false,
-    "tint": "#1c1c1ecc"
+    "tint": "#1c1c1e73"
   },
   "pinned_folder": "%APPDATA%\\Pomar\\Pinned",
   "apps": [
