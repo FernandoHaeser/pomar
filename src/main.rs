@@ -54,6 +54,18 @@ struct Layout {
     css_width: f64,
 }
 
+fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let handle = CreateMutexW(None, true, windows::core::w!("Local\\PomarSingleInstance")).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return None;
+        }
+        Some(handle)
+    }
+}
+
 fn eval_json_arg(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
 }
@@ -63,6 +75,10 @@ fn main() {
         println!("{}", system::probe(cli_flag_value("--do").as_deref()));
         return;
     }
+    let _instance = match single_instance() {
+        Some(handle) => handle,
+        None => return,
+    };
     let config_path = config::config_path(cli_flag_value("--config"));
     if let Err(e) = config::ensure_default(&config_path) {
         log::write(&format!("could not create default config: {e}"));

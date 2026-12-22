@@ -66,7 +66,7 @@
   }
 
   function renderCc() {
-    panel.className = "";
+    panel.classList.remove("menu");
     panel.innerHTML =
       '<div class="grid">' +
       tile("wifi", "wifi", "Wi-Fi", "", false, { more: true }) +
@@ -84,7 +84,7 @@
   }
 
   function renderMenu(items) {
-    panel.className = "menu";
+    panel.classList.add("menu");
     panel.innerHTML = items
       .map((item) => {
         if (item === "-") return '<div class="menu-sep"></div>';
@@ -129,7 +129,7 @@
   }
 
   function renderWifi() {
-    panel.className = "";
+    panel.classList.remove("menu");
     const s = state.system;
     const on = s ? effective("wifi", s.wifi.on) : false;
     let body = "";
@@ -170,7 +170,7 @@
   }
 
   function renderBluetooth() {
-    panel.className = "";
+    panel.classList.remove("menu");
     const s = state.system;
     const on = s ? effective("bluetooth", s.bluetooth.on) : false;
     const data = state.bluetooth;
@@ -203,7 +203,7 @@
   }
 
   function renderBattery() {
-    panel.className = "";
+    panel.classList.remove("menu");
     const b = state.system && state.system.battery;
     if (!b || !b.present) {
       panel.innerHTML = '<div class="head"><span class="title">Battery</span></div><div class="note">No battery detected.</div><button class="link" data-page="power">Power settings…</button>';
@@ -360,9 +360,13 @@
     const net = target.closest("[data-network]");
     if (net && state.wifi) {
       const n = state.wifi.networks[Number(net.dataset.network)];
-      if (n.connected) act("wifi_disconnect");
-      else if (n.known) act("wifi_connect", true, { profile: n.profile });
-      else send({ type: "settings", page: "wifi" });
+      if (n.connected || n.known) {
+        if (n.connected) act("wifi_disconnect");
+        else act("wifi_connect", true, { profile: n.profile });
+        setTimeout(() => act("wifi_list"), 3000);
+      } else {
+        send({ type: "settings", page: "wifi" });
+      }
       return;
     }
     const page = target.closest("[data-page]");

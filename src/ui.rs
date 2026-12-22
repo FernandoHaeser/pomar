@@ -59,6 +59,10 @@ pub fn make_face(target: &EventLoopWindowTarget<UserEvent>, title: &str) -> Wind
     window
 }
 
+pub fn is_app_origin(uri: &str) -> bool {
+    uri.starts_with("pomar://localhost/") || uri.starts_with("http://pomar.localhost/")
+}
+
 pub fn web_context() -> WebContext {
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
     WebContext::new(Some(std::path::PathBuf::from(base).join("Pomar").join("WebView2")))
@@ -79,7 +83,14 @@ pub fn make_webview(
             .with_background_color((0, 0, 0, 0))
             .with_custom_protocol("pomar".into(), |_id, request| serve(request.uri().path()))
             .with_url(format!("pomar://localhost/{page}"))
+            .with_navigation_handler(|url| is_app_origin(&url))
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_drag_drop_handler(|_| true)
             .with_ipc_handler(move |request| {
+                let origin = request.uri().to_string();
+                if !is_app_origin(&origin) {
+                    return;
+                }
                 if let Ok(value) = serde_json::from_str::<serde_json::Value>(request.body()) {
                     let _ = ipc_proxy.send_event(UserEvent::Ipc(surface, value));
                 }
@@ -100,6 +111,15 @@ pub fn make_webview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_app_origins_are_trusted() {
+        assert!(is_app_origin("pomar://localhost/bar.html"));
+        assert!(is_app_origin("http://pomar.localhost/popover.html"));
+        assert!(!is_app_origin("https://example.com/"));
+        assert!(!is_app_origin("pomar://localhost.evil.com/"));
+        assert!(!is_app_origin("about:blank"));
+    }
 
     #[test]
     fn known_files_are_served_and_unknown_is_404() {
