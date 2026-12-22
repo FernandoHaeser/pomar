@@ -105,6 +105,7 @@ pub enum WindowCommand {
 }
 
 pub fn command(hwnd: isize, command: WindowCommand) {
+    crate::log::write(&format!("window command {command:?} on {hwnd:#x}"));
     let hwnd = HWND(hwnd as *mut std::ffi::c_void);
     unsafe {
         if !IsWindow(Some(hwnd)).as_bool() {

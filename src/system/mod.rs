@@ -132,6 +132,17 @@ pub fn parse_action(value: &serde_json::Value) -> Option<Action> {
         "wifi_list" => Action::ListWifi,
         "bluetooth_list" => Action::ListBluetooth,
         "refresh" => Action::Refresh,
+        "window" => {
+            let hwnd = value.get("hwnd")?.as_i64()? as isize;
+            let command = match value.get("command")?.as_str()? {
+                "minimize" => focus::WindowCommand::Minimize,
+                "maximize" => focus::WindowCommand::Maximize,
+                "restore" => focus::WindowCommand::Restore,
+                "close" => focus::WindowCommand::Close,
+                _ => return None,
+            };
+            Action::Window(hwnd, command)
+        }
         _ => return None,
     })
 }
@@ -244,6 +255,10 @@ fn execute_without_proxy(action: &Action) -> (Option<String>, bool) {
         Action::SetAirplane(on) => set_airplane(*on),
         Action::ConnectWifi(profile) => wifi::connect(profile),
         Action::DisconnectWifi => wifi::disconnect(),
+        Action::Window(hwnd, command) => {
+            focus::command(*hwnd, *command);
+            Ok(())
+        }
         _ => Ok(()),
     };
     (result.err(), false)
