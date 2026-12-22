@@ -406,7 +406,10 @@ impl App {
                     "window_close" => window_command(system::focus::WindowCommand::Close),
                     "reload" => self.shared.reload.store(true, Ordering::Relaxed),
                     "config_folder" => launch::open_folder(&self.config_dir),
-                    "settings" => {
+                    "toggle_dock" => {
+                        let _ = self.proxy.send_event(UserEvent::Tray(TrayAction::ToggleDock));
+                    }
+                    "pomar_settings" => {
                         let _ = self.proxy.send_event(UserEvent::Tray(TrayAction::Settings));
                     }
                     "about" => launch::open(REPO_URL, None),

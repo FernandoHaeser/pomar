@@ -103,8 +103,10 @@
       return [
         { label: "About Pomar", command: "about" },
         "-",
+        { label: "Pomar Settings…", command: "pomar_settings" },
         { label: "Windows Settings…", command: "settings", page: "home" },
         "-",
+        { label: "Show or Hide Dock", command: "toggle_dock" },
         { label: "Reload Config", command: "reload" },
         { label: "Open Config Folder", command: "config_folder" },
         "-",
