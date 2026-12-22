@@ -91,11 +91,12 @@ pub enum Action {
     DisconnectWifi,
     ListWifi,
     ListBluetooth,
+    ListAudio,
     Window(isize, focus::WindowCommand),
     Refresh,
 }
 
-const SETTINGS_PAGES: [(&str, &str); 12] = [
+const SETTINGS_PAGES: [(&str, &str); 13] = [
     ("datetime", "ms-settings:dateandtime"),
     ("wifi", "ms-settings:network-wifi"),
     ("bluetooth", "ms-settings:bluetooth"),
@@ -107,6 +108,7 @@ const SETTINGS_PAGES: [(&str, &str); 12] = [
     ("power", "ms-settings:powersleep"),
     ("airplane", "ms-settings:network-airplanemode"),
     ("location", "ms-settings:privacy-location"),
+    ("datetime", "ms-settings:dateandtime"),
     ("home", "ms-settings:"),
 ];
 
@@ -131,6 +133,7 @@ pub fn parse_action(value: &serde_json::Value) -> Option<Action> {
         "wifi_disconnect" => Action::DisconnectWifi,
         "wifi_list" => Action::ListWifi,
         "bluetooth_list" => Action::ListBluetooth,
+        "audio_list" => Action::ListAudio,
         "refresh" => Action::Refresh,
         "window" => {
             let hwnd = value.get("hwnd")?.as_i64()? as isize;
@@ -403,6 +406,11 @@ fn execute(action: &Action, proxy: &EventLoopProxy<UserEvent>) -> (Option<String
             let scan = wifi::networks();
             let payload = serde_json::json!({ "networks": scan.networks, "unnamed": scan.unnamed });
             let _ = proxy.send_event(UserEvent::Lists("wifi".into(), payload.to_string()));
+            Ok(())
+        }
+        Action::ListAudio => {
+            let payload = serde_json::json!({ "outputs": audio::outputs() });
+            let _ = proxy.send_event(UserEvent::Lists("audio".into(), payload.to_string()));
             Ok(())
         }
         Action::ListBluetooth => {

@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use wry::http::{Response, header::CONTENT_TYPE};
 use wry::{WebContext, WebView, WebViewBuilder};
 
-const FILES: [(&str, &str, &str); 19] = [
+const FILES: [(&str, &str, &str); 20] = [
     ("/dock.html", include_str!("../ui/dock.html"), "text/html; charset=utf-8"),
     ("/bar.html", include_str!("../ui/bar.html"), "text/html; charset=utf-8"),
     ("/popover.html", include_str!("../ui/popover.html"), "text/html; charset=utf-8"),
@@ -25,6 +25,7 @@ const FILES: [(&str, &str, &str); 19] = [
     ("/icons.js", include_str!("../ui/icons.js"), "text/javascript; charset=utf-8"),
     ("/dock-geometry.js", include_str!("../ui/dock-geometry.js"), "text/javascript; charset=utf-8"),
     ("/dock.js", include_str!("../ui/dock.js"), "text/javascript; charset=utf-8"),
+    ("/bar-routes.js", include_str!("../ui/bar-routes.js"), "text/javascript; charset=utf-8"),
     ("/bar.js", include_str!("../ui/bar.js"), "text/javascript; charset=utf-8"),
     ("/popover.js", include_str!("../ui/popover.js"), "text/javascript; charset=utf-8"),
     ("/launcher.html", include_str!("../ui/launcher.html"), "text/html; charset=utf-8"),

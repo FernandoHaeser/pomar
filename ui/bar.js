@@ -16,28 +16,14 @@
     send({ type: "open", view, align, x });
   }
 
-  const wiring = [
-    ["menu-logo", "menu-logo", "left"],
-    ["menu-app", "menu-app", "left"],
-    ["menu-window", "menu-window", "left"],
-    ["st-wifi", "wifi", "right"],
-    ["st-bluetooth", "bluetooth", "right"],
-    ["st-battery", "battery", "right"],
-    ["st-volume", "cc", "right"],
-    ["st-cc", "cc", "right"],
-    ["st-clock", "calendar", "right"],
-  ];
   el("st-search").addEventListener("click", () => send({ type: "launcher" }));
   const ids = {};
-  wiring.forEach(([id, view, align]) => {
-    ids[id] = view;
+  Object.keys(BarRoutes.ROUTES).forEach((id) => {
+    const route = BarRoutes.routeFor(id);
+    ids[id] = route.view;
     el(id).addEventListener("click", () => {
       lastClicked = id;
-      if (view === "calendar") {
-        send({ type: "open", view: "cc", align: "right", x: window.innerWidth });
-        return;
-      }
-      open(view, el(id), align);
+      open(route.view, el(id), route.align);
     });
   });
 
@@ -82,7 +68,7 @@
 
   function markActive() {
     Object.keys(ids).forEach((id) => {
-      el(id).classList.toggle("active", activeView !== "" && id === lastClicked && id !== "st-clock");
+      el(id).classList.toggle("active", activeView !== "" && id === lastClicked);
     });
   }
 

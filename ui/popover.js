@@ -6,6 +6,8 @@
     system: null,
     wifi: null,
     bluetooth: null,
+    audio: null,
+    month: null,
     loading: "",
     overrides: {},
     dragging: "",
@@ -247,6 +249,75 @@
     if (glyph) node.querySelector("[data-glyph]").innerHTML = Icons.svg(glyph, 16);
   }
 
+  function renderVolume() {
+    panel.classList.remove("menu");
+    const s = state.system;
+    const outputs = state.audio && state.audio.outputs ? state.audio.outputs : [];
+    const list = outputs.length
+      ? '<div class="label">Output</div><div class="list">' +
+        outputs
+          .map(
+            (o) =>
+              '<button class="row" data-page="sound"><span class="meta">' + (o.default ? Icons.svg("check", 14) : "") + '</span><span class="name' + (o.default ? " strong" : "") + '">' + esc(o.name) + "</span></button>"
+          )
+          .join("") +
+        "</div>"
+      : "";
+    panel.innerHTML =
+      '<div class="head"><span class="title">Sound</span></div>' +
+      slider("volume", "volume", "Volume", !!(s && s.volume.available)) +
+      list +
+      '<button class="link" data-page="sound">Sound settings…</button>';
+    patch();
+  }
+
+  function monthGrid(year, month, firstDay) {
+    const first = new Date(year, month, 1);
+    const lead = (first.getDay() - firstDay + 7) % 7;
+    const days = new Date(year, month + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push(null);
+    for (let day = 1; day <= days; day++) cells.push(day);
+    while (cells.length % 7 !== 0) cells.push(null);
+    return cells;
+  }
+
+  function renderCalendar() {
+    panel.classList.remove("menu");
+    const locale = navigator.language || "en-US";
+    const today = new Date();
+    if (!state.month) state.month = { year: today.getFullYear(), month: today.getMonth() };
+    const { year, month } = state.month;
+    let firstDay = 0;
+    try {
+      const info = new Intl.Locale(locale).weekInfo || (new Intl.Locale(locale).getWeekInfo && new Intl.Locale(locale).getWeekInfo());
+      if (info && info.firstDay) firstDay = info.firstDay % 7;
+    } catch (e) {
+      firstDay = 0;
+    }
+    const title = new Date(year, month, 1).toLocaleDateString(locale, { month: "long", year: "numeric" });
+    const names = [];
+    for (let i = 0; i < 7; i++) {
+      const date = new Date(2024, 0, 7 + ((firstDay + i) % 7));
+      names.push(date.toLocaleDateString(locale, { weekday: "narrow" }));
+    }
+    const isCurrent = today.getFullYear() === year && today.getMonth() === month;
+    const cells = monthGrid(year, month, firstDay)
+      .map((day) =>
+        day === null
+          ? '<span class="day empty"></span>'
+          : '<span class="day' + (isCurrent && day === today.getDate() ? " today" : "") + '">' + day + "</span>"
+      )
+      .join("");
+    panel.innerHTML =
+      '<div class="head cal-head"><span class="title">' + esc(title) + '</span><span class="cal-nav">' +
+      '<button class="nav" data-month="-1" aria-label="Previous month">' + Icons.svg("back", 14) + "</button>" +
+      '<button class="nav" data-month="0" aria-label="Today">•</button>' +
+      '<button class="nav next" data-month="1" aria-label="Next month">' + Icons.svg("back", 14) + "</button></span></div>" +
+      '<div class="cal-grid">' + names.map((n) => '<span class="dow">' + esc(n) + "</span>").join("") + cells + "</div>" +
+      '<button class="link" data-page="datetime">Date &amp; time settings…</button>';
+  }
+
   function patch() {
     const s = state.system;
     if (!s) return;
@@ -280,6 +351,10 @@
       renderBluetooth();
     } else if (state.view === "battery") {
       renderBattery();
+    } else if (state.view === "volume") {
+      const level = effective("volume", s.volume.level);
+      const muted = s.volume.muted || level === 0;
+      patchSlider("volume", muted ? 0 : level, muted ? "volume-mute" : level < 0.4 ? "volume-low" : "volume");
     } else if (state.view.indexOf("menu-") === 0) {
       renderMenu(menuItems(state.view));
     }
@@ -292,12 +367,19 @@
       renderWifi();
     } else if (view === "bluetooth") renderBluetooth();
     else if (view === "battery") renderBattery();
+    else if (view === "volume") renderVolume();
+    else if (view === "calendar") renderCalendar();
     else renderMenu(menuItems(view));
     root.dataset.view = view;
   }
 
   function enter(view) {
     state.view = view;
+    if (view === "calendar") state.month = null;
+    if (view === "volume") {
+      state.audio = null;
+      act("audio_list");
+    }
     if (view === "wifi") {
       state.wifi = null;
       state.loading = "wifi";
@@ -354,6 +436,15 @@
     const target = event.target;
     const back = target.closest("[data-back]");
     if (back) return enter("cc");
+    const monthButton = target.closest("[data-month]");
+    if (monthButton && state.month) {
+      const step = Number(monthButton.dataset.month);
+      const now = new Date();
+      const base = step === 0 ? new Date(now.getFullYear(), now.getMonth(), 1) : new Date(state.month.year, state.month.month + step, 1);
+      state.month = { year: base.getFullYear(), month: base.getMonth() };
+      renderCalendar();
+      return;
+    }
     const toggle = target.closest("[data-switch]");
     if (toggle) {
       const key = toggle.dataset.switch;
@@ -438,8 +529,9 @@
     lists(kind, data) {
       if (kind === "wifi") state.wifi = data;
       if (kind === "bluetooth") state.bluetooth = data;
+      if (kind === "audio") state.audio = data;
       if (state.loading === kind) state.loading = "";
-      if (state.view === kind) {
+      if (state.view === kind || (kind === "audio" && state.view === "volume")) {
         render();
         setTimeout(reportSize, 0);
       }
