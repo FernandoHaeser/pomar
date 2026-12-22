@@ -196,6 +196,7 @@ impl GlassWindow {
 
     pub fn set_opacity(&self, opacity: u8) {
         self.control.opacity.store(opacity as u32, Ordering::Relaxed);
+        self.control.boost_until_ms.store(now_ms() + 300, Ordering::Relaxed);
         self.control.boost_until_ms.store(now_ms() + 400, Ordering::Relaxed);
     }
 
@@ -329,11 +330,14 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     let mut frozen_backdrop: Option<Rgb> = None;
     let mut shown_opacity = 255.0f32;
     let mut last_opacity_sent = -1i32;
+    let mut last_tick = Instant::now();
 
     while !control.stop.load(Ordering::Relaxed) {
         let boosted = now_ms() < control.boost_until_ms.load(Ordering::Relaxed);
-        let interval = if boosted { 33 } else { 330 };
+        let interval = if boosted { 16 } else { 330 };
         std::thread::sleep(Duration::from_millis(interval));
+        let tick_elapsed = last_tick.elapsed();
+        last_tick = Instant::now();
         if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
             continue;
         }
@@ -357,7 +361,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         let target_opacity = control.opacity.load(Ordering::Relaxed) as f32;
         let fading = (shown_opacity - target_opacity).abs() > 0.5;
         if fading {
-            let step = 255.0 * 33.0 / 160.0;
+            let step = 255.0 * tick_elapsed.as_secs_f32().clamp(0.004, 0.05) / 0.12;
             shown_opacity = if shown_opacity < target_opacity {
                 (shown_opacity + step).min(target_opacity)
             } else {

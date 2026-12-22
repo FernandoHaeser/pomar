@@ -18,7 +18,7 @@ use wry::WebView;
 
 pub const POPOVER_PAD: f64 = 30.0;
 pub const POPOVER_RADIUS: f64 = 26.0;
-pub const FADE_OUT_MS: u64 = 150;
+pub const FADE_OUT_MS: u64 = 130;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pending {
@@ -183,7 +183,7 @@ impl Popover {
         std::thread::spawn(move || {
             let mut was_down = true;
             while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(12));
                 let down = unsafe {
                     (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
                         || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0

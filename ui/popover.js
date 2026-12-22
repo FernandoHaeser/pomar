@@ -261,7 +261,7 @@
       patchTile("dnd", dnd, dnd ? "Notifications muted" : "Off", false);
       const dark = effective("dark", s.dark_theme);
       patchTile("dark", dark, dark ? "Dark" : "Light", false);
-      patchSlider("brightness", (s.brightness.level || 0) / 100);
+      patchSlider("brightness", effective("brightness", (s.brightness.level || 0) / 100));
       const slider = panel.querySelector('[data-slider="brightness"]');
       if (slider) slider.classList.toggle("disabled", !s.brightness.available);
       const level = effective("volume", s.volume.level);
@@ -324,6 +324,7 @@
         override("volume", value, 1500);
         act("volume", value);
       } else {
+        override("brightness", Math.round(value * 100) / 100, 2500);
         act("brightness", Math.round(value * 100));
       }
     }
@@ -407,8 +408,14 @@
     },
     open(view, system) {
       state.system = system;
-      panel.classList.remove("open");
+      const wasOpen = panel.classList.contains("open");
+      panel.classList.remove("open", "swap");
       enter(view);
+      if (wasOpen) {
+        panel.classList.add("open");
+        void panel.offsetWidth;
+        panel.classList.add("swap");
+      }
     },
     system(next) {
       state.system = next;
