@@ -51,6 +51,16 @@
       ],
     },
     {
+      title: "Search",
+      rows: [
+        { kind: "switch", key: "launcher.enabled", label: "Enable search", hint: "Opens with the shortcut below or the magnifier in the menu bar" },
+        { kind: "segmented", key: "launcher.hotkey", label: "Shortcut", options: [["alt+space", "Alt Space"], ["ctrl+space", "Ctrl Space"], ["ctrl+alt+space", "Ctrl Alt Space"]] },
+        { kind: "switch", key: "launcher.take_over_win_key", label: "Use the Windows key", hint: "A tap of the Windows key opens search instead of Start. Win+X and other combinations still work" },
+        { kind: "switch", key: "launcher.search_files", label: "Search files and folders" },
+        { kind: "switch", key: "launcher.remember_history", label: "Remember recent items" },
+      ],
+    },
+    {
       title: "Glass",
       rows: [
         { kind: "range", key: "glass.blur", label: "Blur", min: 0, max: 40, step: 1, unit: "px" },

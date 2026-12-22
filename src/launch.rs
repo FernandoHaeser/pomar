@@ -47,3 +47,10 @@ pub fn activate(hwnd: isize) {
         }
     }
 }
+
+pub fn reveal(path: &str) {
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| std::path::PathBuf::from("explorer.exe"));
+    let _ = std::process::Command::new(explorer).arg(format!("/select,{path}")).spawn();
+}

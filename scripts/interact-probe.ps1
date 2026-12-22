@@ -74,6 +74,50 @@ public static class Probe
         SendInput(1, up, Marshal.SizeOf(typeof(INPUT)));
     }
 
+    static ushort VkOf(string name)
+    {
+        switch (name.ToLower())
+        {
+            case "alt": return 0x12; case "ctrl": return 0x11; case "shift": return 0x10; case "win": return 0x5B;
+            case "space": return 0x20; case "enter": return 0x0D; case "esc": return 0x1B; case "tab": return 0x09;
+            case "down": return 0x28; case "up": return 0x26; case "left": return 0x25; case "right": return 0x27;
+            case "backspace": return 0x08;
+        }
+        if (name.Length == 1) return (ushort)char.ToUpper(name[0]);
+        return 0;
+    }
+
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+
+    static void KeyEvent(ushort vk, bool up)
+    {
+        var input = new INPUT[1];
+        input[0].type = 1; input[0].u.ki = new KEYBDINPUT { vk = vk, scan = (ushort)MapVirtualKey(vk, 0), flags = up ? 2u : 0u };
+        SendInput(1, input, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    public static void Chord(string text)
+    {
+        var parts = text.Split('+');
+        var codes = new List<ushort>();
+        foreach (var part in parts) codes.Add(VkOf(part));
+        foreach (var code in codes) { KeyEvent(code, false); Thread.Sleep(12); }
+        Thread.Sleep(50);
+        for (int i = codes.Count - 1; i >= 0; i--) { KeyEvent(codes[i], true); Thread.Sleep(8); }
+    }
+
+    public static void Type(string text, int delayMs)
+    {
+        foreach (char c in text)
+        {
+            var input = new INPUT[2];
+            input[0].type = 1; input[0].u.ki = new KEYBDINPUT { vk = 0, scan = c, flags = 4 };
+            input[1].type = 1; input[1].u.ki = new KEYBDINPUT { vk = 0, scan = c, flags = 4 | 2 };
+            SendInput(2, input, Marshal.SizeOf(typeof(INPUT)));
+            Thread.Sleep(delayMs);
+        }
+    }
+
     public class Frame { public double T; public byte[] Data; public double Diff; }
 
     static List<Frame> frames = new List<Frame>();
@@ -169,7 +213,7 @@ foreach ($raw in ($Steps -split ";")) {
     $step = $raw.Trim()
     if ($step -eq "") { continue }
     $name, $arg = $step -split ":", 2
-    $values = if ($arg) { $arg.Split(",") } else { @() }
+    $values = @(if ($arg) { $arg.Split(",") })
     $start = [Probe]::Now()
     switch ($name) {
         "move" { [Probe]::MoveTo([int]$values[0], [int]$values[1]) }
@@ -181,6 +225,8 @@ foreach ($raw in ($Steps -split ";")) {
         "click" { [Probe]::Down($false); Start-Sleep -Milliseconds 45; [Probe]::Up($false) }
         "rclick" { [Probe]::Down($true); Start-Sleep -Milliseconds 45; [Probe]::Up($true) }
         "esc" { [Probe]::Key(0x1B) }
+        "chord" { [Probe]::Chord($values[0]) }
+        "type" { [Probe]::Type($values[0], [int]$values[1]) }
         "wait" { Start-Sleep -Milliseconds ([int]$values[0]) }
     }
     $null = $marks.Add([pscustomobject]@{ Step = $step; Start = $start; End = [Probe]::Now() })

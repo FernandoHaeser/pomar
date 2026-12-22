@@ -27,6 +27,7 @@
     ["st-cc", "cc", "right"],
     ["st-clock", "calendar", "right"],
   ];
+  el("st-search").addEventListener("click", () => send({ type: "launcher" }));
   const ids = {};
   wiring.forEach(([id, view, align]) => {
     ids[id] = view;
@@ -65,6 +66,7 @@
     volume.innerHTML = Icons.svg(name);
     volume.classList.toggle("hidden", !s.volume.available);
     el("st-cc").innerHTML = Icons.svg("cc");
+    el("st-search").innerHTML = Icons.svg("search");
     el("app-name").textContent = s.app.name || "Desktop";
   }
 

@@ -9,8 +9,11 @@ mod builtin_icons;
 mod config;
 mod dock;
 mod glass;
+mod hotkey;
 mod icons;
 mod launch;
+mod launcher;
+mod launcher_window;
 mod log;
 mod menu;
 mod placement;
@@ -27,6 +30,9 @@ use bar::{BAR_PAD, Bar};
 use config::Config;
 use dock::{DOCK_GLASS_PAD, Dock};
 use glass::{GlassWindow, Shape};
+use hotkey::Hotkeys;
+use launcher::{Act, Engine};
+use launcher_window::LauncherWindow;
 use popover::{POPOVER_PAD, Pending, Popover};
 use settings_window::SettingsWindow;
 use state::{Sections, Shared, Surface, TrayAction, UserEvent};
@@ -103,6 +109,10 @@ struct App {
     bar_enabled: bool,
     popover: Popover,
     settings: Option<SettingsWindow>,
+    launcher: Option<LauncherWindow>,
+    engine: Engine,
+    hotkeys: Hotkeys,
+    launcher_dark: bool,
     layout_length: f64,
     system_json: String,
     foreground: Option<isize>,
@@ -179,6 +189,115 @@ impl App {
         delayed(&self.proxy, 700, || UserEvent::Relayout);
     }
 
+    fn apply_launcher_settings(&mut self) {
+        self.hotkeys.update(&self.config.launcher);
+        self.engine.set_settings(&self.config.launcher);
+    }
+
+    fn toggle_launcher(&mut self) {
+        let visible = self.launcher.as_ref().is_some_and(|l| l.visible);
+        if visible {
+            self.hide_launcher();
+            return;
+        }
+        if !self.config.launcher.enabled {
+            return;
+        }
+        if self.popover.visible {
+            self.popover.pending = None;
+            self.close_popover();
+        }
+        let glass = self.config.glass.clone();
+        let dark = self.launcher_dark;
+        let scale = self.scale();
+        if let Some(launcher) = self.launcher.as_mut() {
+            let _ = launcher
+                .webview
+                .evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(dark)));
+            launcher.show(scale, &glass);
+        }
+    }
+
+    fn hide_launcher(&mut self) {
+        let proxy = self.proxy.clone();
+        if let Some(launcher) = self.launcher.as_mut() {
+            launcher.begin_hide(proxy);
+        }
+    }
+
+    fn run_command(
+        &mut self,
+        command: launcher::catalog::Cmd,
+        target: &EventLoopWindowTarget<UserEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
+        use launcher::catalog::Cmd;
+        use system::radios::Kind;
+        match command {
+            Cmd::Quit => self.quit(control_flow),
+            Cmd::PomarSettings => self.open_settings(target),
+            Cmd::ToggleDock => self.handle_tray(TrayAction::ToggleDock, target, control_flow),
+            Cmd::ToggleTheme => {
+                let dark = serde_json::from_str::<serde_json::Value>(&self.system_json)
+                    .ok()
+                    .and_then(|v| v.get("dark_theme").and_then(|d| d.as_bool()))
+                    .unwrap_or(true);
+                self.system_handle.send(system::Action::SetDark(!dark));
+            }
+            Cmd::WifiOn => self.system_handle.send(system::Action::SetRadio(Kind::WiFi, true)),
+            Cmd::WifiOff => self.system_handle.send(system::Action::SetRadio(Kind::WiFi, false)),
+            Cmd::BluetoothOn => self.system_handle.send(system::Action::SetRadio(Kind::Bluetooth, true)),
+            Cmd::BluetoothOff => self.system_handle.send(system::Action::SetRadio(Kind::Bluetooth, false)),
+            Cmd::ReloadConfig => self.shared.reload.store(true, Ordering::Relaxed),
+            Cmd::ConfigFolder => launch::open_folder(&self.config_dir),
+            Cmd::ClearHistory => self.engine.clear_history(),
+        }
+    }
+
+    fn handle_launcher_ipc(
+        &mut self,
+        value: serde_json::Value,
+        target: &EventLoopWindowTarget<UserEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
+        match value.get("type").and_then(|v| v.as_str()) {
+            Some("query") => {
+                let seq = value.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
+                let text = value.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                self.engine.query(seq, text);
+            }
+            Some("size") => {
+                let height = value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if let Some(launcher) = self.launcher.as_mut() {
+                    launcher.resize(height);
+                }
+            }
+            Some("close") => self.hide_launcher(),
+            Some("activate") => {
+                let id = value.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let reveal = value.get("mode").and_then(|v| v.as_str()) == Some("folder");
+                let Some(entry) = self.engine.entry(&id) else { return };
+                self.hide_launcher();
+                if entry.remember {
+                    self.engine.record(&id);
+                }
+                if reveal {
+                    if let Some(path) = entry.reveal {
+                        launch::reveal(&path);
+                    }
+                    return;
+                }
+                match entry.act {
+                    Act::Open(path) => launch::open(&path, None),
+                    Act::Url(url) => launch::open(&url, None),
+                    Act::Command(command) => self.run_command(command, target, control_flow),
+                    Act::Copy => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn schedule_save(&mut self) {
         if !self.save_pending {
             self.save_pending = true;
@@ -192,6 +311,7 @@ impl App {
                 "dock": self.config.dock,
                 "glass": self.config.glass,
                 "bar": self.config.bar,
+                "launcher": self.config.launcher,
                 "hide_windows_taskbar": self.config.hide_windows_taskbar,
                 "show_running_unpinned": self.config.show_running_unpinned,
             },
@@ -239,6 +359,8 @@ impl App {
         self.config.dock = sections.dock;
         self.config.glass = sections.glass;
         self.config.bar = sections.bar;
+        self.config.launcher = sections.launcher;
+        self.apply_launcher_settings();
         self.config.hide_windows_taskbar = sections.hide_windows_taskbar;
         self.config.show_running_unpinned = sections.show_running_unpinned;
         self.apply_taskbar_setting();
@@ -374,6 +496,7 @@ impl App {
                     serde_json::json!({ "battery_percent": self.config.bar.show_battery_percent })
                 ));
             }
+            Some("launcher") => self.toggle_launcher(),
             Some("open") => {
                 let view = value.get("view").and_then(|v| v.as_str()).unwrap_or("cc").to_string();
                 let right = value.get("align").and_then(|v| v.as_str()) != Some("left");
@@ -490,6 +613,7 @@ impl App {
                 let key = value.get("key").and_then(|v| v.as_str()).unwrap_or("");
                 let new_value = value.get("value").cloned().unwrap_or(serde_json::Value::Null);
                 if config::apply_setting(&mut self.config, key, &new_value) {
+                    self.apply_launcher_settings();
                     self.apply_taskbar_setting();
                     self.relayout_all();
                     self.schedule_save();
@@ -539,6 +663,12 @@ impl App {
                     Surface::Popover => {
                         self.popover_dark = dark;
                         let _ = self.popover.webview.evaluate_script(&script);
+                    }
+                    Surface::Launcher => {
+                        self.launcher_dark = dark;
+                        if let Some(launcher) = self.launcher.as_ref() {
+                            let _ = launcher.webview.evaluate_script(&script);
+                        }
                     }
                     Surface::Settings => {
                         self.settings_dark = dark;
@@ -590,6 +720,28 @@ impl App {
             Event::UserEvent(UserEvent::Ipc(Surface::Bar, value)) => self.handle_bar_ipc(value),
             Event::UserEvent(UserEvent::Ipc(Surface::Popover, value)) => self.handle_popover_ipc(value, control_flow),
             Event::UserEvent(UserEvent::Ipc(Surface::Settings, value)) => self.handle_settings_ipc(value),
+            Event::UserEvent(UserEvent::Ipc(Surface::Launcher, value)) => {
+                self.handle_launcher_ipc(value, target, control_flow)
+            }
+            Event::UserEvent(UserEvent::LauncherToggle) => self.toggle_launcher(),
+            Event::UserEvent(UserEvent::LauncherResults(payload)) => {
+                if let Some(launcher) = self.launcher.as_ref().filter(|l| l.visible) {
+                    let _ =
+                        launcher.webview.evaluate_script(&format!("window.pomar && window.pomar.results({payload})"));
+                }
+            }
+            Event::UserEvent(UserEvent::FinishLauncherHide(generation)) => {
+                if let Some(launcher) = self.launcher.as_mut() {
+                    launcher.finish_hide(generation);
+                }
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. } => {
+                let blurred =
+                    self.launcher.as_ref().is_some_and(|l| l.window.id() == window_id && l.blur_should_close());
+                if blurred {
+                    self.hide_launcher();
+                }
+            }
             Event::WindowEvent { window_id, event: WindowEvent::Moved(position), .. } => {
                 if let Some(settings) = self.settings.as_ref().filter(|s| s.window.id() == window_id) {
                     settings.follow(position);
@@ -712,6 +864,10 @@ fn main() {
     .expect("popover glass");
     let popover = Popover::new(popover_window, popover_webview, popover_glass);
 
+    let launcher = LauncherWindow::create(&event_loop, &mut web_context, proxy.clone(), &initial.glass);
+    let engine = Engine::spawn(proxy.clone(), &initial.launcher);
+    let hotkeys = Hotkeys::spawn(proxy.clone(), &initial.launcher);
+
     let system_handle = system::spawn(proxy.clone());
     let shared = Arc::new(Shared::default());
     state::spawn(config_path.clone(), proxy.clone(), shared.clone());
@@ -737,6 +893,10 @@ fn main() {
         bar_enabled,
         popover,
         settings: None,
+        launcher,
+        engine,
+        hotkeys,
+        launcher_dark: true,
         layout_length: 0.0,
         system_json: String::new(),
         foreground: None,

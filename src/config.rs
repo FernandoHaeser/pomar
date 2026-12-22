@@ -117,6 +117,37 @@ impl BarSettings {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct LauncherSettings {
+    pub enabled: bool,
+    pub hotkey: String,
+    pub take_over_win_key: bool,
+    pub search_files: bool,
+    pub remember_history: bool,
+}
+
+impl Default for LauncherSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: "alt+space".into(),
+            take_over_win_key: true,
+            search_files: true,
+            remember_history: true,
+        }
+    }
+}
+
+impl LauncherSettings {
+    pub fn sanitized(mut self) -> Self {
+        if crate::hotkey::Hotkey::parse(&self.hotkey).is_none() {
+            self.hotkey = "alt+space".into();
+        }
+        self
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct AppEntry {
     pub name: Option<String>,
     pub path: String,
@@ -130,6 +161,7 @@ pub struct Config {
     pub dock: DockSettings,
     pub glass: GlassSettings,
     pub bar: BarSettings,
+    pub launcher: LauncherSettings,
     pub hide_windows_taskbar: bool,
     pub pinned_folder: Option<String>,
     pub apps: Vec<AppEntry>,
@@ -142,6 +174,7 @@ impl Default for Config {
             dock: DockSettings::default(),
             glass: GlassSettings::default(),
             bar: BarSettings::default(),
+            launcher: LauncherSettings::default(),
             hide_windows_taskbar: true,
             pinned_folder: Some("%APPDATA%\\Pomar\\Pinned".into()),
             apps: vec![
@@ -219,6 +252,7 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("dock".into(), serde_json::to_value(&config.dock).expect("dock serializes"));
     object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
     object.insert("bar".into(), serde_json::to_value(&config.bar).expect("bar serializes"));
+    object.insert("launcher".into(), serde_json::to_value(&config.launcher).expect("launcher serializes"));
     object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
     object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
     if let Some(parent) = path.parent() {
@@ -250,6 +284,14 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
         "glass.intensity" => number.map(|v| config.glass.intensity = v as f32).is_some(),
         "glass.quality" => text.map(|v| config.glass.quality = v.to_string()).is_some(),
         "glass.mode" => text.map(|v| config.glass.mode = v.to_string()).is_some(),
+        "launcher.enabled" => flag.map(|v| config.launcher.enabled = v).is_some(),
+        "launcher.hotkey" => text
+            .filter(|v| crate::hotkey::Hotkey::parse(v).is_some())
+            .map(|v| config.launcher.hotkey = v.to_string())
+            .is_some(),
+        "launcher.take_over_win_key" => flag.map(|v| config.launcher.take_over_win_key = v).is_some(),
+        "launcher.search_files" => flag.map(|v| config.launcher.search_files = v).is_some(),
+        "launcher.remember_history" => flag.map(|v| config.launcher.remember_history = v).is_some(),
         "hide_windows_taskbar" => flag.map(|v| config.hide_windows_taskbar = v).is_some(),
         "show_running_unpinned" => flag.map(|v| config.show_running_unpinned = v).is_some(),
         _ => return false,
@@ -258,6 +300,7 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
         config.dock = config.dock.clone().sanitized();
         config.glass = config.glass.clone().sanitized();
         config.bar = config.bar.clone().sanitized();
+        config.launcher = config.launcher.clone().sanitized();
     })
     .is_some()
 }
@@ -268,6 +311,7 @@ pub fn load(path: &Path) -> Result<Config, String> {
     config.dock = config.dock.sanitized();
     config.glass = config.glass.sanitized();
     config.bar = config.bar.sanitized();
+    config.launcher = config.launcher.sanitized();
     Ok(config)
 }
 

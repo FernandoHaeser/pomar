@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-mode="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Pomar Launcher</title>
+  <link rel="stylesheet" href="shared.css">
+  <link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+  <main id="panel">
+    <label id="field">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M15.5 15.5 21 21"></path></svg>
+      <input id="query" type="text" placeholder="Search apps, files and settings" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Search">
+    </label>
+    <ul id="list" role="listbox"></ul>
+    <footer id="hints"><span><kbd>Enter</kbd> Open</span><span><kbd>Ctrl</kbd><kbd>Enter</kbd> Show folder</span><span><kbd>Esc</kbd> Close</span></footer>
+  </main>
+  <script src="launcher.js"></script>
+</body>
+</html>

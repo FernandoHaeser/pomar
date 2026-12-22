@@ -1,5 +1,5 @@
 use crate::apps::{PinnedApp, resolve_pinned, same_app};
-use crate::config::{self, BarSettings, Config, DockSettings, GlassSettings};
+use crate::config::{self, BarSettings, Config, DockSettings, GlassSettings, LauncherSettings};
 use crate::icons::icon_data_uri;
 use crate::running;
 use serde::Serialize;
@@ -17,6 +17,7 @@ pub enum Surface {
     Bar,
     Popover,
     Settings,
+    Launcher,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -24,6 +25,7 @@ pub struct Sections {
     pub dock: DockSettings,
     pub glass: GlassSettings,
     pub bar: BarSettings,
+    pub launcher: LauncherSettings,
     pub hide_windows_taskbar: bool,
     pub show_running_unpinned: bool,
 }
@@ -34,6 +36,7 @@ impl Sections {
             dock: config.dock.clone(),
             glass: config.glass.clone(),
             bar: config.bar.clone(),
+            launcher: config.launcher.clone(),
             hide_windows_taskbar: config.hide_windows_taskbar,
             show_running_unpinned: config.show_running_unpinned,
         }
@@ -62,6 +65,9 @@ pub enum UserEvent {
     Lists(String, String),
     HidePopover(u32),
     DismissPopover,
+    LauncherToggle,
+    LauncherResults(String),
+    FinishLauncherHide(u32),
 }
 
 #[derive(Clone, Debug)]

@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use wry::http::{Response, header::CONTENT_TYPE};
 use wry::{WebContext, WebView, WebViewBuilder};
 
-const FILES: [(&str, &str, &str); 15] = [
+const FILES: [(&str, &str, &str); 18] = [
     ("/dock.html", include_str!("../ui/dock.html"), "text/html; charset=utf-8"),
     ("/bar.html", include_str!("../ui/bar.html"), "text/html; charset=utf-8"),
     ("/popover.html", include_str!("../ui/popover.html"), "text/html; charset=utf-8"),
@@ -26,6 +26,9 @@ const FILES: [(&str, &str, &str); 15] = [
     ("/dock.js", include_str!("../ui/dock.js"), "text/javascript; charset=utf-8"),
     ("/bar.js", include_str!("../ui/bar.js"), "text/javascript; charset=utf-8"),
     ("/popover.js", include_str!("../ui/popover.js"), "text/javascript; charset=utf-8"),
+    ("/launcher.html", include_str!("../ui/launcher.html"), "text/html; charset=utf-8"),
+    ("/launcher.css", include_str!("../ui/launcher.css"), "text/css; charset=utf-8"),
+    ("/launcher.js", include_str!("../ui/launcher.js"), "text/javascript; charset=utf-8"),
     ("/logo.svg", include_str!("../ui/logo.svg"), "image/svg+xml"),
 ];
 
@@ -39,6 +42,14 @@ pub fn serve(path: &str) -> Response<Cow<'static, [u8]>> {
 }
 
 pub fn make_face(target: &EventLoopWindowTarget<UserEvent>, title: &str) -> Window {
+    build_face(target, title, false)
+}
+
+pub fn make_interactive_face(target: &EventLoopWindowTarget<UserEvent>, title: &str) -> Window {
+    build_face(target, title, true)
+}
+
+fn build_face(target: &EventLoopWindowTarget<UserEvent>, title: &str, interactive: bool) -> Window {
     let window = WindowBuilder::new()
         .with_title(title)
         .with_decorations(false)
@@ -54,7 +65,8 @@ pub fn make_face(target: &EventLoopWindowTarget<UserEvent>, title: &str) -> Wind
     unsafe {
         let hwnd = HWND(window.hwnd() as *mut c_void);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let extra = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
+        let extra =
+            if interactive { WS_EX_TOOLWINDOW.0 as isize } else { (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize };
         let cleared = style & !(WS_EX_APPWINDOW.0 as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleared | extra);
         crate::glass::exclude_from_capture(hwnd);
