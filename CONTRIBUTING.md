@@ -44,7 +44,7 @@ Ao abrir um PR você declara que:
 
 ## Identidade visual
 
-Ativos de marca ficam em [`branding/`](branding/brand.md) e os SVG do README em `docs/assets/`. Eles são gerados por `scripts/assets/`; edite o gerador, não o SVG final.
+Os logotipos ficam em [`branding/`](branding/brand.md) e são gerados por `scripts/assets/`; edite o gerador, não o SVG final.
 
 ## Conduta
 

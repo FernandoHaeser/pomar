@@ -1,16 +1,10 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-    <img alt="Pomar: the free dock for Windows 11" src="docs/assets/banner-light.svg" width="100%">
-  </picture>
+  <img alt="Pomar" src="branding/logo/logo-horizontal.svg" width="320">
 </p>
 
-<p align="center">
-  <a href="LICENSE"><img alt="License Apache-2.0" src="docs/assets/badge-license.svg"></a>
-  <img alt="Platform Windows 11" src="docs/assets/badge-platform.svg">
-  <img alt="Built with Rust" src="docs/assets/badge-rust.svg">
-  <img alt="Status alpha" src="docs/assets/badge-status.svg">
-</p>
+<p align="center"><b>The free dock for Windows 11.</b></p>
+
+<p align="center">Apache-2.0 · Windows 11 · Rust · alpha</p>
 
 <p align="center"><a href="README.md">Português</a> · English</p>
 

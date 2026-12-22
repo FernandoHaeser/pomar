@@ -1,16 +1,10 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-    <img alt="Pomar: o dock livre para o Windows 11" src="docs/assets/banner-light.svg" width="100%">
-  </picture>
+  <img alt="Pomar" src="branding/logo/logo-horizontal.svg" width="320">
 </p>
 
-<p align="center">
-  <a href="LICENSE"><img alt="Licença Apache-2.0" src="docs/assets/badge-license.svg"></a>
-  <img alt="Plataforma Windows 11" src="docs/assets/badge-platform.svg">
-  <img alt="Feito em Rust" src="docs/assets/badge-rust.svg">
-  <img alt="Status alpha" src="docs/assets/badge-status.svg">
-</p>
+<p align="center"><b>O dock livre para o Windows 11.</b></p>
+
+<p align="center">Apache-2.0 · Windows 11 · Rust · alpha</p>
 
 <p align="center">
   <a href="#o-que-é">O que é</a> ·
@@ -21,8 +15,6 @@
   <a href="#como-contribuir">Contribuir</a> ·
   <a href="README.en.md">English</a>
 </p>
-
-<p align="center"><img alt="" src="docs/assets/divider.svg" width="100%"></p>
 
 ## O que é
 
@@ -55,19 +47,7 @@ Quem usa Windows e gosta de um dock hoje acaba escolhendo entre apps pagos ou fe
 
 Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquitetura](docs/architecture.md) e as [notas legais](docs/legal-notes.md) estão no repositório para quem quiser entender (ou copiar a ideia) com clareza.
 
-<p align="center"><img alt="" src="docs/assets/divider-dock.svg" width="100%"></p>
-
 ## Recursos
-
-<p align="center">
-  <img alt="Dock: ícones ampliados, indicador de app aberto, blur e cantos redondos. Disponível." src="docs/assets/card-dock.svg" width="32%">
-  <img alt="Config em JSON com recarga automática. Disponível." src="docs/assets/card-config.svg" width="32%">
-  <img alt="Barra de menu no topo. Roadmap." src="docs/assets/card-menubar.svg" width="32%">
-  <br>
-  <img alt="Launcher com atalho global. Roadmap." src="docs/assets/card-launcher.svg" width="32%">
-  <img alt="Visão de janelas em grade. Roadmap." src="docs/assets/card-overview.svg" width="32%">
-  <img alt="Tema de janelas com cantos redondos e Mica. Roadmap." src="docs/assets/card-theme.svg" width="32%">
-</p>
 
 **Já existe (MVP):**
 
@@ -90,19 +70,9 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 - [ ] Região de clique dinâmica, apps da Microsoft Store, vários monitores, iniciar com o Windows
 - [ ] Vários monitores (barra e dock), captura de fundo mais barata (Windows.Graphics.Capture), launcher com atalho global, visão de janelas e tema de janelas (módulos opcionais)
 
-<p align="center">
-  <img alt="Animação vetorial: o cursor passa pelo dock e cada ícone cresce conforme a distância" src="docs/assets/dock-magnify.svg" width="80%">
-</p>
-
-<p align="center"><img alt="" src="docs/assets/divider.svg" width="100%"></p>
-
 ## Instalação
 
 Ainda não há instalador nem binário publicado: por enquanto, compile do código. Leva poucos minutos.
-
-<p align="center">
-  <img alt="Passo a passo: compile, execute, libere a barra de tarefas, personalize o config.json" src="docs/assets/install-steps.svg" width="100%">
-</p>
 
 **Requisitos:** Windows 11 com WebView2 Runtime (já vem no sistema), Rust estável 1.85+ com toolchain MSVC e Visual Studio Build Tools (C++).
 
@@ -184,19 +154,20 @@ Variáveis de ambiente como `%WINDIR%` e `%APPDATA%` são expandidas.
 
 ## Como funciona
 
-<p align="center">
-  <img alt="Arquitetura: arquivos do usuário alimentam o pomar.exe, em Rust, que controla a face WebView2 e a janela shelf Win32 sobre as APIs públicas do Windows" src="docs/assets/architecture.svg" width="90%">
-</p>
+```mermaid
+flowchart LR
+  cfg[config.json e pasta de atalhos] --> exe[pomar.exe]
+  exe --> glass[vidro: janelas em camadas]
+  exe --> web[interface: WebView2]
+  exe --> sys[sistema: rádios, áudio, tema, energia]
+  glass --> win[APIs públicas do Windows]
+  web --> win
+  sys --> win
+```
 
 Detalhes em [docs/architecture.md](docs/architecture.md).
 
-<p align="center"><img alt="" src="docs/assets/divider-dock.svg" width="100%"></p>
-
 ## Roadmap
-
-<p align="center">
-  <img alt="Linha do tempo: MVP do dock pronto, v1 é o próximo passo, depois barra de menu, launcher, visão de janelas e tema de janelas" src="docs/assets/roadmap-timeline.svg" width="100%">
-</p>
 
 O plano completo, com a lista da v1, está em [docs/roadmap.md](docs/roadmap.md). Fora de escopo, de propósito: substituir a tela de bloqueio ou o `explorer.exe`, e qualquer coisa que exija injeção de DLL, driver ou serviço com privilégio por padrão.
 
@@ -219,7 +190,7 @@ O Pomar é alpha. Seja franco com você mesmo antes de usar como dock principal:
 
 Bug, ideia, teste em outra configuração de tela, melhoria de texto ou código: tudo ajuda. Comece pelo [CONTRIBUTING.md](CONTRIBUTING.md), que traz o ambiente, as regras do código e a declaração de originalidade. Ao participar, você concorda com o [Código de Conduta](CODE_OF_CONDUCT.md).
 
-Para ver a interface sem rodar o app, abra `ui/dev/index.html` no navegador (dados simulados). Os scripts em `scripts/` (`capture.ps1`, `click.ps1`, `hover-test.ps1`, `run-shot.sh`, `measure.ps1`) capturam a tela, simulam o mouse e medem CPU. Para capturas, rode `pomar.exe --capturable --backdrop <wallpaper.png>`: desliga a exclusão da captura e usa a imagem como fundo do vidro. `pomar.exe --probe --do '{"action":"bluetooth","value":true}'` imprime o estado do sistema e executa uma ação sem abrir a interface. Os SVG deste README são gerados por `scripts/assets/` (veja [branding/brand.md](branding/brand.md)).
+Para ver a interface sem rodar o app, abra `ui/dev/index.html` no navegador (dados simulados). Os scripts em `scripts/` (`capture.ps1`, `click.ps1`, `hover-test.ps1`, `run-shot.sh`, `measure.ps1`) capturam a tela, simulam o mouse e medem CPU. Para capturas, rode `pomar.exe --capturable --backdrop <wallpaper.png>`: desliga a exclusão da captura e usa a imagem como fundo do vidro. `pomar.exe --probe --do '{"action":"bluetooth","value":true}'` imprime o estado do sistema e executa uma ação sem abrir a interface. Os logotipos são gerados por `scripts/assets/` (veja [branding/brand.md](branding/brand.md)).
 
 ## Documentação
 

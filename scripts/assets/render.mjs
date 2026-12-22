@@ -46,7 +46,7 @@ async function shoot(file, scheme, background, out, scale = 1, extra = 0) {
 
 if (mode === "shots") {
   mkdirSync(shotsDir, { recursive: true });
-  const files = [...listSvgs(join(root, "branding")), ...listSvgs(join(root, "docs", "assets"))].filter((f) => !filter || f.includes(filter));
+  const files = [...listSvgs(join(root, "branding"))].filter((f) => !filter || f.includes(filter));
   for (const file of files) {
     const name = relative(root, file).replace(/[\\/]/g, "_").replace(".svg", "");
     const size = statSync(file).size;
@@ -107,7 +107,7 @@ if (mode === "png") {
 }
 
 if (mode === "validate") {
-  const files = [...listSvgs(join(root, "branding")), ...listSvgs(join(root, "docs", "assets"))];
+  const files = [...listSvgs(join(root, "branding"))];
   const page = await browser.newPage();
   let failed = 0;
   for (const file of files) {
