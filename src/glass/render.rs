@@ -104,6 +104,25 @@ pub fn extend_edges(image: &mut Rgb, x0: i32, y0: i32, x1: i32, y1: i32) {
     }
 }
 
+pub fn downsample2(image: &Rgb) -> Rgb {
+    let width = (image.width / 2).max(1);
+    let height = (image.height / 2).max(1);
+    let mut out = Rgb::new(width, height);
+    for y in 0..height {
+        for x in 0..width {
+            let sx = (x * 2).min(image.width - 1);
+            let sy = (y * 2).min(image.height - 1);
+            let sx1 = (sx + 1).min(image.width - 1);
+            let sy1 = (sy + 1).min(image.height - 1);
+            for c in 0..3 {
+                let at = |xx: usize, yy: usize| image.data[(yy * image.width + xx) * 3 + c];
+                out.data[(y * width + x) * 3 + c] = (at(sx, sy) + at(sx1, sy) + at(sx, sy1) + at(sx1, sy1)) * 0.25;
+            }
+        }
+    }
+    out
+}
+
 pub fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
@@ -186,9 +205,8 @@ pub fn choose_dark(mean_luminance: f32, previous_dark: bool) -> bool {
     if previous_dark { mean_luminance < 0.62 } else { mean_luminance < 0.5 }
 }
 
-pub fn render(blurred: &Rgb, style: &Style, out: &mut [u8]) {
-    let width = blurred.width;
-    let height = blurred.height;
+pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style, out: &mut [u8]) {
+    let (width, height) = size;
     assert_eq!(out.len(), width * height * 4);
     let pad = style.pad as f32;
     let panel_w = width as f32 - pad * 2.0;
@@ -238,12 +256,12 @@ pub fn render(blurred: &Rgb, style: &Style, out: &mut [u8]) {
             let mut color = if flat {
                 [0.5, 0.5, 0.5]
             } else if shift > 0.01 {
-                let r = blurred.sample(px - nx * shift * (1.0 + dispersion), py - ny * shift * (1.0 + dispersion))[0];
-                let g = blurred.sample(px - nx * shift, py - ny * shift)[1];
-                let b = blurred.sample(px - nx * shift * (1.0 - dispersion), py - ny * shift * (1.0 - dispersion))[2];
+                let r = blurred.sample((px - nx * shift * (1.0 + dispersion)) * inv_scale, (py - ny * shift * (1.0 + dispersion)) * inv_scale)[0];
+                let g = blurred.sample((px - nx * shift) * inv_scale, (py - ny * shift) * inv_scale)[1];
+                let b = blurred.sample((px - nx * shift * (1.0 - dispersion)) * inv_scale, (py - ny * shift * (1.0 - dispersion)) * inv_scale)[2];
                 [r, g, b]
             } else {
-                blurred.sample(px, py)
+                blurred.sample(px * inv_scale, py * inv_scale)
             };
             if !flat {
                 let boost = match style.quality {
@@ -355,7 +373,7 @@ mod tests {
     fn render_has_opaque_center_clear_corner_and_soft_shadow() {
         let image = gradient(120, 60);
         let mut out = vec![0u8; 120 * 60 * 4];
-        render(&image, &style(Quality::High), &mut out);
+        render(&image, 1.0, (120, 60), &style(Quality::High), &mut out);
         let center = (30 * 120 + 60) * 4;
         assert_eq!(out[center + 3], 255);
         let corner = 3;
@@ -369,8 +387,8 @@ mod tests {
         let image = gradient(160, 80);
         let mut high = vec![0u8; 160 * 80 * 4];
         let mut simple = vec![0u8; 160 * 80 * 4];
-        render(&image, &style(Quality::High), &mut high);
-        render(&image, &style(Quality::Simple), &mut simple);
+        render(&image, 1.0, (160, 80), &style(Quality::High), &mut high);
+        render(&image, 1.0, (160, 80), &style(Quality::Simple), &mut simple);
         let edge = (40 * 160 + 16) * 4;
         let middle = (40 * 160 + 80) * 4;
         let diff = |i: usize| (high[i] as i32 - simple[i] as i32).abs() + (high[i + 2] as i32 - simple[i + 2] as i32).abs();
@@ -383,8 +401,8 @@ mod tests {
         let b = Rgb::filled(100, 50, [0.0, 0.0, 1.0]);
         let mut out_a = vec![0u8; 100 * 50 * 4];
         let mut out_b = vec![0u8; 100 * 50 * 4];
-        render(&a, &style(Quality::Flat), &mut out_a);
-        render(&b, &style(Quality::Flat), &mut out_b);
+        render(&a, 1.0, (100, 50), &style(Quality::Flat), &mut out_a);
+        render(&b, 1.0, (100, 50), &style(Quality::Flat), &mut out_b);
         assert_eq!(out_a, out_b);
     }
 
@@ -408,6 +426,16 @@ mod tests {
         extend_edges(&mut image, 0, 2, 10, 10);
         assert!((image.data[0] - 0.8).abs() < 1e-6);
         assert!((image.data[(1 * 10 + 5) * 3] - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn half_resolution_render_matches_full_size_output_dimensions() {
+        let image = gradient(160, 80);
+        let half = downsample2(&image);
+        assert_eq!((half.width, half.height), (80, 40));
+        let mut out = vec![0u8; 160 * 80 * 4];
+        render(&half, 0.5, (160, 80), &style(Quality::High), &mut out);
+        assert_eq!(out[((40 * 160) + 80) * 4 + 3], 255);
     }
 
     #[test]

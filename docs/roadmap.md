@@ -16,6 +16,15 @@
 
 Fora do MVP, de propósito: apps da Microsoft Store (UWP) como itens abertos corretos, arrastar para reordenar, miniaturas, vários monitores, executar na inicialização do Windows.
 
+## Fase 2 (0.2): vidro líquido, barra de menu e Central de Controle
+
+- [x] Material de vidro próprio (captura do fundo, desfoque, refração com dispersão, saturação, especular, sombra, adaptação claro/escuro, qualidade `auto`)
+- [x] Barra de menu no topo como appbar: menu do Pomar, app em foco, menu Window (minimizar, zoom, restaurar, fechar), relógio, status, auto-ocultar
+- [x] Central de Controle: Wi-Fi, Bluetooth, modo avião, Não Perturbar, tema, brilho, volume, atalhos para as Configurações
+- [x] Ícone e versão embutidos no `.exe`
+- [ ] Vários monitores (barra em cada tela), captura de fundo com Windows.Graphics.Capture/DXGI (menos CPU), DPI diferente de 100% validado
+- [ ] Menus por aplicativo (exigiria UI Automation), widgets de mídia na Central de Controle
+
 ## v1
 
 1. Reordenar e fixar/desafixar por arrastar e soltar; escrita de volta no config.
@@ -31,7 +40,6 @@ Fora do MVP, de propósito: apps da Microsoft Store (UWP) como itens abertos cor
 
 ## Depois da v1
 
-- **Barra de menu superior** (appbar no topo): nome do app em foco, relógio, bateria, rede, volume, bandeja resumida.
 - **Launcher estilo Spotlight**: hotkey global, apps + arquivos + calculadora.
 - **Mission Control** via DWM thumbnails; troca de desktops virtuais com fallback.
 - **Widgets** HTML na área de trabalho.

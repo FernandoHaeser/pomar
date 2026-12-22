@@ -1,9 +1,12 @@
 [package]
 name = "pomar"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Free and open source dock for Windows 11"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 base64 = "0.23"

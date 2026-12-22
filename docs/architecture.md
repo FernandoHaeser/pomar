@@ -90,3 +90,22 @@ MVP: um tema escuro com tinta configurável (`tint`). Estrutura pronta para v1: 
 - IPC aceita apenas mensagens JSON com `type` conhecido; `activate` só recebe ids que existem na lista atual (não executa caminho vindo da UI).
 - O que é aberto sai do config do próprio usuário; não há execução de texto arbitrário vindo da página.
 - Config é dado do usuário e não é executada como código.
+
+
+## Fase 2: vidro, barra e Central de Controle
+
+```
+src/
+  glass/       material de vidro: captura (BitBlt), desfoque, SDF, refração, especular, sombra; janela em camadas e thread por superfície
+  bar.rs       barra superior: appbar no topo, geometria, auto-ocultar
+  popover.rs   painel de vidro (Central de Controle e menus): posição, fade, fechar ao clicar fora ou Esc
+  ui.rs        servidor do protocolo pomar://, criação das janelas WebView2, origem do IPC, CSP
+  system/      leitura e ação: radios (Wi-Fi, Bluetooth), wifi (WLAN), audio, brightness, theme (tema e notificações), power, focus (app em foco)
+ui/            dock.*, bar.*, popover.*, shared.css, icons.js
+```
+
+- **Cada superfície de vidro** (dock, barra, painel) é um par: uma janela Win32 em camadas, que recebe o vidro pronto, e uma janela WebView2 transparente por cima, com o conteúdo. As duas ficam fora da captura (`WDA_EXCLUDEFROMCAPTURE`).
+- **Thread de vidro:** a cada 330 ms (33 ms durante animação) copia a região atrás da janela, calcula um hash, e só redesenha se o fundo, o tamanho ou os ajustes mudaram. Desfoca em meia resolução, sombreia cada pixel (refração perto da borda, saturação, tinta, especular, sombra) e entrega com `UpdateLayeredWindow`. O brilho médio do fundo decide `dark`/`light` (com histerese) e avisa a interface.
+- **Qualidade `auto`:** mede o tempo de sombreamento (sem a captura) e desce de `high` para `balanced` e `simple` se a média passar de `glass.frame_budget_ms`.
+- **Sistema:** uma thread MTA (`system::worker`) lê o estado e executa ações enviadas pela interface. Ações vão por JSON (`{type:"action", action, value}`) e passam por `system::parse_action`, que só aceita ações conhecidas. Páginas de Configurações abrem por nomes conhecidos (`system::settings_uri`), nunca por URI vinda da interface.
+- **Depuração:** `--capturable` (janelas visíveis para capturas de tela), `--backdrop <png>` (usa uma imagem como fundo do vidro), `--dump-glass <pasta>` (salva o vidro renderizado), `--stats` (tempos no log), `--probe [--do <json>]` (estado e ação sem interface).

@@ -319,6 +319,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     let mut announced: Option<bool> = None;
     let mut auto_quality: Option<Quality> = None;
     let mut ema_ms = 0.0f32;
+    let mut ema_samples = 0u32;
     let mut frames = 0u32;
     let mut stats_started = Instant::now();
     let mut stats_busy = Duration::ZERO;
@@ -364,6 +365,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         }
 
         let backdrop_image: Rgb;
+        let mut capture_ms = 0.0f32;
         let mut hash = 0u64;
         if quality == Quality::Flat {
             backdrop_image = Rgb::filled(width as usize, height as usize, [0.5, 0.5, 0.5]);
@@ -377,9 +379,11 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             if debug().capturable && frozen_backdrop.as_ref().is_some_and(|f| f.width == width as usize) {
                 backdrop_image = Rgb { width: width as usize, height: height as usize, data: frozen_backdrop.as_ref().unwrap().data.clone() };
             } else {
+                let capture_started = Instant::now();
                 if !capture(surface, rect) {
                     continue;
                 }
+                capture_ms = capture_started.elapsed().as_secs_f32() * 1000.0;
                 hash = render::hash_sampled(surface.pixels());
                 let mut image = Rgb::from_bgra(surface.pixels(), width as usize, height as usize);
                 let (vx, vy, vw, vh) = unsafe {
@@ -422,9 +426,17 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             on_mode(dark);
         }
 
-        let blur_radius = ((settings.blur * 0.4).round() as usize).max(1);
+        let half = quality != Quality::Flat && backdrop_image.width >= 64;
+        let blur_radius = ((settings.blur * if half { 0.2 } else { 0.4 }).round() as usize).max(1);
         let passes = if quality == Quality::Simple { 2 } else { 3 };
-        let blurred = if quality == Quality::Flat { backdrop_image } else { render::blur(&backdrop_image, blur_radius, passes) };
+        let blurred = if quality == Quality::Flat {
+            backdrop_image
+        } else if half {
+            render::blur(&render::downsample2(&backdrop_image), blur_radius, passes)
+        } else {
+            render::blur(&backdrop_image, blur_radius, passes)
+        };
+        let inv_scale = if half { 0.5 } else { 1.0 };
         let style = Style {
             quality,
             intensity: settings.intensity,
@@ -438,7 +450,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             layer_surface = Surface::new(width, height);
         }
         let Some(layer) = layer_surface.as_mut() else { continue };
-        render::render(&blurred, &style, layer.pixels());
+        render::render(&blurred, inv_scale, (width as usize, height as usize), &style, layer.pixels());
         unsafe {
             let size = SIZE { cx: width, cy: height };
             let source = POINT { x: 0, y: 0 };
@@ -470,15 +482,21 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             }
         }
         let ms = elapsed.as_secs_f32() * 1000.0;
-        ema_ms = if ema_ms == 0.0 { ms } else { ema_ms * 0.8 + ms * 0.2 };
-        if settings.quality == "auto" && ema_ms > settings.frame_budget_ms {
+        let shade_ms = (ms - capture_ms).max(0.0);
+        ema_ms = if ema_ms == 0.0 { shade_ms } else { ema_ms * 0.8 + shade_ms * 0.2 };
+        ema_samples += 1;
+        if settings.quality == "auto" && ema_samples >= 8 && ema_ms > settings.frame_budget_ms {
             let next = degrade(quality);
             if next != quality {
                 auto_quality = Some(next);
                 ema_ms = 0.0;
+                ema_samples = 0;
             }
         }
         frames += 1;
+        if debug().stats && frames <= 6 {
+            crate::log::write(&format!("glass[{name}] frame {width}x{height} took {ms:.2} ms, capture {capture_ms:.2} ms ({quality:?})"));
+        }
         stats_busy += elapsed;
         if debug().stats && stats_started.elapsed() >= Duration::from_secs(10) {
             let wall = stats_started.elapsed().as_secs_f32();

@@ -26,16 +26,27 @@
 
 ## O que é
 
-Pomar é um **dock de apps para o Windows 11**: uma prateleira de vidro na parte de baixo da tela, com ícones que crescem quando o mouse passa, indicador de app aberto e clique para abrir ou trazer a janela para frente.
+Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma prateleira de vidro embaixo, com ícones que crescem quando o mouse passa, uma **barra de menu** no topo (app em foco, relógio, status) e uma **Central de Controle** para ligar e desligar Wi-Fi, Bluetooth, modo avião, Não Perturbar e tema escuro, e ajustar brilho e volume.
 
 É **gratuito e de código aberto** (Apache-2.0), escrito em Rust, e **não injeta nada no Explorer**: roda como um programa comum, em um processo só, usando apenas APIs públicas do Windows.
 
-> **Status: alpha.** O dock funciona e é usável, mas há limitações conhecidas (veja [abaixo](#limitações-conhecidas)). Ainda não há instalador nem binários publicados.
+> **Status: alpha.** O dock, a barra e a Central de Controle funcionam e são usáveis, mas há limitações conhecidas (veja [abaixo](#limitações-conhecidas)). Ainda não há instalador nem binários publicados.
 
 <p align="center">
-  <img alt="O dock do Pomar com o cursor sobre o Terminal: o ícone cresce e aparece o rótulo" src="docs/img/dock-hover.png" width="640">
+  <img alt="Pomar sobre um wallpaper claro: barra de menu de vidro no topo e dock embaixo" src="docs/img/scene-dune.png" width="90%">
   <br>
-  <sub>Captura real do app rodando no Windows 11, com o cursor sobre o item "Terminal".</sub>
+  <sub>Capturas reais do app no Windows 11, sobre wallpapers de teste desenhados para o projeto.</sub>
+</p>
+
+<p align="center">
+  <img alt="Central de Controle sobre wallpaper escuro" src="docs/img/control-center-aurora.png" width="32%">
+  <img alt="Central de Controle sobre wallpaper claro" src="docs/img/control-center-dune.png" width="32%">
+  <img alt="Central de Controle sobre wallpaper colorido" src="docs/img/control-center-meadow.png" width="32%">
+</p>
+
+<p align="center">
+  <img alt="Dock sobre wallpaper escuro, com o cursor sobre o Bloco de Notas" src="docs/img/scene-aurora.png" width="48%">
+  <img alt="Dock sobre wallpaper colorido" src="docs/img/scene-meadow.png" width="48%">
 </p>
 
 ## Por que existe
@@ -60,7 +71,10 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 
 **Já existe (MVP):**
 
-- [x] Dock sem borda, sempre acima, com blur do DWM e cantos arredondados
+- [x] Vidro líquido próprio: desfoque, refração nas bordas, saturação, realce especular, sombra e adaptação a fundo claro/escuro (`glass`, com qualidade `auto`, `high`, `balanced`, `simple` e `flat`)
+- [x] Dock sem borda, sempre acima, com cantos arredondados e animações com mola
+- [x] Barra de menu no topo (appbar): menu do Pomar, app em foco, menus Window, relógio e data, Wi-Fi, Bluetooth, bateria, volume e Central de Controle; auto-ocultar opcional
+- [x] Central de Controle: Wi-Fi (liga/desliga, redes, conectar a redes salvas), Bluetooth (liga/desliga, dispositivos pareados), modo avião, Não Perturbar, tema claro/escuro, brilho, volume e atalhos para as Configurações
 - [x] Apps fixados por atalhos `.lnk`/`.exe` de uma pasta e/ou por lista no `config.json`
 - [x] Ícones extraídos dos próprios apps
 - [x] Ampliação ao passar o mouse, rótulo com o nome, animação ao abrir
@@ -74,7 +88,7 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 
 - [ ] Reordenar e fixar/desafixar arrastando; vizinhos que se deslocam na ampliação
 - [ ] Região de clique dinâmica, apps da Microsoft Store, vários monitores, iniciar com o Windows
-- [ ] Barra de menu no topo, launcher com atalho global, visão de janelas e tema de janelas (módulos opcionais)
+- [ ] Vários monitores (barra e dock), captura de fundo mais barata (Windows.Graphics.Capture), launcher com atalho global, visão de janelas e tema de janelas (módulos opcionais)
 
 <p align="center">
   <img alt="Animação vetorial: o cursor passa pelo dock e cada ícone cresce conforme a distância" src="docs/assets/dock-magnify.svg" width="80%">
@@ -122,8 +136,20 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
     "magnify_radius": 130,
     "bottom_margin": 8,
     "reserve_work_area": true,
+    "auto_hide": false
+  },
+  "glass": {
+    "quality": "auto",
+    "intensity": 1.0,
+    "blur": 14,
+    "mode": "auto"
+  },
+  "bar": {
+    "enabled": true,
+    "height": 30,
+    "reserve_work_area": true,
     "auto_hide": false,
-    "tint": "#1c1c1e73"
+    "show_battery_percent": true
   },
   "pinned_folder": "%APPDATA%\\Pomar\\Pinned",
   "apps": [
@@ -141,7 +167,15 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `dock.bottom_margin` | Espaço entre o dock e a borda de baixo (até 200) |
 | `dock.reserve_work_area` | Reserva a área de trabalho (appbar) para as janelas não ficarem atrás do dock |
 | `dock.auto_hide` | Esconde o dock quando o cursor sai |
-| `dock.tint` | Cor da tinta do vidro (`#RRGGBBAA`) |
+| `glass.quality` | `auto` (degrada sozinho se o quadro passar do orçamento), `high` (refração e dispersão), `balanced`, `simple` (só desfoque e tinta) ou `flat` (cor translúcida, sem captura) |
+| `glass.intensity` | 0 a 1.5: força da refração, do especular e da sombra |
+| `glass.blur` | 0 a 40: raio do desfoque |
+| `glass.mode` | `auto` (claro ou escuro conforme o fundo), `light` ou `dark` |
+| `glass.frame_budget_ms` | Orçamento de sombreamento por quadro para o modo `auto` (padrão 12) |
+| `bar.enabled` | Liga ou desliga a barra superior (`--no-bar` na linha de comando também desliga) |
+| `bar.height` | Altura da barra em pixels (24 a 48) |
+| `bar.reserve_work_area` / `bar.auto_hide` | Reserva a área no topo, ou esconde a barra até o cursor tocar a borda de cima |
+| `bar.show_battery_percent` | Mostra o percentual ao lado do ícone da bateria |
 | `pinned_folder` | Pasta de atalhos que viram itens fixados |
 | `apps` | Lista de apps fixados (`name`, `path`, `args`) |
 | `show_running_unpinned` | Mostra apps abertos que não estão fixados |
@@ -172,20 +206,24 @@ O Pomar é alpha. Seja franco com você mesmo antes de usar como dock principal:
 
 - Apps da Microsoft Store são associados ao item fixado só pelo nome do executável; não há `AppUserModelID` ainda, então alguns aparecem como itens separados.
 - A área transparente acima do dock captura cliques do mouse.
-- Só funciona no monitor primário, e o dock fica sempre embaixo.
+- Só funciona no monitor primário (barra e dock), e o dock fica sempre embaixo.
+- O fundo do vidro vem de uma captura da tela (3 quadros por segundo em repouso, 30 em animação): janelas arrastadas por trás aparecem com pequeno atraso e vídeo protegido por DRM sai preto.
+- Não Perturbar liga/desliga o interruptor de notificações do usuário; o Windows não tem API pública para o Assistente de foco. Modo avião liga/desliga Wi-Fi e Bluetooth e lembra o estado anterior.
+- Dispositivos Bluetooth só são listados: conectar/desconectar abre as Configurações. Redes Wi-Fi novas (com senha) também abrem as Configurações.
+- Brilho funciona em telas internas (WMI). Monitores externos (DDC/CI) ainda não são suportados: o controle fica desabilitado.
 - Os vizinhos não se deslocam na ampliação: há uma leve sobreposição de ícones.
-- Não testado em DPI diferente de 100%, em vários monitores, com blur sobre wallpaper claro nem após o reinício do `explorer.exe`.
+- Não testado em DPI diferente de 100%, em vários monitores nem após o reinício do `explorer.exe`. Veja o [relatório de testes](docs/test-report.md).
 - Ainda não há instalador, assinatura de código nem "iniciar com o Windows".
 
 ## Como contribuir
 
 Bug, ideia, teste em outra configuração de tela, melhoria de texto ou código: tudo ajuda. Comece pelo [CONTRIBUTING.md](CONTRIBUTING.md), que traz o ambiente, as regras do código e a declaração de originalidade. Ao participar, você concorda com o [Código de Conduta](CODE_OF_CONDUCT.md).
 
-Para ver a interface sem rodar o app, abra `ui/dev/index.html` no navegador (dados simulados). Os scripts `scripts/capture.ps1`, `hover-test.ps1` e `click-test.ps1` capturam a tela e simulam o mouse no dock real. Os SVG deste README são gerados por `scripts/assets/` (veja [branding/brand.md](branding/brand.md)).
+Para ver a interface sem rodar o app, abra `ui/dev/index.html` no navegador (dados simulados). Os scripts em `scripts/` (`capture.ps1`, `click.ps1`, `hover-test.ps1`, `run-shot.sh`, `measure.ps1`) capturam a tela, simulam o mouse e medem CPU. Para capturas, rode `pomar.exe --capturable --backdrop <wallpaper.png>`: desliga a exclusão da captura e usa a imagem como fundo do vidro. `pomar.exe --probe --do '{"action":"bluetooth","value":true}'` imprime o estado do sistema e executa uma ação sem abrir a interface. Os SVG deste README são gerados por `scripts/assets/` (veja [branding/brand.md](branding/brand.md)).
 
 ## Documentação
 
-[Pesquisa e stack](docs/research.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Notas legais](docs/legal-notes.md) · [Identidade visual](branding/brand.md)
+[Pesquisa e stack](docs/research.md) · [Vidro líquido e controles do sistema](docs/research-liquid-glass.md) · [Relatório de testes](docs/test-report.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Notas legais](docs/legal-notes.md) · [Identidade visual](branding/brand.md)
 
 ## Licença
 

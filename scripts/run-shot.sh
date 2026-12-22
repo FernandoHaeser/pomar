@@ -7,5 +7,5 @@ shift 2 || true
 "$root/scripts/stop-shot.sh"
 (powershell -File "$root/scripts/backdrop-window.ps1" -Image "$root/shots/wallpapers/$wall.png" >/dev/null 2>&1 &)
 sleep 3
-("$root/target/debug/pomar.exe" --config "$cfg" --capturable --backdrop "$root/shots/wallpapers/$wall.png" "$@" >"$root/shots/run/out.log" 2>&1 &)
+("$root/target/release/pomar.exe" --config "$cfg" --capturable --backdrop "$root/shots/wallpapers/$wall.png" "$@" >"$root/shots/run/out.log" 2>&1 &)
 sleep 7
