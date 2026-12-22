@@ -15,6 +15,7 @@ pub struct Style {
     pub pad: i32,
     pub tint_strength: f32,
     pub dark: bool,
+    pub veil: bool,
 }
 
 pub struct Rgb {
@@ -228,7 +229,7 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
     let flat = style.quality == Quality::Flat;
     let light_dir = (-0.62f32, -0.78f32);
     let shadow_reach = pad.max(1.0);
-    let shadow_strength = if style.dark { 0.32 } else { 0.17 } * style.intensity.min(1.5);
+    let shadow_strength = if style.dark { 0.24 } else { 0.14 } * style.intensity.min(1.5);
 
     for y in 0..height {
         for x in 0..width {
@@ -244,6 +245,27 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
                 shadow_strength
             };
             let o = (y * width + x) * 4;
+            if style.veil {
+                if coverage <= 0.0 {
+                    out[o..o + 4].copy_from_slice(&[0, 0, 0, 0]);
+                    continue;
+                }
+                let mut color = saturate(blurred.sample(px * inv_scale, py * inv_scale), 1.12);
+                let (veil_tint, veil_alpha) =
+                    if style.dark { ([0.06, 0.07, 0.09], 0.14) } else { ([1.0, 1.0, 1.0], 0.18) };
+                let veil_alpha = (veil_alpha * style.tint_strength).min(0.85);
+                for c in 0..3 {
+                    color[c] = color[c] * (1.0 - veil_alpha) + veil_tint[c] * veil_alpha;
+                }
+                let t = ((py - pad) / panel_h.max(1.0)).clamp(0.0, 1.0);
+                let fade = 1.0 - ((t - 0.5) / 0.5).clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * ((t - 0.5) / 0.5).clamp(0.0, 1.0));
+                let alpha = coverage * fade;
+                out[o] = (color[2] * alpha * 255.0).round() as u8;
+                out[o + 1] = (color[1] * alpha * 255.0).round() as u8;
+                out[o + 2] = (color[0] * alpha * 255.0).round() as u8;
+                out[o + 3] = (alpha * 255.0).round() as u8;
+                continue;
+            }
             if coverage <= 0.0 {
                 let a = (shadow * 255.0) as u8;
                 out[o..o + 4].copy_from_slice(&[0, 0, 0, a]);
@@ -265,8 +287,8 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
             };
             if !flat {
                 let boost = match style.quality {
-                    Quality::High | Quality::Balanced => 1.0 + 0.45 * style.intensity,
-                    _ => 1.15,
+                    Quality::High | Quality::Balanced => 1.0 + 0.28 * style.intensity,
+                    _ => 1.12,
                 };
                 color = saturate(color, boost);
             }
@@ -275,14 +297,14 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
                 color[c] = color[c] * (1.0 - alpha_tint) + tint[c] * alpha_tint;
             }
 
-            let glow = edge_t * edge_t * 0.10 * style.intensity;
+            let glow = edge_t * edge_t * 0.085 * style.intensity;
             let top_gloss = (1.0 - (py - pad) / (panel_h * 0.55)).clamp(0.0, 1.0) * 0.07 * style.intensity;
             let facing = (nx * light_dir.0 + ny * light_dir.1).max(0.0);
             let backing = (-(nx * light_dir.0 + ny * light_dir.1)).max(0.0);
-            let rim_width = 1.7;
+            let rim_width = 1.4;
             let rim = (1.0 - depth / rim_width).clamp(0.0, 1.0);
-            let specular = rim * (0.30 + 0.80 * facing + 0.35 * backing) * style.intensity.min(1.4);
-            let lift = glow + top_gloss + specular;
+            let specular = rim * (0.20 + 0.60 * facing + 0.22 * backing) * style.intensity.min(1.4);
+            let lift = glow + top_gloss + specular + 0.05 * style.tint_strength.min(1.0);
             for c in 0..3 {
                 color[c] = (color[c] + lift * (1.0 - color[c] * 0.35)).clamp(0.0, 1.0);
             }
@@ -313,7 +335,7 @@ mod tests {
     use super::*;
 
     fn style(quality: Quality) -> Style {
-        Style { quality, intensity: 1.0, blur: 12.0, radius: 20.0, pad: 10, tint_strength: 1.0, dark: true }
+        Style { quality, intensity: 1.0, blur: 12.0, radius: 20.0, pad: 10, tint_strength: 1.0, dark: true, veil: false }
     }
 
     fn gradient(width: usize, height: usize) -> Rgb {

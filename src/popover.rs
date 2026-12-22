@@ -98,7 +98,7 @@ impl Popover {
         *self.rect.lock().unwrap() = rect;
         let pad = px(POPOVER_PAD);
         self.glass.set_settings(glass_settings.clone());
-        self.glass.set_shape(Shape { radius: px(POPOVER_RADIUS) as f32, pad, tint_strength: 1.0 });
+        self.glass.set_shape(Shape { radius: px(POPOVER_RADIUS) as f32, pad, tint_strength: 1.0, veil: false });
         unsafe {
             let face = HWND(self.face_handle() as *mut c_void);
             let _ = SetWindowPos(

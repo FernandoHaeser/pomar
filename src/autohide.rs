@@ -43,10 +43,7 @@ impl AutoHide {
                     last_inside = Instant::now();
                 }
                 let want_shown = inside || last_inside.elapsed() < HIDE_DELAY;
-                let hidden_offset = match edge {
-                    Edge::Bottom => geo.hidden_offset(),
-                    Edge::Top => geo.hidden_offset_top(),
-                };
+                let hidden_offset = geo.hidden_offset_for(edge);
                 let target = if want_shown { 0 } else { hidden_offset };
                 if target != to {
                     from = offset.load(Ordering::Relaxed);
@@ -60,10 +57,10 @@ impl AutoHide {
                     let eased = if t >= 1.0 { 1.0 } else { 1.0 - 2f32.powf(-10.0 * t) };
                     let next = from + ((to - from) as f32 * eased).round() as i32;
                     offset.store(next, Ordering::Relaxed);
-                    apply(face, shelf, &geo, next);
+                    apply(face, shelf, &geo, edge, next);
                 } else if !want_shown && current != hidden_offset {
                     offset.store(hidden_offset, Ordering::Relaxed);
-                    apply(face, shelf, &geo, hidden_offset);
+                    apply(face, shelf, &geo, edge, hidden_offset);
                 }
             }
         });
@@ -95,6 +92,24 @@ fn cursor_in_zone(cursor: POINT, geometry: &Geometry, shown: bool, edge: Edge) -
             cursor.y >= geometry.monitor.bottom - 2
                 && cursor.x >= geometry.shelf.left
                 && cursor.x < geometry.shelf.right
+        }
+        Edge::Left => {
+            if shown {
+                let face = geometry.face;
+                return cursor.y >= face.top && cursor.y < face.bottom && cursor.x <= geometry.shelf.right + 40;
+            }
+            cursor.x <= geometry.monitor.left + 1
+                && cursor.y >= geometry.shelf.top
+                && cursor.y < geometry.shelf.bottom
+        }
+        Edge::Right => {
+            if shown {
+                let face = geometry.face;
+                return cursor.y >= face.top && cursor.y < face.bottom && cursor.x >= geometry.shelf.left - 40;
+            }
+            cursor.x >= geometry.monitor.right - 2
+                && cursor.y >= geometry.shelf.top
+                && cursor.y < geometry.shelf.bottom
         }
         Edge::Top => {
             if shown {

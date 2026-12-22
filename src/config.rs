@@ -7,7 +7,9 @@ pub struct DockSettings {
     pub icon_size: u32,
     pub max_scale: f32,
     pub magnify_radius: f32,
-    pub bottom_margin: u32,
+    #[serde(alias = "bottom_margin")]
+    pub margin: u32,
+    pub position: String,
     pub reserve_work_area: bool,
     pub auto_hide: bool,
 }
@@ -15,10 +17,11 @@ pub struct DockSettings {
 impl Default for DockSettings {
     fn default() -> Self {
         Self {
-            icon_size: 48,
-            max_scale: 1.5,
-            magnify_radius: 130.0,
-            bottom_margin: 8,
+            icon_size: 56,
+            max_scale: 1.6,
+            magnify_radius: 140.0,
+            margin: 10,
+            position: "bottom".into(),
             reserve_work_area: true,
             auto_hide: false,
         }
@@ -30,12 +33,19 @@ impl DockSettings {
         self.icon_size = self.icon_size.clamp(24, 128);
         self.max_scale = self.max_scale.clamp(1.0, 2.5);
         self.magnify_radius = self.magnify_radius.clamp(40.0, 400.0);
-        self.bottom_margin = self.bottom_margin.min(200);
+        self.margin = self.margin.min(200);
+        if !["bottom", "left", "right"].contains(&self.position.as_str()) {
+            self.position = "bottom".into();
+        }
         self
     }
 
     pub fn shelf_height(&self) -> u32 {
-        self.icon_size + 24
+        self.icon_size + 28
+    }
+
+    pub fn is_vertical(&self) -> bool {
+        self.position != "bottom"
     }
 
     pub fn headroom(&self) -> u32 {
@@ -83,6 +93,7 @@ impl GlassSettings {
 pub struct BarSettings {
     pub enabled: bool,
     pub height: u32,
+    pub opacity: f32,
     pub reserve_work_area: bool,
     pub auto_hide: bool,
     pub show_battery_percent: bool,
@@ -90,13 +101,14 @@ pub struct BarSettings {
 
 impl Default for BarSettings {
     fn default() -> Self {
-        Self { enabled: true, height: 30, reserve_work_area: true, auto_hide: false, show_battery_percent: true }
+        Self { enabled: true, height: 28, opacity: 0.55, reserve_work_area: true, auto_hide: false, show_battery_percent: true }
     }
 }
 
 impl BarSettings {
     pub fn sanitized(mut self) -> Self {
-        self.height = self.height.clamp(24, 48);
+        self.height = self.height.clamp(22, 48);
+        self.opacity = self.opacity.clamp(0.0, 1.0);
         self
     }
 }
@@ -198,6 +210,59 @@ pub fn ensure_default(path: &Path) -> std::io::Result<()> {
     std::fs::write(path, json)
 }
 
+pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
+    let mut root: serde_json::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .filter(|value: &serde_json::Value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let object = root.as_object_mut().expect("object");
+    object.insert("dock".into(), serde_json::to_value(&config.dock).expect("dock serializes"));
+    object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
+    object.insert("bar".into(), serde_json::to_value(&config.bar).expect("bar serializes"));
+    object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
+    object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_string_pretty(&root).expect("config serializes"))?;
+    std::fs::rename(temporary, path)
+}
+
+pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) -> bool {
+    let number = value.as_f64();
+    let flag = value.as_bool();
+    let text = value.as_str();
+    match key {
+        "dock.icon_size" => number.map(|v| config.dock.icon_size = v.round().clamp(0.0, 4096.0) as u32).is_some(),
+        "dock.max_scale" => number.map(|v| config.dock.max_scale = v as f32).is_some(),
+        "dock.magnify_radius" => number.map(|v| config.dock.magnify_radius = v as f32).is_some(),
+        "dock.margin" => number.map(|v| config.dock.margin = v.round().clamp(0.0, 4096.0) as u32).is_some(),
+        "dock.position" => text.map(|v| config.dock.position = v.to_string()).is_some(),
+        "dock.auto_hide" => flag.map(|v| config.dock.auto_hide = v).is_some(),
+        "dock.reserve_work_area" => flag.map(|v| config.dock.reserve_work_area = v).is_some(),
+        "bar.enabled" => flag.map(|v| config.bar.enabled = v).is_some(),
+        "bar.height" => number.map(|v| config.bar.height = v.round().clamp(0.0, 4096.0) as u32).is_some(),
+        "bar.opacity" => number.map(|v| config.bar.opacity = v as f32).is_some(),
+        "bar.auto_hide" => flag.map(|v| config.bar.auto_hide = v).is_some(),
+        "bar.show_battery_percent" => flag.map(|v| config.bar.show_battery_percent = v).is_some(),
+        "glass.blur" => number.map(|v| config.glass.blur = v as f32).is_some(),
+        "glass.intensity" => number.map(|v| config.glass.intensity = v as f32).is_some(),
+        "glass.quality" => text.map(|v| config.glass.quality = v.to_string()).is_some(),
+        "glass.mode" => text.map(|v| config.glass.mode = v.to_string()).is_some(),
+        "hide_windows_taskbar" => flag.map(|v| config.hide_windows_taskbar = v).is_some(),
+        "show_running_unpinned" => flag.map(|v| config.show_running_unpinned = v).is_some(),
+        _ => return false,
+    }
+    .then(|| {
+        config.dock = config.dock.clone().sanitized();
+        config.glass = config.glass.clone().sanitized();
+        config.bar = config.bar.clone().sanitized();
+    })
+    .is_some()
+}
+
 pub fn load(path: &Path) -> Result<Config, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let mut config: Config =
@@ -224,7 +289,7 @@ mod tests {
     fn partial_config_uses_defaults() {
         let config: Config = serde_json::from_str(r#"{"dock":{"icon_size":64}}"#).unwrap();
         assert_eq!(config.dock.icon_size, 64);
-        assert_eq!(config.dock.max_scale, 1.5);
+        assert_eq!(config.dock.max_scale, 1.6);
         assert!(config.show_running_unpinned);
     }
 
@@ -238,7 +303,7 @@ mod tests {
 
     #[test]
     fn bar_height_is_clamped() {
-        assert_eq!(BarSettings { height: 2, ..Default::default() }.sanitized().height, 24);
+        assert_eq!(BarSettings { height: 2, ..Default::default() }.sanitized().height, 22);
         assert_eq!(BarSettings { height: 900, ..Default::default() }.sanitized().height, 48);
     }
 
@@ -247,5 +312,49 @@ mod tests {
         let dock = DockSettings { icon_size: 1000, max_scale: 9.0, ..Default::default() }.sanitized();
         assert_eq!(dock.icon_size, 128);
         assert_eq!(dock.max_scale, 2.5);
+    }
+
+    #[test]
+    fn legacy_bottom_margin_key_still_loads() {
+        let config: Config = serde_json::from_str(r#"{"dock":{"bottom_margin":33}}"#).unwrap();
+        assert_eq!(config.dock.margin, 33);
+    }
+
+    #[test]
+    fn unknown_dock_position_falls_back_to_bottom() {
+        let dock = DockSettings { position: "top".into(), ..Default::default() }.sanitized();
+        assert_eq!(dock.position, "bottom");
+        assert!(!dock.is_vertical());
+        assert!(DockSettings { position: "left".into(), ..Default::default() }.is_vertical());
+    }
+
+    #[test]
+    fn apply_setting_clamps_and_rejects_unknown_keys() {
+        let mut config = Config::default();
+        assert!(apply_setting(&mut config, "dock.icon_size", &serde_json::json!(500)));
+        assert_eq!(config.dock.icon_size, 128);
+        assert!(apply_setting(&mut config, "dock.position", &serde_json::json!("left")));
+        assert_eq!(config.dock.position, "left");
+        assert!(apply_setting(&mut config, "bar.opacity", &serde_json::json!(5.0)));
+        assert_eq!(config.bar.opacity, 1.0);
+        assert!(!apply_setting(&mut config, "dock.icon_size", &serde_json::json!("big")));
+        assert!(!apply_setting(&mut config, "nope.key", &serde_json::json!(1)));
+        assert!(!apply_setting(&mut config, "dock.__proto__", &serde_json::json!(1)));
+    }
+
+    #[test]
+    fn save_sections_keeps_apps_and_unknown_keys() {
+        let dir = std::env::temp_dir().join(format!("pomar-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"apps":[{"path":"a.exe"}],"custom":1,"dock":{"icon_size":40}}"#).unwrap();
+        let mut config = Config::default();
+        config.dock.icon_size = 72;
+        save_sections(&path, &config).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["custom"], 1);
+        assert_eq!(saved["apps"][0]["path"], "a.exe");
+        assert_eq!(saved["dock"]["icon_size"], 72);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -4,17 +4,17 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
+  padding: 0 8px;
   font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
   text-shadow: var(--shadow);
 }
 
 .group {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   height: 100%;
 }
 
@@ -22,15 +22,16 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 7px;
+  height: calc(100% - 6px);
+  min-height: 18px;
+  padding: 0 10px;
+  border-radius: 999px;
   white-space: nowrap;
-  transition: background 0.2s ease, transform 0.18s cubic-bezier(0.3, 1.4, 0.5, 1);
+  transition: background 0.22s ease, transform 0.22s cubic-bezier(0.3, 1.3, 0.5, 1);
 }
 
 .item:active {
-  transform: scale(0.94);
+  transform: scale(0.95);
 }
 
 .item:hover,
@@ -39,7 +40,11 @@
 }
 
 .item.strong {
-  font-weight: 700;
+  font-weight: 650;
+}
+
+.item.logo {
+  padding: 0 9px;
 }
 
 .item.logo svg {
@@ -47,21 +52,21 @@
 }
 
 .icon-item {
-  font-size: 17px;
+  font-size: 16px;
   padding: 0 7px;
 }
 
 .icon-item .pct {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .icon-item.dim {
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
 .clock {
-  gap: 8px;
+  gap: 7px;
   font-variant-numeric: tabular-nums;
 }
 

@@ -21,7 +21,9 @@
   const label = document.getElementById("label");
 
   const state = {
-    settings: { icon_size: 48, max_scale: 1.5, magnify_radius: 130, shelf_height: 72 },
+    settings: { icon_size: 56, max_scale: 1.6, magnify_radius: 140, shelf_height: 84, position: "bottom" },
+    vertical: false,
+    pointerAxis: 0,
     items: [],
     key: "",
     slots: [],
@@ -30,7 +32,7 @@
     pointerY: 0,
     active: false,
     frame: 0,
-    reportedWidth: 0,
+    reportedLength: 0,
     velocity: [],
     lastTime: 0,
   };
@@ -43,8 +45,13 @@
 
   function applySettings(settings) {
     state.settings = settings;
+    state.vertical = settings.position === "left" || settings.position === "right";
+    root.dataset.edge = settings.position;
     root.style.setProperty("--icon", settings.icon_size + "px");
     root.style.setProperty("--shelf-h", settings.shelf_height + "px");
+    state.reportedLength = 0;
+    reportLayout();
+    schedule();
   }
 
   function buildKey(items) {
@@ -108,10 +115,11 @@
   }
 
   function reportLayout() {
-    const width = shelf.getBoundingClientRect().width;
-    if (Math.abs(width - state.reportedWidth) > 0.5) {
-      state.reportedWidth = width;
-      send({ type: "layout", width });
+    const box = row.getBoundingClientRect();
+    const length = state.vertical ? box.height : box.width;
+    if (length > 0 && Math.abs(length - state.reportedLength) > 0.5) {
+      state.reportedLength = length;
+      send({ type: "layout", length });
     }
   }
 
@@ -140,8 +148,8 @@
     let hovered = -1;
     state.slots.forEach((slot, i) => {
       const rect = slot.element.getBoundingClientRect();
-      const center = rect.left + rect.width / 2;
-      const distance = Math.abs(state.pointerX - center);
+      const center = state.vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2;
+      const distance = Math.abs(state.pointerAxis - center);
       const target = state.active ? 1 + (max_scale - 1) * falloff(distance, magnify_radius) : 1;
       const accel = SPRING_STIFFNESS * (target - state.current[i]) - SPRING_DAMPING * state.velocity[i];
       state.velocity[i] += accel * dt;
@@ -169,8 +177,16 @@
     const rect = slot.element.getBoundingClientRect();
     const lift = iconSize * (state.current[index] - 1);
     label.textContent = state.items[slot.index].name;
-    label.style.left = rect.left + rect.width / 2 + "px";
-    label.style.bottom = state.settings.shelf_height + lift + 6 + "px";
+    const offset = state.settings.shelf_height + lift + 8;
+    label.style.left = label.style.right = label.style.top = label.style.bottom = "auto";
+    if (state.vertical) {
+      label.style.top = rect.top + rect.height / 2 + "px";
+      if (state.settings.position === "left") label.style.left = offset + "px";
+      else label.style.right = offset + "px";
+    } else {
+      label.style.left = rect.left + rect.width / 2 + "px";
+      label.style.bottom = offset + "px";
+    }
     label.classList.add("visible");
   }
 
@@ -178,17 +194,23 @@
     if (!state.frame) state.frame = requestAnimationFrame(step);
   }
 
-  function inActiveZone(y) {
-    const { icon_size, max_scale, shelf_height } = state.settings;
-    return y >= window.innerHeight - shelf_height - icon_size * (max_scale - 1) - 6;
+  function inActiveZone(x, y) {
+    const { icon_size, max_scale, shelf_height, position } = state.settings;
+    const reach = shelf_height + icon_size * (max_scale - 1) + 6;
+    if (position === "left") return x <= reach;
+    if (position === "right") return x >= window.innerWidth - reach;
+    return y >= window.innerHeight - reach;
   }
 
-  face.addEventListener("pointermove", (event) => {
-    state.pointerX = event.clientX;
-    state.pointerY = event.clientY;
-    state.active = inActiveZone(event.clientY);
+  function track(x, y) {
+    state.pointerX = x;
+    state.pointerY = y;
+    state.pointerAxis = state.vertical ? y : x;
+    state.active = inActiveZone(x, y);
     schedule();
-  });
+  }
+
+  face.addEventListener("pointermove", (event) => track(event.clientX, event.clientY));
 
   document.documentElement.addEventListener("pointerleave", () => {
     state.active = false;
@@ -204,16 +226,15 @@
     setMode(mode) {
       root.dataset.mode = mode;
     },
+    settings(next) {
+      applySettings(next);
+    },
     update(payload) {
-      applySettings(payload.settings);
       render(payload.items);
       reportLayout();
     },
     pointer(x, y) {
-      state.pointerX = x;
-      state.pointerY = y;
-      state.active = inActiveZone(y);
-      schedule();
+      track(x, y);
     },
   };
 

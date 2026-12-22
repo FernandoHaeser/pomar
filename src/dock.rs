@@ -1,0 +1,141 @@
+use crate::appbar::{Appbar, Edge};
+use crate::autohide::{AutoHide, Target};
+use crate::config::{DockSettings, GlassSettings};
+use crate::glass::{GlassWindow, Shape};
+use crate::placement::{self, DockLayout, Geometry};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+
+pub const DOCK_GLASS_PAD: f64 = 28.0;
+pub const DOCK_RADIUS_RATIO: f64 = 0.36;
+
+pub fn edge_for(settings: &DockSettings) -> Edge {
+    match settings.position.as_str() {
+        "left" => Edge::Left,
+        "right" => Edge::Right,
+        _ => Edge::Bottom,
+    }
+}
+
+pub struct Dock {
+    pub shelf: GlassWindow,
+    face: isize,
+    appbar: Appbar,
+    autohide: Option<AutoHide>,
+    pub geometry: Arc<Mutex<Geometry>>,
+    offset: Arc<AtomicI32>,
+    pub hold: Arc<AtomicBool>,
+    pub visible: bool,
+    edge: Edge,
+}
+
+impl Dock {
+    pub fn new(shelf: GlassWindow, face: isize) -> Dock {
+        let appbar = Appbar::new(shelf.handle(), Edge::Bottom);
+        Dock {
+            shelf,
+            face,
+            appbar,
+            autohide: None,
+            geometry: Arc::new(Mutex::new(Geometry::default())),
+            offset: Arc::new(AtomicI32::new(0)),
+            hold: Arc::new(AtomicBool::new(false)),
+            visible: true,
+            edge: Edge::Bottom,
+        }
+    }
+
+    pub fn relayout(&mut self, settings: &DockSettings, glass: &GlassSettings, length_css: f64, scale: f64) {
+        if length_css <= 0.0 {
+            return;
+        }
+        if !self.visible {
+            self.appbar.release();
+            return;
+        }
+        let px = |v: f64| (v * scale).round() as i32;
+        let edge = edge_for(settings);
+        if edge != self.edge {
+            self.appbar.release();
+            self.appbar = Appbar::new(self.shelf.handle(), edge);
+            self.autohide = None;
+            self.edge = edge;
+        }
+        let length = px(length_css);
+        let thickness = px(settings.shelf_height() as f64);
+        let margin = px(settings.margin as f64);
+        let monitor = placement::primary_monitor();
+
+        let reserve = settings.reserve_work_area && !settings.auto_hide;
+        let edge_position = if reserve {
+            let rect = self.appbar.reserve(monitor.full, thickness + margin * 2);
+            match edge {
+                Edge::Bottom => rect.bottom - margin,
+                Edge::Left => rect.left + margin,
+                Edge::Right => rect.right - margin,
+                Edge::Top => rect.top + margin,
+            }
+        } else {
+            self.appbar.release();
+            match edge {
+                Edge::Bottom => monitor.work.bottom - margin,
+                Edge::Left => monitor.work.left + margin,
+                Edge::Right => monitor.work.right - margin,
+                Edge::Top => monitor.work.top + margin,
+            }
+        };
+
+        let layout = DockLayout {
+            edge,
+            edge_position,
+            length,
+            thickness,
+            headroom: px(settings.headroom() as f64),
+            side: px(settings.side_margin() as f64),
+            pad: px(DOCK_GLASS_PAD),
+        };
+        let computed = placement::compute_dock(&monitor, &layout);
+        *self.geometry.lock().unwrap() = computed;
+        self.shelf.set_settings(glass.clone());
+        self.shelf.set_shape(Shape {
+            radius: (thickness as f64 * DOCK_RADIUS_RATIO) as f32,
+            pad: px(DOCK_GLASS_PAD),
+            tint_strength: 0.55,
+            veil: false,
+        });
+
+        if settings.auto_hide {
+            if self.autohide.is_none() {
+                self.autohide = Some(AutoHide::start(Target {
+                    face: self.face,
+                    shelf: self.shelf.hwnd,
+                    geometry: self.geometry.clone(),
+                    offset: self.offset.clone(),
+                    edge,
+                    hold: self.hold.clone(),
+                }));
+            }
+        } else {
+            self.autohide = None;
+            self.offset.store(0, Ordering::Relaxed);
+        }
+        placement::apply(self.face, self.shelf.hwnd, &computed, edge, self.offset.load(Ordering::Relaxed));
+        self.shelf.nudge();
+    }
+
+    pub fn hide(&mut self) {
+        self.visible = false;
+        self.autohide = None;
+        self.appbar.release();
+        unsafe {
+            let _ = ShowWindow(HWND(self.face as *mut std::ffi::c_void), SW_HIDE);
+            let _ = ShowWindow(self.shelf.handle(), SW_HIDE);
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.appbar.release();
+    }
+}

@@ -101,6 +101,7 @@ pub struct Shape {
     pub radius: f32,
     pub pad: i32,
     pub tint_strength: f32,
+    pub veil: bool,
 }
 
 pub struct GlassWindow {
@@ -445,6 +446,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             pad: shape.pad,
             tint_strength: shape.tint_strength,
             dark,
+            veil: shape.veil,
         };
         if layer_surface.as_ref().map(|s| (s.width, s.height)) != Some((width, height)) {
             layer_surface = Surface::new(width, height);

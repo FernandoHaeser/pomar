@@ -11,10 +11,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use wry::http::{Response, header::CONTENT_TYPE};
 use wry::{WebContext, WebView, WebViewBuilder};
 
-const FILES: [(&str, &str, &str); 12] = [
+const FILES: [(&str, &str, &str); 15] = [
     ("/dock.html", include_str!("../ui/dock.html"), "text/html; charset=utf-8"),
     ("/bar.html", include_str!("../ui/bar.html"), "text/html; charset=utf-8"),
     ("/popover.html", include_str!("../ui/popover.html"), "text/html; charset=utf-8"),
+    ("/settings.html", include_str!("../ui/settings.html"), "text/html; charset=utf-8"),
+    ("/settings.css", include_str!("../ui/settings.css"), "text/css; charset=utf-8"),
+    ("/settings.js", include_str!("../ui/settings.js"), "text/javascript; charset=utf-8"),
     ("/shared.css", include_str!("../ui/shared.css"), "text/css; charset=utf-8"),
     ("/dock.css", include_str!("../ui/dock.css"), "text/css; charset=utf-8"),
     ("/bar.css", include_str!("../ui/bar.css"), "text/css; charset=utf-8"),

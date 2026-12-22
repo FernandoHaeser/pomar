@@ -16,11 +16,46 @@ pub enum Surface {
     Dock,
     Bar,
     Popover,
+    Settings,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sections {
+    pub dock: DockSettings,
+    pub glass: GlassSettings,
+    pub bar: BarSettings,
+    pub hide_windows_taskbar: bool,
+    pub show_running_unpinned: bool,
+}
+
+impl Sections {
+    pub fn of(config: &Config) -> Sections {
+        Sections {
+            dock: config.dock.clone(),
+            glass: config.glass.clone(),
+            bar: config.bar.clone(),
+            hide_windows_taskbar: config.hide_windows_taskbar,
+            show_running_unpinned: config.show_running_unpinned,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrayAction {
+    Settings,
+    ToggleDock,
+    ConfigFolder,
+    ToggleAutostart,
+    Quit,
 }
 
 pub enum UserEvent {
     Push(String),
-    Settings(DockSettings, GlassSettings, BarSettings),
+    Settings(Sections),
+    Tray(TrayAction),
+    Relayout,
+    SaveConfig,
+    FinishSettingsHide,
     GlassMode(Surface, bool),
     Ipc(Surface, serde_json::Value),
     System(String, Option<isize>),
@@ -53,18 +88,18 @@ struct ItemView {
 }
 
 #[derive(Serialize)]
-struct SettingsView {
-    icon_size: u32,
-    max_scale: f32,
-    magnify_radius: f32,
-    shelf_height: u32,
-    headroom: u32,
-    side_margin: u32,
+pub struct SettingsView {
+    pub icon_size: u32,
+    pub max_scale: f32,
+    pub magnify_radius: f32,
+    pub shelf_height: u32,
+    pub headroom: u32,
+    pub side_margin: u32,
+    pub position: String,
 }
 
 #[derive(Serialize)]
 struct Payload<'a> {
-    settings: SettingsView,
     items: &'a [ItemView],
 }
 
@@ -88,7 +123,7 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     let mut pinned = resolve_pinned(&config);
     let mut config_time = modified(&config_path);
     let mut icon_cache: HashMap<String, Option<String>> = HashMap::new();
-    let mut last_settings: Option<(DockSettings, GlassSettings, BarSettings)> = None;
+    let mut last_settings: Option<Sections> = None;
     let mut last_json = String::new();
     let mut order: Vec<String> = Vec::new();
 
@@ -105,17 +140,17 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
             }
         }
 
-        let current_settings = (config.dock.clone(), config.glass.clone(), config.bar.clone());
+        let current_settings = Sections::of(&config);
         if last_settings.as_ref() != Some(&current_settings) {
-            last_settings = Some(current_settings);
-            let _ = proxy.send_event(UserEvent::Settings(config.dock.clone(), config.glass.clone(), config.bar.clone()));
+            last_settings = Some(current_settings.clone());
+            let _ = proxy.send_event(UserEvent::Settings(current_settings));
         }
 
         let windows = running::list(own_pid);
         let (items, targets) = build_items(&config, &pinned, &windows, &mut icon_cache, &mut order);
         *shared.targets.lock().unwrap() = targets;
 
-        let payload = Payload { settings: settings_view(&config.dock), items: &items };
+        let payload = Payload { items: &items };
         let json = serde_json::to_string(&payload).unwrap_or_default();
         if json != last_json {
             last_json = json.clone();
@@ -128,8 +163,9 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     }
 }
 
-fn settings_view(dock: &DockSettings) -> SettingsView {
+pub fn settings_view(dock: &DockSettings) -> SettingsView {
     SettingsView {
+        position: dock.position.clone(),
         icon_size: dock.icon_size,
         max_scale: dock.max_scale,
         magnify_radius: dock.magnify_radius,

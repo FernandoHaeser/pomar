@@ -5,8 +5,10 @@ use crate::glass::{GlassWindow, Shape};
 use crate::placement::{self, Geometry};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
-pub const BAR_PAD: f64 = 16.0;
+pub const BAR_PAD: f64 = 8.0;
 
 pub struct Bar {
     pub glass: GlassWindow,
@@ -46,7 +48,7 @@ impl Bar {
         let geometry = placement::compute_top(&monitor, top, height, px(BAR_PAD));
         *self.geometry.lock().unwrap() = geometry;
         self.glass.set_settings(glass.clone());
-        self.glass.set_shape(Shape { radius: 2.0, pad: px(BAR_PAD), tint_strength: 0.4 });
+        self.glass.set_shape(Shape { radius: 0.0, pad: px(BAR_PAD), tint_strength: 1.0, veil: true });
         if settings.auto_hide {
             if self.autohide.is_none() {
                 self.autohide = Some(AutoHide::start(Target {
@@ -62,11 +64,21 @@ impl Bar {
             self.autohide = None;
             self.offset.store(0, Ordering::Relaxed);
         }
-        placement::apply(self.face, self.glass.hwnd, &geometry, self.offset.load(Ordering::Relaxed));
+        self.glass.set_opacity((settings.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
+        placement::apply(self.face, self.glass.hwnd, &geometry, Edge::Top, self.offset.load(Ordering::Relaxed));
         self.glass.nudge();
     }
 
     pub fn release(&mut self) {
         self.appbar.release();
+    }
+
+    pub fn hide(&mut self) {
+        self.autohide = None;
+        self.appbar.release();
+        unsafe {
+            let _ = ShowWindow(HWND(self.face as *mut std::ffi::c_void), SW_HIDE);
+            let _ = ShowWindow(self.glass.handle(), SW_HIDE);
+        }
     }
 }

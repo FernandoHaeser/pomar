@@ -1,3 +1,4 @@
+use crate::appbar::Edge;
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -32,6 +33,23 @@ impl Geometry {
     pub fn hidden_offset_top(&self) -> i32 {
         -(self.face.bottom - self.monitor.top - 1)
     }
+
+    pub fn hidden_offset_left(&self) -> i32 {
+        -(self.face.right - self.monitor.left - 1)
+    }
+
+    pub fn hidden_offset_right(&self) -> i32 {
+        (self.monitor.right - 1) - self.face.left
+    }
+
+    pub fn hidden_offset_for(&self, edge: Edge) -> i32 {
+        match edge {
+            Edge::Bottom => self.hidden_offset(),
+            Edge::Top => self.hidden_offset_top(),
+            Edge::Left => self.hidden_offset_left(),
+            Edge::Right => self.hidden_offset_right(),
+        }
+    }
 }
 
 pub struct MonitorAreas {
@@ -49,6 +67,39 @@ pub fn primary_monitor() -> MonitorAreas {
         let _ = GetMonitorInfoW(monitor, &mut info);
         let work = if crate::taskbar::hidden_by_window() { info.rcMonitor } else { info.rcWork };
         MonitorAreas { full: info.rcMonitor, work }
+    }
+}
+
+pub struct DockLayout {
+    pub edge: Edge,
+    pub edge_position: i32,
+    pub length: i32,
+    pub thickness: i32,
+    pub headroom: i32,
+    pub side: i32,
+    pub pad: i32,
+}
+
+pub fn compute_dock(monitor: &MonitorAreas, layout: &DockLayout) -> Geometry {
+    let DockLayout { edge, edge_position, length, thickness, headroom, side, pad } = *layout;
+    match edge {
+        Edge::Bottom | Edge::Top => compute(monitor, edge_position, length, thickness, headroom, side, pad),
+        Edge::Left | Edge::Right => {
+            let center = (monitor.work.top + monitor.work.bottom) / 2;
+            let top = center - length / 2;
+            let (left, right) = if edge == Edge::Left {
+                (edge_position, edge_position + thickness)
+            } else {
+                (edge_position - thickness, edge_position)
+            };
+            let shelf = RECT { left, top, right, bottom: top + length };
+            let face = if edge == Edge::Left {
+                RECT { left, top: top - side, right: right + headroom, bottom: shelf.bottom + side }
+            } else {
+                RECT { left: left - headroom, top: top - side, right, bottom: shelf.bottom + side }
+            };
+            Geometry { shelf, face, monitor: monitor.full, pad }
+        }
     }
 }
 
@@ -87,14 +138,15 @@ pub fn compute_top(monitor: &MonitorAreas, top_edge: i32, height: i32, pad: i32)
     Geometry { shelf: rect, face: rect, monitor: monitor.full, pad }
 }
 
-pub fn apply(face: isize, shelf: isize, geometry: &Geometry, offset_y: i32) {
+pub fn apply(face: isize, shelf: isize, geometry: &Geometry, edge: Edge, offset: i32) {
+    let (offset_x, offset_y) = if matches!(edge, Edge::Left | Edge::Right) { (offset, 0) } else { (0, offset) };
     let face_hwnd = HWND(face as *mut c_void);
     let shelf_hwnd = HWND(shelf as *mut c_void);
     unsafe {
         let _ = SetWindowPos(
             face_hwnd,
             Some(HWND_TOPMOST),
-            geometry.face.left,
+            geometry.face.left + offset_x,
             geometry.face.top + offset_y,
             geometry.face.right - geometry.face.left,
             geometry.face.bottom - geometry.face.top,
@@ -103,7 +155,7 @@ pub fn apply(face: isize, shelf: isize, geometry: &Geometry, offset_y: i32) {
         let _ = SetWindowPos(
             shelf_hwnd,
             Some(face_hwnd),
-            geometry.shelf.left - geometry.pad,
+            geometry.shelf.left + offset_x - geometry.pad,
             geometry.shelf.top + offset_y - geometry.pad,
             geometry.shelf_width() + geometry.pad * 2,
             geometry.shelf_height() + geometry.pad * 2,
@@ -147,6 +199,34 @@ mod tests {
         assert_eq!((geo.shelf.left, geo.shelf.right), (0, 1920));
         assert_eq!(geo.shelf_height(), 30);
         assert_eq!(geo.face.bottom + geo.hidden_offset_top(), 1);
+    }
+
+    fn layout(edge: Edge, edge_position: i32) -> DockLayout {
+        DockLayout { edge, edge_position, length: 600, thickness: 84, headroom: 60, side: 10, pad: 24 }
+    }
+
+    #[test]
+    fn left_dock_is_vertically_centered_with_headroom_to_the_right() {
+        let geo = compute_dock(&monitor(), &layout(Edge::Left, 12));
+        assert_eq!((geo.shelf.left, geo.shelf.right), (12, 96));
+        assert_eq!((geo.shelf.top, geo.shelf.bottom), (240, 840));
+        assert_eq!(geo.face.right, 96 + 60);
+        assert_eq!(geo.face.left + geo.hidden_offset_left() + (geo.face.right - geo.face.left), 1);
+    }
+
+    #[test]
+    fn right_dock_mirrors_the_left_one() {
+        let geo = compute_dock(&monitor(), &layout(Edge::Right, 1908));
+        assert_eq!((geo.shelf.left, geo.shelf.right), (1824, 1908));
+        assert_eq!(geo.face.left, 1824 - 60);
+        assert_eq!(geo.face.left + geo.hidden_offset_right(), 1919);
+    }
+
+    #[test]
+    fn bottom_dock_through_compute_dock_matches_compute() {
+        let a = compute_dock(&monitor(), &layout(Edge::Bottom, 1070));
+        let b = compute(&monitor(), 1070, 600, 84, 60, 10, 24);
+        assert_eq!((a.shelf.left, a.shelf.top, a.face.top), (b.shelf.left, b.shelf.top, b.face.top));
     }
 
     #[test]
