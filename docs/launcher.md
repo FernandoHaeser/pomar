@@ -20,7 +20,7 @@ O botão de lupa na barra de menus também abre o launcher.
 ## O que ele busca
 
 - **Aplicativos:** atalhos do menu Iniciar (`ProgramData` e `AppData`) e aplicativos da Microsoft Store (`Get-StartApps`).
-- **Arquivos e pastas:** usa o índice do Windows Search quando ele existe e, como reserva, um índice leve próprio de Desktop, Documentos, Downloads, Imagens, Vídeos e Músicas (profundidade até 5, até 80 mil entradas).
+- **Arquivos e pastas (sem ícone extraído do arquivo, só o glifo genérico, para não ler atalhos ou `desktop.ini` não confiáveis):** usa o índice do Windows Search quando ele existe e, como reserva, um índice leve próprio de Desktop, Documentos, Downloads, Imagens, Vídeos e Músicas (profundidade até 5, até 80 mil entradas).
 - **Configurações do Windows:** cerca de 40 páginas `ms-settings:` com nomes e palavras-chave próprios.
 - **Calculadora:** expressões (`12*(3+4)/2`, `15% de 200` como `200+15%`, funções, `pi`), conversões de unidades (`10 km to mi`, `100 f to c`) e moedas com cotação fixa offline, marcada como aproximada. Enter copia o resultado.
 - **Comandos do Pomar:** abrir configurações, mostrar ou esconder o dock, alternar o tema, Wi-Fi e Bluetooth, sair.

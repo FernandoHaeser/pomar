@@ -322,11 +322,7 @@ impl Worker {
             subtitle: parent_folder(&file.path),
             kind: if file.dir { "folder" } else { "file" },
             label: if file.dir { Kind::Folder } else { Kind::File }.label().into(),
-            icon: if index::is_shortcut_file(&file.path) {
-                None
-            } else {
-                index::cached_icon_keyed(&self.icons, &index::file_icon_key(&file.path, file.dir), &file.path)
-            },
+            icon: None,
             glyph: if file.dir { "folder" } else { "file" },
             copy: None,
             entry: Entry {

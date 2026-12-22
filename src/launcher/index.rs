@@ -57,25 +57,6 @@ pub fn cached_icon_keyed(cache: &IconCache, key: &str, source: &str) -> Option<S
     icon
 }
 
-pub fn is_shortcut_file(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .is_some_and(|ext| ["lnk", "url", "appref-ms"].contains(&ext.as_str()))
-}
-
-pub fn file_icon_key(path: &str, dir: bool) -> String {
-    if dir {
-        return "<folder>".into();
-    }
-    match Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()) {
-        Some(ext) if !["exe", "lnk", "ico", "url", "scr", "msi", "appref-ms"].contains(&ext.as_str()) => {
-            format!(".{ext}")
-        }
-        _ => path.to_string(),
-    }
-}
-
 fn start_menu_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for variable in ["ProgramData", "APPDATA"] {
@@ -289,13 +270,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shortcut_files_are_detected_by_extension() {
-        assert!(is_shortcut_file("C:\\a\\b.LNK"));
-        assert!(is_shortcut_file("C:\\a\\b.url"));
-        assert!(!is_shortcut_file("C:\\a\\b.pdf"));
-    }
-
-    #[test]
     fn store_json_array_and_single_object_are_parsed() {
         let array = r#"[{"Name":"Calculator","AppID":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"},{"Name":"Plain","AppID":"C:\\x.exe"}]"#;
         let apps = parse_store_apps(array);
@@ -313,14 +287,6 @@ mod tests {
         assert!(is_noise_title("Desinstalar Foo"));
         assert!(is_noise_title("Foo Readme"));
         assert!(!is_noise_title("Notepad"));
-    }
-
-    #[test]
-    fn file_icons_are_cached_per_extension_except_for_executables() {
-        assert_eq!(file_icon_key("C:\\a\\Report.PDF", false), ".pdf");
-        assert_eq!(file_icon_key("C:\\a\\b", true), "<folder>");
-        assert_eq!(file_icon_key("C:\\a\\tool.exe", false), "C:\\a\\tool.exe");
-        assert_eq!(file_icon_key("C:\\a\\noext", false), "C:\\a\\noext");
     }
 
     #[test]
