@@ -1,5 +1,5 @@
 use crate::apps::{PinnedApp, resolve_pinned, same_app};
-use crate::config::{self, Config, DockSettings, GlassSettings};
+use crate::config::{self, BarSettings, Config, DockSettings, GlassSettings};
 use crate::icons::icon_data_uri;
 use crate::running;
 use serde::Serialize;
@@ -11,14 +11,22 @@ use std::time::{Duration, SystemTime};
 use tao::event_loop::EventLoopProxy;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Dock,
+    Bar,
+    Popover,
+}
+
 pub enum UserEvent {
     Push(String),
-    Settings(DockSettings, GlassSettings),
-    GlassMode(bool),
-    Layout(f64),
-    Ready,
-    Activate(String),
-    ShowMenu(Option<String>),
+    Settings(DockSettings, GlassSettings, BarSettings),
+    GlassMode(Surface, bool),
+    Ipc(Surface, serde_json::Value),
+    System(String, Option<isize>),
+    Lists(String, String),
+    HidePopover(u32),
+    DismissPopover,
 }
 
 #[derive(Clone, Debug)]
@@ -80,7 +88,7 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     let mut pinned = resolve_pinned(&config);
     let mut config_time = modified(&config_path);
     let mut icon_cache: HashMap<String, Option<String>> = HashMap::new();
-    let mut last_settings: Option<(DockSettings, GlassSettings)> = None;
+    let mut last_settings: Option<(DockSettings, GlassSettings, BarSettings)> = None;
     let mut last_json = String::new();
     let mut order: Vec<String> = Vec::new();
 
@@ -97,10 +105,10 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
             }
         }
 
-        let current_settings = (config.dock.clone(), config.glass.clone());
+        let current_settings = (config.dock.clone(), config.glass.clone(), config.bar.clone());
         if last_settings.as_ref() != Some(&current_settings) {
             last_settings = Some(current_settings);
-            let _ = proxy.send_event(UserEvent::Settings(config.dock.clone(), config.glass.clone()));
+            let _ = proxy.send_event(UserEvent::Settings(config.dock.clone(), config.glass.clone(), config.bar.clone()));
         }
 
         let windows = running::list(own_pid);

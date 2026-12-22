@@ -3,6 +3,7 @@
 mod apps;
 mod appbar;
 mod autohide;
+mod bar;
 mod config;
 mod glass;
 mod icons;
@@ -10,61 +11,30 @@ mod launch;
 mod log;
 mod menu;
 mod placement;
+mod popover;
 mod running;
 mod state;
+mod system;
+mod ui;
 
-use appbar::Appbar;
-use autohide::AutoHide;
-use config::{Config, DockSettings, GlassSettings};
-use placement::Geometry;
-use state::{Shared, UserEvent};
-use std::ffi::c_void;
-use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex};
+use appbar::{Appbar, Edge};
+use autohide::{AutoHide, Target};
+use bar::{BAR_PAD, Bar};
+use config::{BarSettings, DockSettings, GlassSettings};
 use glass::{GlassWindow, Shape};
-use tao::dpi::PhysicalSize;
+use placement::Geometry;
+use popover::{POPOVER_PAD, Pending, Popover};
+use state::{Shared, Surface, UserEvent};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::WindowBuilder;
+use tao::platform::windows::WindowExtWindows;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-};
-use wry::WebViewBuilder;
-use wry::http::{Response, header::CONTENT_TYPE};
 
-const INDEX_HTML: &str = include_str!("../ui/index.html");
-const DOCK_CSS: &str = include_str!("../ui/dock.css");
-const DOCK_JS: &str = include_str!("../ui/dock.js");
-
-fn serve(path: &str) -> Response<std::borrow::Cow<'static, [u8]>> {
-    let (body, mime) = match path {
-        "/" | "/index.html" => (INDEX_HTML, "text/html; charset=utf-8"),
-        "/dock.css" => (DOCK_CSS, "text/css; charset=utf-8"),
-        "/dock.js" => (DOCK_JS, "text/javascript; charset=utf-8"),
-        _ => {
-            return Response::builder()
-                .status(404)
-                .body(std::borrow::Cow::Borrowed(&b""[..]))
-                .unwrap();
-        }
-    };
-    Response::builder()
-        .header(CONTENT_TYPE, mime)
-        .body(std::borrow::Cow::Borrowed(body.as_bytes()))
-        .unwrap()
-}
-
-fn cli_config_arg() -> Option<String> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--config" {
-            return args.next();
-        }
-    }
-    None
-}
+const REPO_URL: &str = "https://github.com/FernandoHaeser/pomar";
+const DOCK_GLASS_PAD: f64 = 28.0;
 
 fn cli_flag_value(name: &str) -> Option<String> {
     let mut args = std::env::args().skip(1);
@@ -80,14 +50,20 @@ fn cli_has(name: &str) -> bool {
     std::env::args().skip(1).any(|arg| arg == name)
 }
 
-const GLASS_PAD: f64 = 28.0;
-
 struct Layout {
     css_width: f64,
 }
 
+fn eval_json_arg(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
+}
+
 fn main() {
-    let config_path = config::config_path(cli_config_arg());
+    if cli_has("--probe") {
+        println!("{}", system::probe(cli_flag_value("--do").as_deref()));
+        return;
+    }
+    let config_path = config::config_path(cli_flag_value("--config"));
     if let Err(e) = config::ensure_default(&config_path) {
         log::write(&format!("could not create default config: {e}"));
     }
@@ -110,92 +86,79 @@ fn main() {
         dump_dir: cli_flag_value("--dump-glass").map(std::path::PathBuf::from),
         stats: cli_has("--stats"),
     });
+    let bar_enabled = initial.bar.enabled && !cli_has("--no-bar");
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
-        .with_title("Pomar")
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_always_on_top(true)
-        .with_resizable(false)
-        .with_visible(false)
-        .with_skip_taskbar(true)
-        .with_undecorated_shadow(false)
-        .with_inner_size(PhysicalSize::new(400u32, 200u32))
-        .build(&event_loop)
-        .expect("window");
+    let mut web_context = ui::web_context();
+    let dock_window = ui::make_face(&event_loop, "Pomar");
+    let face_handle = dock_window.hwnd();
+    let dock_webview = ui::make_webview(&mut web_context, &dock_window, Surface::Dock, "dock.html", proxy.clone());
 
-    let face_handle = window.hwnd();
-    unsafe {
-        let hwnd = HWND(face_handle as *mut c_void);
-        glass::exclude_from_capture(hwnd);
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let extra = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra);
-    }
+    let glass_proxy = |surface: Surface| {
+        let proxy = proxy.clone();
+        move |dark: bool| {
+            let _ = proxy.send_event(UserEvent::GlassMode(surface, dark));
+        }
+    };
 
-    let ipc_proxy = proxy.clone();
-    let webview = WebViewBuilder::new()
-        .with_transparent(true)
-        .with_background_color((0, 0, 0, 0))
-        .with_custom_protocol("pomar".into(), |_id, request| serve(request.uri().path()))
-        .with_url("pomar://localhost/index.html")
-        .with_ipc_handler(move |request| {
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(request.body()) else {
-                return;
-            };
-            let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
-            let event = match value.get("type").and_then(|v| v.as_str()) {
-                Some("ready") => UserEvent::Ready,
-                Some("layout") => match value.get("width").and_then(|v| v.as_f64()) {
-                    Some(width) if width.is_finite() && width > 0.0 => UserEvent::Layout(width),
-                    _ => return,
-                },
-                Some("activate") => match id {
-                    Some(id) => UserEvent::Activate(id),
-                    None => return,
-                },
-                Some("contextmenu") => UserEvent::ShowMenu(id),
-                _ => return,
-            };
-            let _ = ipc_proxy.send_event(event);
-        })
-        .build(&window)
-        .expect("webview");
-
-    let mode_proxy = proxy.clone();
     let shelf = GlassWindow::create(
         "dock",
         initial.glass.clone(),
-        Shape { radius: 22.0, pad: GLASS_PAD as i32, tint_strength: 0.85 },
-        move |dark| {
-            let _ = mode_proxy.send_event(UserEvent::GlassMode(dark));
-        },
+        Shape { radius: 22.0, pad: DOCK_GLASS_PAD as i32, tint_strength: 0.85 },
+        glass_proxy(Surface::Dock),
     )
     .expect("glass window");
     let shelf_handle = shelf.hwnd;
+
+    let bar_window = ui::make_face(&event_loop, "Pomar Bar");
+    let bar_webview = ui::make_webview(&mut web_context, &bar_window, Surface::Bar, "bar.html", proxy.clone());
+    let bar_glass = GlassWindow::create(
+        "bar",
+        initial.glass.clone(),
+        Shape { radius: 2.0, pad: BAR_PAD as i32, tint_strength: 0.9 },
+        glass_proxy(Surface::Bar),
+    )
+    .expect("bar glass");
+    let mut bar = Bar::new(bar_glass, bar_window.hwnd());
+
+    let popover_window = ui::make_face(&event_loop, "Pomar Panel");
+    let popover_webview = ui::make_webview(&mut web_context, &popover_window, Surface::Popover, "popover.html", proxy.clone());
+    let popover_glass = GlassWindow::create(
+        "popover",
+        initial.glass.clone(),
+        Shape { radius: 26.0, pad: POPOVER_PAD as i32, tint_strength: 1.25 },
+        glass_proxy(Surface::Popover),
+    )
+    .expect("popover glass");
+    let mut popover = Popover::new(popover_window, popover_webview, popover_glass);
+
+    let system_handle = system::spawn(proxy.clone());
 
     let shared = Arc::new(Shared::default());
     state::spawn(config_path.clone(), proxy.clone(), shared.clone());
 
     let geometry = Arc::new(Mutex::new(Geometry::default()));
     let offset = Arc::new(AtomicI32::new(0));
+    let dock_hold = Arc::new(AtomicBool::new(false));
     let mut settings: DockSettings = initial.dock.clone();
     let mut glass_settings: GlassSettings = initial.glass.clone();
+    let mut bar_settings: BarSettings = initial.bar.clone();
     let mut layout = Layout { css_width: 0.0 };
-    let mut appbar = Appbar::new(shelf.handle());
+    let mut appbar = Appbar::new(shelf.handle(), Edge::Bottom);
     let mut autohide: Option<AutoHide> = None;
-    let mut last_region: (i32, i32) = (0, 0);
+    let mut system_json = String::new();
+    let mut foreground: Option<isize> = None;
+    let mut bar_dark = true;
+    let mut popover_dark = true;
 
     let relayout = move |settings: &DockSettings,
-                    glass_settings: &GlassSettings,
-                    layout: &Layout,
-                    appbar: &mut Appbar,
-                    autohide: &mut Option<AutoHide>,
-                    last_region: &mut (i32, i32),
-                    scale: f64| {
+                             glass_settings: &GlassSettings,
+                             layout: &Layout,
+                             appbar: &mut Appbar,
+                             autohide: &mut Option<AutoHide>,
+                             scale: f64| {
         if layout.css_width <= 0.0 {
             return;
         }
@@ -216,15 +179,22 @@ fn main() {
             monitor.work.bottom - margin
         };
 
-        let computed = placement::compute(&monitor, bottom_edge, shelf_width, shelf_height, headroom, side, px(GLASS_PAD));
+        let computed =
+            placement::compute(&monitor, bottom_edge, shelf_width, shelf_height, headroom, side, px(DOCK_GLASS_PAD));
         *geometry.lock().unwrap() = computed;
         shelf.set_settings(glass_settings.clone());
-        shelf.set_shape(Shape { radius: px(22.0) as f32, pad: px(GLASS_PAD), tint_strength: 0.85 });
-        *last_region = (shelf_width, shelf_height);
+        shelf.set_shape(Shape { radius: px(22.0) as f32, pad: px(DOCK_GLASS_PAD), tint_strength: 0.85 });
 
         if settings.auto_hide {
             if autohide.is_none() {
-                *autohide = Some(AutoHide::start(face_handle, shelf_handle, geometry.clone(), offset.clone()));
+                *autohide = Some(AutoHide::start(Target {
+                    face: face_handle,
+                    shelf: shelf_handle,
+                    geometry: geometry.clone(),
+                    offset: offset.clone(),
+                    edge: Edge::Bottom,
+                    hold: dock_hold.clone(),
+                }));
             }
         } else {
             *autohide = None;
@@ -234,67 +204,234 @@ fn main() {
         shelf.nudge();
     };
 
+    let sync_bar_rect = |bar: &Bar, popover: &Popover| {
+        *popover.bar_rect.lock().unwrap() = bar.geometry.lock().unwrap().shelf;
+    };
+
+    if bar_enabled {
+        bar.relayout(&bar_settings, &glass_settings, bar_window.scale_factor());
+        sync_bar_rect(&bar, &popover);
+    }
+
     let config_dir = config_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let menu_owner = HWND(face_handle as *mut c_void);
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        let scale = window.scale_factor();
+        let scale = dock_window.scale_factor();
         match event {
             Event::UserEvent(UserEvent::Push(json)) => {
-                let _ = webview.evaluate_script(&format!("window.pomar && window.pomar.update({json})"));
+                let _ = dock_webview.evaluate_script(&format!("window.pomar && window.pomar.update({json})"));
             }
-            Event::UserEvent(UserEvent::Ready) => {
-                let json = shared.latest_json.lock().unwrap().clone();
-                if !json.is_empty() {
-                    let _ = webview.evaluate_script(&format!("window.pomar && window.pomar.update({json})"));
-                }
-            }
-            Event::UserEvent(UserEvent::GlassMode(dark)) => {
+            Event::UserEvent(UserEvent::GlassMode(surface, dark)) => {
                 let mode = if dark { "dark" } else { "light" };
-                let _ = webview.evaluate_script(&format!("window.pomar && window.pomar.setMode('{mode}')"));
-            }
-            Event::UserEvent(UserEvent::Settings(new_settings, new_glass)) => {
-                settings = new_settings;
-                glass_settings = new_glass;
-                relayout(&settings, &glass_settings, &layout, &mut appbar, &mut autohide, &mut last_region, scale);
-            }
-            Event::UserEvent(UserEvent::Layout(width)) => {
-                if (width - layout.css_width).abs() > 0.5 {
-                    layout.css_width = width;
-                    relayout(&settings, &glass_settings, &layout, &mut appbar, &mut autohide, &mut last_region, scale);
-                }
-            }
-            Event::UserEvent(UserEvent::Activate(id)) => {
-                let target = shared.targets.lock().unwrap().get(&id).cloned();
-                if let Some(target) = target {
-                    match target.hwnd {
-                        Some(hwnd) if launch::window_alive(hwnd) => launch::activate(hwnd),
-                        _ => launch::open(&target.launch_path, target.args.as_deref()),
+                let script = format!("window.pomar && window.pomar.setMode('{mode}')");
+                match surface {
+                    Surface::Dock => {
+                        let _ = dock_webview.evaluate_script(&script);
+                    }
+                    Surface::Bar => {
+                        bar_dark = dark;
+                        let _ = bar_webview.evaluate_script(&script);
+                    }
+                    Surface::Popover => {
+                        popover_dark = dark;
+                        let _ = popover.webview.evaluate_script(&script);
                     }
                 }
             }
-            Event::UserEvent(UserEvent::ShowMenu(id)) => {
-                let target = id.and_then(|id| shared.targets.lock().unwrap().get(&id).cloned());
-                match menu::show(menu_owner, target.is_some()) {
-                    Some(menu::MenuAction::Open) => {
-                        if let Some(target) = target {
-                            launch::open(&target.launch_path, target.args.as_deref());
+            Event::UserEvent(UserEvent::Settings(new_dock, new_glass, new_bar)) => {
+                settings = new_dock;
+                glass_settings = new_glass;
+                bar_settings = new_bar;
+                relayout(&settings, &glass_settings, &layout, &mut appbar, &mut autohide, scale);
+                if bar_enabled {
+                    bar.relayout(&bar_settings, &glass_settings, bar_window.scale_factor());
+                    sync_bar_rect(&bar, &popover);
+                }
+            }
+            Event::UserEvent(UserEvent::System(json, hwnd)) => {
+                foreground = hwnd.or(foreground);
+                system_json = json;
+                let script = format!("window.pomar && window.pomar.system({system_json})");
+                let _ = bar_webview.evaluate_script(&script);
+                if popover.visible || popover.pending.is_some() {
+                    let _ = popover.webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::Lists(kind, json)) => {
+                let script = format!("window.pomar && window.pomar.lists({}, {json})", eval_json_arg(&kind));
+                let _ = popover.webview.evaluate_script(&script);
+            }
+            Event::UserEvent(UserEvent::HidePopover(generation)) => {
+                if popover.finish_hide(generation) {
+                    bar.hold.store(false, Ordering::Relaxed);
+                    let _ = bar_webview.evaluate_script("window.pomar && window.pomar.setPopover('')");
+                }
+            }
+            Event::UserEvent(UserEvent::DismissPopover) => {
+                popover.pending = None;
+                let _ = popover.webview.evaluate_script("window.pomar && window.pomar.close()");
+                popover.begin_hide(proxy.clone());
+            }
+            Event::UserEvent(UserEvent::Ipc(Surface::Dock, value)) => {
+                match value.get("type").and_then(|v| v.as_str()) {
+                    Some("ready") => {
+                        let json = shared.latest_json.lock().unwrap().clone();
+                        if !json.is_empty() {
+                            let _ = dock_webview.evaluate_script(&format!("window.pomar && window.pomar.update({json})"));
                         }
                     }
-                    Some(menu::MenuAction::Reload) => {
-                        shared.reload.store(true, Ordering::Relaxed);
+                    Some("layout") => {
+                        if let Some(width) = value.get("width").and_then(|v| v.as_f64()) {
+                            if width.is_finite() && width > 0.0 && (width - layout.css_width).abs() > 0.5 {
+                                layout.css_width = width;
+                                relayout(&settings, &glass_settings, &layout, &mut appbar, &mut autohide, scale);
+                            }
+                        }
                     }
-                    Some(menu::MenuAction::OpenConfigFolder) => launch::open_folder(&config_dir),
-                    Some(menu::MenuAction::Quit) => {
-                        appbar.release();
-                        *control_flow = ControlFlow::Exit;
+                    Some("activate") => {
+                        let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
+                        let target = id.and_then(|id| shared.targets.lock().unwrap().get(&id).cloned());
+                        if let Some(target) = target {
+                            match target.hwnd {
+                                Some(hwnd) if launch::window_alive(hwnd) => launch::activate(hwnd),
+                                _ => launch::open(&target.launch_path, target.args.as_deref()),
+                            }
+                        }
                     }
-                    None => {}
+                    Some("contextmenu") => {
+                        let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
+                        let target = id.and_then(|id| shared.targets.lock().unwrap().get(&id).cloned());
+                        match menu::show(menu_owner, target.is_some()) {
+                            Some(menu::MenuAction::Open) => {
+                                if let Some(target) = target {
+                                    launch::open(&target.launch_path, target.args.as_deref());
+                                }
+                            }
+                            Some(menu::MenuAction::Reload) => shared.reload.store(true, Ordering::Relaxed),
+                            Some(menu::MenuAction::OpenConfigFolder) => launch::open_folder(&config_dir),
+                            Some(menu::MenuAction::Quit) => {
+                                appbar.release();
+                                bar.release();
+                                *control_flow = ControlFlow::Exit;
+                            }
+                            None => {}
+                        }
+                    }
+                    _ => {}
                 }
             }
+            Event::UserEvent(UserEvent::Ipc(Surface::Bar, value)) => match value.get("type").and_then(|v| v.as_str()) {
+                Some("ready") => {
+                    if !system_json.is_empty() {
+                        let _ = bar_webview.evaluate_script(&format!("window.pomar && window.pomar.system({system_json})"));
+                    }
+                    let _ = bar_webview.evaluate_script(&format!(
+                        "window.pomar && window.pomar.setMode('{}')",
+                        if bar_dark { "dark" } else { "light" }
+                    ));
+                    let _ = bar_webview.evaluate_script(&format!(
+                        "window.pomar && window.pomar.config({})",
+                        serde_json::json!({ "battery_percent": bar_settings.show_battery_percent })
+                    ));
+                }
+                Some("open") => {
+                    let view = value.get("view").and_then(|v| v.as_str()).unwrap_or("cc").to_string();
+                    let right = value.get("align").and_then(|v| v.as_str()) != Some("left");
+                    let x = value.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if popover.visible && popover.view == view {
+                        popover.pending = None;
+                        let _ = popover.webview.evaluate_script("window.pomar && window.pomar.close()");
+                        popover.begin_hide(proxy.clone());
+                    } else {
+                        popover.anchor = (x, right);
+                        popover.view = view.clone();
+                        popover.pending = Some(Pending { view: view.clone(), align_right: right, x });
+                        let mode = if popover_dark { "dark" } else { "light" };
+                        let _ = popover.webview.evaluate_script(&format!("window.pomar && window.pomar.setMode('{mode}')"));
+                        let system = if system_json.is_empty() { "null".to_string() } else { system_json.clone() };
+                        let _ = popover.webview.evaluate_script(&format!(
+                            "window.pomar && window.pomar.open({}, {system})",
+                            eval_json_arg(&view)
+                        ));
+                        let _ = bar_webview.evaluate_script(&format!(
+                            "window.pomar && window.pomar.setPopover({})",
+                            eval_json_arg(&view)
+                        ));
+                        system_handle.send(system::Action::Refresh);
+                    }
+                }
+                _ => {}
+            },
+            Event::UserEvent(UserEvent::Ipc(Surface::Popover, value)) => match value.get("type").and_then(|v| v.as_str()) {
+                Some("size") => {
+                    let width = value.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let height = value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if width > 0.0 && height > 0.0 && (popover.pending.is_some() || popover.visible) {
+                        let bar_bottom = if bar_enabled {
+                            bar.geometry.lock().unwrap().shelf.bottom
+                        } else {
+                            placement::primary_monitor().full.top
+                        };
+                        let scale = bar_window.scale_factor();
+                        popover.place(width, height, scale, bar_bottom, &glass_settings);
+                        if !popover.visible {
+                            popover.show(proxy.clone());
+                            bar.hold.store(true, Ordering::Relaxed);
+                            let _ = popover.webview.evaluate_script("window.pomar && window.pomar.shown()");
+                        }
+                        popover.pending = None;
+                    }
+                }
+                Some("action") => {
+                    if let Some(action) = system::parse_action(&value) {
+                        system_handle.send(action);
+                    }
+                }
+                Some("settings") => {
+                    let page = value.get("page").and_then(|v| v.as_str()).unwrap_or("home");
+                    if let Some(uri) = system::settings_uri(page) {
+                        launch::open(uri, None);
+                    }
+                    let _ = popover.webview.evaluate_script("window.pomar && window.pomar.close()");
+                    popover.begin_hide(proxy.clone());
+                }
+                Some("close") => {
+                    let _ = popover.webview.evaluate_script("window.pomar && window.pomar.close()");
+                    popover.begin_hide(proxy.clone());
+                }
+                Some("command") => {
+                    let command = value.get("command").and_then(|v| v.as_str()).unwrap_or("");
+                    let window_command = |c| {
+                        if let Some(hwnd) = foreground {
+                            system_handle.send(system::Action::Window(hwnd, c));
+                        }
+                    };
+                    match command {
+                        "window_minimize" => window_command(system::focus::WindowCommand::Minimize),
+                        "window_maximize" => window_command(system::focus::WindowCommand::Maximize),
+                        "window_restore" => window_command(system::focus::WindowCommand::Restore),
+                        "window_close" => window_command(system::focus::WindowCommand::Close),
+                        "reload" => shared.reload.store(true, Ordering::Relaxed),
+                        "config_folder" => launch::open_folder(&config_dir),
+                        "about" => launch::open(REPO_URL, None),
+                        "quit" => {
+                            appbar.release();
+                            bar.release();
+                            *control_flow = ControlFlow::Exit;
+                        }
+                        _ => {}
+                    }
+                    let _ = popover.webview.evaluate_script("window.pomar && window.pomar.close()");
+                    popover.begin_hide(proxy.clone());
+                }
+                Some("ready") => {}
+                _ => {}
+            },
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 appbar.release();
+                bar.release();
                 *control_flow = ControlFlow::Exit;
             }
             _ => {}

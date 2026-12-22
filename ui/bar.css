@@ -1,0 +1,70 @@
+#bar {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-shadow: var(--shadow);
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+}
+
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 7px;
+  white-space: nowrap;
+  transition: background 0.12s ease;
+}
+
+.item:hover,
+.item.active {
+  background: var(--hover);
+}
+
+.item.strong {
+  font-weight: 700;
+}
+
+.item.logo svg {
+  display: block;
+}
+
+.icon-item {
+  font-size: 17px;
+  padding: 0 7px;
+}
+
+.icon-item .pct {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.icon-item.dim {
+  opacity: 0.55;
+}
+
+.clock {
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock span:first-child {
+  opacity: 0.92;
+}
+
+.hidden {
+  display: none;
+}

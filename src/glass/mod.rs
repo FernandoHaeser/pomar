@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, IsWindowVisible, RegisterClassW, SetWindowDisplayAffinity, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowRect, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, RegisterClassW, SetWindowDisplayAffinity, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -93,6 +93,7 @@ struct Control {
     generation: AtomicU32,
     stop: AtomicBool,
     boost_until_ms: AtomicU32,
+    opacity: AtomicU32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -163,6 +164,7 @@ impl GlassWindow {
             generation: AtomicU32::new(1),
             stop: AtomicBool::new(false),
             boost_until_ms: AtomicU32::new(0),
+            opacity: AtomicU32::new(255),
         });
         let handle = hwnd.0 as isize;
         let thread_control = control.clone();
@@ -188,6 +190,11 @@ impl GlassWindow {
             *guard = shape;
             self.control.generation.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    pub fn set_opacity(&self, opacity: u8) {
+        self.control.opacity.store(opacity as u32, Ordering::Relaxed);
+        self.control.boost_until_ms.store(now_ms() + 400, Ordering::Relaxed);
     }
 
     pub fn nudge(&self) {
@@ -317,6 +324,8 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     let mut stats_busy = Duration::ZERO;
     let mut dump_counter = 0u32;
     let mut frozen_backdrop: Option<Rgb> = None;
+    let mut shown_opacity = 255.0f32;
+    let mut last_opacity_sent = -1i32;
 
     while !control.stop.load(Ordering::Relaxed) {
         let boosted = now_ms() < control.boost_until_ms.load(Ordering::Relaxed);
@@ -342,6 +351,12 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         if generation != last_generation {
             auto_quality = None;
         }
+        let target_opacity = control.opacity.load(Ordering::Relaxed) as f32;
+        let fading = (shown_opacity - target_opacity).abs() > 0.5;
+        if fading {
+            let step = 255.0 * 33.0 / 160.0;
+            shown_opacity = if shown_opacity < target_opacity { (shown_opacity + step).min(target_opacity) } else { (shown_opacity - step).max(target_opacity) };
+        }
         let started = Instant::now();
         let mut quality = quality_of(&settings);
         if settings.quality == "auto" {
@@ -366,18 +381,29 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
                     continue;
                 }
                 hash = render::hash_sampled(surface.pixels());
-                backdrop_image = Rgb::from_bgra(surface.pixels(), width as usize, height as usize);
+                let mut image = Rgb::from_bgra(surface.pixels(), width as usize, height as usize);
+                let (vx, vy, vw, vh) = unsafe {
+                    (
+                        GetSystemMetrics(SM_XVIRTUALSCREEN),
+                        GetSystemMetrics(SM_YVIRTUALSCREEN),
+                        GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                        GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                    )
+                };
+                render::extend_edges(&mut image, vx - rect.left, vy - rect.top, vx + vw - rect.left, vy + vh - rect.top);
+                backdrop_image = image;
                 if debug().capturable {
                     frozen_backdrop = Some(Rgb { width: backdrop_image.width, height: backdrop_image.height, data: backdrop_image.data.clone() });
                 }
             }
         }
-        if hash != 0 && hash == last_hash && !rect_changed && generation == last_generation {
+        if hash != 0 && hash == last_hash && !rect_changed && generation == last_generation && !fading && last_opacity_sent == shown_opacity as i32 {
             continue;
         }
         last_hash = hash;
         last_rect = rect;
         last_generation = generation;
+        last_opacity_sent = shown_opacity as i32;
 
         let pad = shape.pad.max(0) as usize;
         let mean = backdrop_image.mean_luminance(
@@ -420,7 +446,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
-                SourceConstantAlpha: 255,
+                SourceConstantAlpha: shown_opacity.round() as u8,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
             let _ = UpdateLayeredWindow(

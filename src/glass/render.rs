@@ -81,6 +81,29 @@ impl Rgb {
     }
 }
 
+pub fn extend_edges(image: &mut Rgb, x0: i32, y0: i32, x1: i32, y1: i32) {
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let width = image.width as i32;
+    let height = image.height as i32;
+    if x0 <= 0 && y0 <= 0 && x1 >= width && y1 >= height {
+        return;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let cx = x.clamp(x0, x1 - 1);
+            let cy = y.clamp(y0, y1 - 1);
+            if cx != x || cy != y {
+                let from = ((cy * width + cx) * 3) as usize;
+                let to = ((y * width + x) * 3) as usize;
+                let pixel = [image.data[from], image.data[from + 1], image.data[from + 2]];
+                image.data[to..to + 3].copy_from_slice(&pixel);
+            }
+        }
+    }
+}
+
 pub fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
@@ -371,6 +394,20 @@ mod tests {
         assert!(!choose_dark(0.55, false));
         assert!(choose_dark(0.55, true));
         assert!(!choose_dark(0.7, true));
+    }
+
+    #[test]
+    fn extend_edges_replicates_visible_pixels() {
+        let mut image = Rgb::filled(10, 10, [0.0, 0.0, 0.0]);
+        for y in 2..10 {
+            for x in 0..10 {
+                let i = (y * 10 + x) * 3;
+                image.data[i] = 0.8;
+            }
+        }
+        extend_edges(&mut image, 0, 2, 10, 10);
+        assert!((image.data[0] - 0.8).abs() < 1e-6);
+        assert!((image.data[(1 * 10 + 5) * 3] - 0.8).abs() < 1e-6);
     }
 
     #[test]

@@ -1,0 +1,439 @@
+(() => {
+  const root = document.documentElement;
+  const panel = document.getElementById("panel");
+  const state = {
+    view: "",
+    system: null,
+    wifi: null,
+    bluetooth: null,
+    loading: "",
+    overrides: {},
+    dragging: "",
+    lastSent: {},
+  };
+
+  function send(message) {
+    if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify(message));
+  }
+
+  function act(action, value, extra) {
+    send(Object.assign({ type: "action", action, value }, extra || {}));
+  }
+
+  function esc(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
+  function override(key, value, ms) {
+    state.overrides[key] = { value, until: Date.now() + (ms || 2500) };
+  }
+
+  function effective(key, real) {
+    const o = state.overrides[key];
+    if (o && o.until > Date.now()) {
+      if (o.value === real) {
+        delete state.overrides[key];
+        return real;
+      }
+      return o.value;
+    }
+    return real;
+  }
+
+  function reportSize() {
+    send({ type: "size", width: panel.offsetWidth, height: panel.offsetHeight });
+  }
+
+  function tile(key, icon, title, subtitle, on, options) {
+    const o = options || {};
+    return (
+      '<button class="tile' + (on ? " on" : "") + (o.disabled ? " disabled" : "") + '" data-tile="' + key + '">' +
+      '<span class="orb" data-orb="' + key + '">' + Icons.svg(icon) + "</span>" +
+      '<span class="txt"><b>' + esc(title) + "</b><small>" + esc(subtitle) + "</small></span>" +
+      (o.more ? '<span class="more" data-more="' + key + '">' + Icons.svg("chevron") + "</span>" : "") +
+      "</button>"
+    );
+  }
+
+  function slider(key, icon, label, available) {
+    return (
+      '<div class="card"><div class="label">' + label + "</div>" +
+      '<div class="slider' + (available ? "" : " disabled") + '" data-slider="' + key + '">' +
+      '<div class="fill"></div><div class="glyph" data-glyph="' + key + '">' + Icons.svg(icon) + "</div></div>" +
+      (available ? "" : '<div class="note">' + (key === "brightness" ? "Not adjustable on this display." : "No audio device.") + "</div>") +
+      "</div>"
+    );
+  }
+
+  function renderCc() {
+    panel.className = "";
+    panel.innerHTML =
+      '<div class="grid">' +
+      tile("wifi", "wifi", "Wi-Fi", "", false, { more: true }) +
+      tile("bluetooth", "bluetooth", "Bluetooth", "", false, { more: true }) +
+      tile("airplane", "airplane", "Airplane Mode", "", false) +
+      tile("dnd", "moon", "Do Not Disturb", "", false) +
+      tile("dark", "theme", "Dark Mode", "", false) +
+      tile("settings", "settings", "Settings", "Open Windows Settings", false) +
+      "</div>" +
+      slider("brightness", "sun", "Display", true) +
+      slider("volume", "volume", "Sound", true) +
+      '<div id="error"></div>' +
+      '<div class="foot"><span id="battery-line"></span><button data-open="power">Power &amp; battery</button></div>';
+    patch();
+  }
+
+  function renderMenu(items) {
+    panel.className = "menu";
+    panel.innerHTML = items
+      .map((item) => {
+        if (item === "-") return '<div class="menu-sep"></div>';
+        const attrs = item.disabled ? " disabled" : "";
+        return '<button class="menu-item' + attrs + '" data-command="' + item.command + '"' + (item.page ? ' data-page="' + item.page + '"' : "") + (item.disabled ? " disabled" : "") + ">" + esc(item.label) + "</button>";
+      })
+      .join("");
+  }
+
+  function menuItems(view) {
+    const app = (state.system && state.system.app && state.system.app.name) || "";
+    const hasApp = app !== "" && app !== "Desktop";
+    if (view === "menu-logo") {
+      return [
+        { label: "About Pomar", command: "about" },
+        "-",
+        { label: "Windows Settings…", command: "settings", page: "home" },
+        "-",
+        { label: "Reload Config", command: "reload" },
+        { label: "Open Config Folder", command: "config_folder" },
+        "-",
+        { label: "Quit Pomar", command: "quit" },
+      ];
+    }
+    if (view === "menu-app") {
+      return [
+        { label: hasApp ? "Hide " + app : "Hide", command: "window_minimize", disabled: !hasApp },
+        { label: hasApp ? "Quit " + app : "Quit", command: "window_close", disabled: !hasApp },
+      ];
+    }
+    return [
+      { label: "Minimize", command: "window_minimize", disabled: !hasApp },
+      { label: "Zoom", command: "window_maximize", disabled: !hasApp },
+      { label: "Restore", command: "window_restore", disabled: !hasApp },
+      "-",
+      { label: "Close Window", command: "window_close", disabled: !hasApp },
+    ];
+  }
+
+  function signalIcon(signal) {
+    return Icons.svg("wifi", 15);
+  }
+
+  function renderWifi() {
+    panel.className = "";
+    const s = state.system;
+    const on = s ? effective("wifi", s.wifi.on) : false;
+    let body = "";
+    const data = state.wifi;
+    if (!on) {
+      body = '<div class="note">Wi-Fi is off.</div>';
+    } else if (!data || state.loading === "wifi") {
+      body = '<div class="list"><div class="row"><span class="meta spinner">' + Icons.svg("refresh") + '</span><span class="name">Looking for networks…</span></div></div>';
+    } else if (data.networks.length === 0) {
+      body =
+        '<div class="note">No networks found.' +
+        (data.unnamed > 0 ? " Windows hides network names until Location access is allowed for desktop apps." : "") +
+        "</div>" +
+        (data.unnamed > 0 ? '<button class="link" data-page="location">Open Location settings</button>' : "");
+    } else {
+      body =
+        '<div class="list">' +
+        data.networks
+          .map((n, i) => {
+            const status = n.connected ? "Connected" : n.known ? "Saved" : "";
+            return (
+              '<button class="row" data-network="' + i + '">' +
+              '<span class="name' + (n.connected ? " strong" : "") + '">' + esc(n.ssid) + "</span>" +
+              (status ? '<span class="status">' + status + "</span>" : "") +
+              '<span class="meta">' + (n.secured ? Icons.svg("lock", 14) : "") + signalIcon(n.signal) + (n.connected ? Icons.svg("check", 15) : "") + "</span></button>"
+            );
+          })
+          .join("") +
+        "</div>" +
+        '<div class="note">Saved networks connect directly. New networks open Wi-Fi settings, where Windows asks for the password.</div>';
+    }
+    panel.innerHTML =
+      '<div class="head"><button class="back" data-back>' + Icons.svg("back") + '</button><span class="title">Wi-Fi</span>' +
+      '<button class="switch' + (on ? " on" : "") + '" data-switch="wifi" aria-label="Wi-Fi"></button></div>' +
+      body +
+      '<div id="error"></div><button class="link" data-page="wifi">Wi-Fi settings…</button>';
+    patchError();
+  }
+
+  function renderBluetooth() {
+    panel.className = "";
+    const s = state.system;
+    const on = s ? effective("bluetooth", s.bluetooth.on) : false;
+    const data = state.bluetooth;
+    let body = "";
+    if (!on) {
+      body = '<div class="note">Bluetooth is off.</div>';
+    } else if (!data || state.loading === "bluetooth") {
+      body = '<div class="list"><div class="row"><span class="meta spinner">' + Icons.svg("refresh") + '</span><span class="name">Loading devices…</span></div></div>';
+    } else if (data.devices.length === 0) {
+      body = '<div class="note">No paired devices.</div>';
+    } else {
+      body =
+        '<div class="list">' +
+        data.devices
+          .map(
+            (d) =>
+              '<button class="row" data-page="bluetooth"><span class="meta">' + Icons.svg("headset", 16) + '</span><span class="name' + (d.connected ? " strong" : "") + '">' + esc(d.name) + "</span>" +
+              '<span class="status">' + (d.connected ? "Connected" : "Not connected") + "</span></button>"
+          )
+          .join("") +
+        "</div>" +
+        '<div class="note">Windows has no public way to connect a device from another app. Selecting one opens Bluetooth settings.</div>';
+    }
+    panel.innerHTML =
+      '<div class="head"><button class="back" data-back>' + Icons.svg("back") + '</button><span class="title">Bluetooth</span>' +
+      '<button class="switch' + (on ? " on" : "") + '" data-switch="bluetooth" aria-label="Bluetooth"></button></div>' +
+      body +
+      '<div id="error"></div><button class="link" data-page="bluetooth">Bluetooth settings…</button>';
+    patchError();
+  }
+
+  function renderBattery() {
+    panel.className = "";
+    const b = state.system && state.system.battery;
+    if (!b || !b.present) {
+      panel.innerHTML = '<div class="head"><span class="title">Battery</span></div><div class="note">No battery detected.</div><button class="link" data-page="power">Power settings…</button>';
+      return;
+    }
+    const line = b.charging ? "Charging" : b.plugged ? "Plugged in, not charging" : "On battery";
+    panel.innerHTML =
+      '<div class="head"><span class="title">Battery</span></div>' +
+      '<div class="battery-big"><span style="font-size:36px">' + Icons.battery(b.percent, b.charging) + '</span><div><div class="pct">' + b.percent + '%</div><div class="state">' + line + "</div></div></div>" +
+      '<button class="link" data-page="power">Power &amp; battery settings…</button>';
+  }
+
+  function patchError() {
+    const holder = document.getElementById("error");
+    if (!holder) return;
+    const message = state.system && state.system.error;
+    holder.innerHTML = message ? '<div class="error">' + esc(message) + "</div>" : "";
+  }
+
+  function patchTile(key, on, subtitle, disabled) {
+    const node = panel.querySelector('[data-tile="' + key + '"]');
+    if (!node) return;
+    node.classList.toggle("on", !!on);
+    node.classList.toggle("disabled", !!disabled);
+    if (subtitle !== null) node.querySelector("small").textContent = subtitle;
+  }
+
+  function patchSlider(key, value, glyph) {
+    const node = panel.querySelector('[data-slider="' + key + '"]');
+    if (!node) return;
+    if (state.dragging !== key) node.querySelector(".fill").style.width = Math.max(0, Math.min(1, value)) * 100 + "%";
+    if (glyph) node.querySelector(".glyph").innerHTML = Icons.svg(glyph);
+  }
+
+  function patch() {
+    const s = state.system;
+    if (!s) return;
+    if (state.view === "cc") {
+      const wifiOn = effective("wifi", s.wifi.on);
+      patchTile("wifi", wifiOn, !s.wifi.available ? "Unavailable" : wifiOn ? s.wifi.ssid || "Not connected" : "Off", !s.wifi.available);
+      const btOn = effective("bluetooth", s.bluetooth.on);
+      patchTile("bluetooth", btOn, !s.bluetooth.available ? "Unavailable" : btOn ? "On" : "Off", !s.bluetooth.available);
+      const air = effective("airplane", s.airplane);
+      patchTile("airplane", air, air ? "On" : "Off", !s.wifi.available && !s.bluetooth.available);
+      const dnd = effective("dnd", s.dnd);
+      patchTile("dnd", dnd, dnd ? "Notifications muted" : "Off", false);
+      const dark = effective("dark", s.dark_theme);
+      patchTile("dark", dark, dark ? "Dark" : "Light", false);
+      patchSlider("brightness", (s.brightness.level || 0) / 100);
+      const slider = panel.querySelector('[data-slider="brightness"]');
+      if (slider) slider.classList.toggle("disabled", !s.brightness.available);
+      const level = effective("volume", s.volume.level);
+      const muted = s.volume.muted || level === 0;
+      patchSlider("volume", muted ? 0 : level, muted ? "volume-mute" : level < 0.4 ? "volume-low" : "volume");
+      const battery = document.getElementById("battery-line");
+      if (battery) {
+        battery.textContent = s.battery.present
+          ? "Battery " + s.battery.percent + "%" + (s.battery.charging ? ", charging" : s.battery.plugged ? ", plugged in" : "")
+          : "No battery";
+      }
+      patchError();
+    } else if (state.view === "wifi") {
+      renderWifi();
+    } else if (state.view === "bluetooth") {
+      renderBluetooth();
+    } else if (state.view === "battery") {
+      renderBattery();
+    } else if (state.view.indexOf("menu-") === 0) {
+      renderMenu(menuItems(state.view));
+    }
+  }
+
+  function render() {
+    const view = state.view;
+    if (view === "cc") renderCc();
+    else if (view === "wifi") {
+      renderWifi();
+    } else if (view === "bluetooth") renderBluetooth();
+    else if (view === "battery") renderBattery();
+    else renderMenu(menuItems(view));
+    root.dataset.view = view;
+  }
+
+  function enter(view) {
+    state.view = view;
+    if (view === "wifi") {
+      state.wifi = null;
+      state.loading = "wifi";
+      act("wifi_list");
+    } else if (view === "bluetooth") {
+      state.bluetooth = null;
+      state.loading = "bluetooth";
+      act("bluetooth_list");
+    }
+    render();
+    setTimeout(reportSize, 0);
+  }
+
+  function setSliderFromEvent(node, event, key) {
+    const rect = node.getBoundingClientRect();
+    const value = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    node.querySelector(".fill").style.width = value * 100 + "%";
+    const now = Date.now();
+    const interval = key === "brightness" ? 350 : 50;
+    if (event.type === "pointerup" || now - (state.lastSent[key] || 0) > interval) {
+      state.lastSent[key] = now;
+      if (key === "volume") {
+        override("volume", value, 1500);
+        act("volume", value);
+      } else {
+        act("brightness", Math.round(value * 100));
+      }
+    }
+  }
+
+  panel.addEventListener("pointerdown", (event) => {
+    const node = event.target.closest("[data-slider]");
+    if (!node || node.classList.contains("disabled")) return;
+    const key = node.dataset.slider;
+    state.dragging = key;
+    node.setPointerCapture(event.pointerId);
+    setSliderFromEvent(node, event, key);
+    const move = (e) => setSliderFromEvent(node, e, key);
+    const up = (e) => {
+      setSliderFromEvent(node, e, key);
+      state.dragging = "";
+      node.removeEventListener("pointermove", move);
+      node.removeEventListener("pointerup", up);
+      node.removeEventListener("pointercancel", up);
+    };
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", up);
+    node.addEventListener("pointercancel", up);
+  });
+
+  panel.addEventListener("click", (event) => {
+    const target = event.target;
+    const back = target.closest("[data-back]");
+    if (back) return enter("cc");
+    const toggle = target.closest("[data-switch]");
+    if (toggle) {
+      const key = toggle.dataset.switch;
+      const next = !toggle.classList.contains("on");
+      override(key, next, 4000);
+      toggle.classList.toggle("on", next);
+      act(key, next);
+      if (next) {
+        state.loading = key;
+        state.view === "wifi" ? (state.wifi = null) : (state.bluetooth = null);
+        setTimeout(() => act(key === "wifi" ? "wifi_list" : "bluetooth_list"), 1800);
+      }
+      return;
+    }
+    const net = target.closest("[data-network]");
+    if (net && state.wifi) {
+      const n = state.wifi.networks[Number(net.dataset.network)];
+      if (n.connected) act("wifi_disconnect");
+      else if (n.known) act("wifi_connect", true, { profile: n.profile });
+      else send({ type: "settings", page: "wifi" });
+      return;
+    }
+    const page = target.closest("[data-page]");
+    if (page && !page.closest(".menu-item")) return send({ type: "settings", page: page.dataset.page });
+    const open = target.closest("[data-open]");
+    if (open) return send({ type: "settings", page: open.dataset.open });
+    const command = target.closest("[data-command]");
+    if (command && !command.disabled) {
+      if (command.dataset.command === "settings") return send({ type: "settings", page: command.dataset.page || "home" });
+      return send({ type: "command", command: command.dataset.command });
+    }
+    const tileNode = target.closest("[data-tile]");
+    if (!tileNode || !state.system) return;
+    const key = tileNode.dataset.tile;
+    const more = target.closest("[data-more]");
+    if ((key === "wifi" || key === "bluetooth") && (more || !target.closest("[data-orb]"))) return enter(key);
+    if (tileNode.classList.contains("disabled")) return;
+    if (key === "settings") return send({ type: "settings", page: "home" });
+    const next = !tileNode.classList.contains("on");
+    override(key, next, 4000);
+    patch();
+    act(key, next);
+  });
+
+  window.pomar = {
+    setMode(mode) {
+      root.dataset.mode = mode;
+    },
+    open(view, system) {
+      state.system = system;
+      panel.classList.remove("open");
+      enter(view);
+    },
+    system(next) {
+      state.system = next;
+      if (state.view === "wifi" || state.view === "bluetooth") {
+        const active = document.querySelector(".head .switch");
+        const key = state.view;
+        const real = next[key].on;
+        const wanted = effective(key, real);
+        if (active && active.classList.contains("on") !== wanted) {
+          if (real && !state.overrides[key]) act(key + "_list");
+          patch();
+          setTimeout(reportSize, 0);
+        } else {
+          patchError();
+        }
+        return;
+      }
+      patch();
+    },
+    lists(kind, data) {
+      if (kind === "wifi") state.wifi = data;
+      if (kind === "bluetooth") state.bluetooth = data;
+      if (state.loading === kind) state.loading = "";
+      if (state.view === kind) {
+        render();
+        setTimeout(reportSize, 0);
+      }
+    },
+    shown() {
+      panel.classList.add("open");
+    },
+    close() {
+      panel.classList.remove("open");
+    },
+  };
+
+  const observer = new ResizeObserver(() => {
+    if (state.view) reportSize();
+  });
+  observer.observe(panel);
+  send({ type: "ready" });
+})();

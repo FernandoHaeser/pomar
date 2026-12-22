@@ -1,3 +1,4 @@
+use crate::appbar::Edge;
 use crate::placement::{Geometry, apply};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,16 +14,21 @@ pub struct AutoHide {
     stop: Arc<AtomicBool>,
 }
 
+pub struct Target {
+    pub face: isize,
+    pub shelf: isize,
+    pub geometry: Arc<Mutex<Geometry>>,
+    pub offset: Arc<AtomicI32>,
+    pub edge: Edge,
+    pub hold: Arc<AtomicBool>,
+}
+
 impl AutoHide {
-    pub fn start(
-        face: isize,
-        shelf: isize,
-        geometry: Arc<Mutex<Geometry>>,
-        offset: Arc<AtomicI32>,
-    ) -> AutoHide {
+    pub fn start(target: Target) -> AutoHide {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         std::thread::spawn(move || {
+            let Target { face, shelf, geometry, offset, edge, hold } = target;
             let mut last_inside = Instant::now();
             let mut shown = true;
             let mut from = offset.load(Ordering::Relaxed);
@@ -32,12 +38,15 @@ impl AutoHide {
                 std::thread::sleep(POLL);
                 let geo = *geometry.lock().unwrap();
                 let cursor = cursor_position();
-                let inside = cursor_in_zone(cursor, &geo, shown);
+                let inside = hold.load(Ordering::Relaxed) || cursor_in_zone(cursor, &geo, shown, edge);
                 if inside {
                     last_inside = Instant::now();
                 }
                 let want_shown = inside || last_inside.elapsed() < HIDE_DELAY;
-                let hidden_offset = geo.hidden_offset();
+                let hidden_offset = match edge {
+                    Edge::Bottom => geo.hidden_offset(),
+                    Edge::Top => geo.hidden_offset_top(),
+                };
                 let target = if want_shown { 0 } else { hidden_offset };
                 if target != to {
                     from = offset.load(Ordering::Relaxed);
@@ -76,12 +85,24 @@ fn cursor_position() -> POINT {
     point
 }
 
-fn cursor_in_zone(cursor: POINT, geometry: &Geometry, shown: bool) -> bool {
-    if shown {
-        let face = geometry.face;
-        return cursor.x >= face.left && cursor.x < face.right && cursor.y >= geometry.shelf.top - 40;
+fn cursor_in_zone(cursor: POINT, geometry: &Geometry, shown: bool, edge: Edge) -> bool {
+    match edge {
+        Edge::Bottom => {
+            if shown {
+                let face = geometry.face;
+                return cursor.x >= face.left && cursor.x < face.right && cursor.y >= geometry.shelf.top - 40;
+            }
+            cursor.y >= geometry.monitor.bottom - 2
+                && cursor.x >= geometry.shelf.left
+                && cursor.x < geometry.shelf.right
+        }
+        Edge::Top => {
+            if shown {
+                return cursor.x >= geometry.monitor.left
+                    && cursor.x < geometry.monitor.right
+                    && cursor.y <= geometry.face.bottom + 8;
+            }
+            cursor.y <= geometry.monitor.top + 1 && cursor.x >= geometry.monitor.left && cursor.x < geometry.monitor.right
+        }
     }
-    cursor.y >= geometry.monitor.bottom - 2
-        && cursor.x >= geometry.shelf.left
-        && cursor.x < geometry.shelf.right
 }

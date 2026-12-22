@@ -28,6 +28,10 @@ impl Geometry {
     pub fn hidden_offset(&self) -> i32 {
         (self.monitor.bottom - 1) - self.face.top
     }
+
+    pub fn hidden_offset_top(&self) -> i32 {
+        -(self.face.bottom - self.monitor.top - 1)
+    }
 }
 
 pub struct MonitorAreas {
@@ -77,6 +81,11 @@ pub fn compute(
     }
 }
 
+pub fn compute_top(monitor: &MonitorAreas, top_edge: i32, height: i32, pad: i32) -> Geometry {
+    let rect = RECT { left: monitor.full.left, top: top_edge, right: monitor.full.right, bottom: top_edge + height };
+    Geometry { shelf: rect, face: rect, monitor: monitor.full, pad }
+}
+
 pub fn apply(face: isize, shelf: isize, geometry: &Geometry, offset_y: i32) {
     let face_hwnd = HWND(face as *mut c_void);
     let shelf_hwnd = HWND(shelf as *mut c_void);
@@ -118,6 +127,14 @@ mod tests {
         assert_eq!(geo.shelf.bottom, 1070);
         assert_eq!(geo.face.top, geo.shelf.top - 60);
         assert_eq!(geo.pad, 24);
+    }
+
+    #[test]
+    fn top_bar_spans_monitor_and_hides_upward() {
+        let geo = compute_top(&monitor(), 0, 30, 14);
+        assert_eq!((geo.shelf.left, geo.shelf.right), (0, 1920));
+        assert_eq!(geo.shelf_height(), 30);
+        assert_eq!(geo.face.bottom + geo.hidden_offset_top(), 1);
     }
 
     #[test]
