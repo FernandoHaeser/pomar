@@ -1,0 +1,57 @@
+# Notas legais
+
+Aviso: este texto é um registro de práticas do projeto, não é aconselhamento jurídico. Para lançamento público ou comercial, consulte um advogado.
+
+## Marca e nome
+
+- **Pomar** é nome de trabalho. Antes de divulgar, buscar conflito em: INPI (Brasil), USPTO, EUIPO, GitHub, crates.io, winget e lojas de apps.
+- O projeto não usa o nome, o logotipo, a identidade visual nem a descrição de nenhum produto comercial. Quando for preciso citar outro produto (comparação, pesquisa), usa-se o nome em texto simples, sem logo, sem sugerir parceria ou endosso ("não afiliado a, não endossado por").
+- "macOS", "Mac", "Dock", "Mission Control", "Spotlight" e "SF Pro" são nomes ou marcas da Apple. No código, nos menus e na documentação do usuário, usar termos próprios: "dock" como palavra comum para a barra de apps é aceitável como descrição genérica, mas os módulos futuros devem se chamar, por exemplo, "launcher" e "visão geral de janelas", não "Spotlight" e "Mission Control". Esses nomes aparecem apenas em documentos internos de pesquisa como referência de categoria.
+- A licença Apache-2.0 não concede direito de uso do nome "Pomar" (cláusula 6). Se o projeto crescer, registrar a marca e publicar uma política de uso do nome para forks.
+
+## Ativos visuais
+
+Regra: nenhum ativo é copiado de produto de terceiros.
+
+| Ativo | Origem no projeto | Licença |
+| --- | --- | --- |
+| Ícones dos apps no dock | Extraídos em tempo de execução do próprio executável ou atalho do usuário. Nada é embutido no repositório. | Pertencem aos fabricantes; uso local pelo próprio usuário |
+| Ícone genérico de app (fallback) | SVG próprio, desenhado para o projeto | Apache-2.0 |
+| Indicador de app aberto, prateleira, efeitos | CSS próprio | Apache-2.0 |
+| Fonte da interface | Pilha `Inter`, `Segoe UI Variable`, `Segoe UI`, `system-ui`. Nenhum arquivo de fonte é distribuído no MVP: usa Inter se o usuário já tiver instalada, senão a fonte do Windows. | Inter é SIL OFL 1.1; Segoe UI é do próprio Windows e não é redistribuída |
+| SF Pro, SF Symbols, ícones e cursores da Apple | **Não usados e proibidos no repositório** | Licença da Apple restringe uso a plataformas Apple |
+| Sons e cursores futuros | Autoria própria ou licença livre compatível (CC0, CC-BY com atribuição registrada) | A definir por arquivo, listado em `THIRD_PARTY.md` |
+
+Se um dia o Inter for distribuído junto do app, incluir o texto da OFL 1.1 e o aviso de copyright do projeto Inter.
+
+## Clean-room
+
+O Pomar é implementação independente. Práticas:
+
+1. Nenhum código, decompilação, trace de execução ou dump de recursos de produtos comerciais ou fechados foi consultado ou usado.
+2. Comportamentos são descritos por observação de uso público e por documentação oficial da Microsoft (Win32, DWM, Shell).
+3. Código de projetos open source só é incorporado com licença compatível (MIT, Apache-2.0, BSD, ou GPL-3.0 caso o projeto adote GPL), com registro em `THIRD_PARTY.md` e preservando o aviso de copyright. Para ideias, ler código não é problema, mas copiar trechos exige a atribuição.
+4. Contribuidores declaram, no PR, que o trabalho é próprio e que não copiaram material de produtos de código fechado. Um `CONTRIBUTING.md` com essa declaração (DCO ou texto próprio) entra antes de abrir para contribuições externas.
+5. Ideias de interface (um dock embaixo, ampliação ao passar o mouse, indicador de app aberto) são conceitos comuns de usabilidade que existem em docks desde antes dos produtos atuais; a implementação, o visual e o texto aqui são próprios.
+
+## APIs do sistema
+
+- Todas as APIs usadas são documentadas pela Microsoft, exceto `SetWindowCompositionAttribute`, não documentada mas usada amplamente. Fica isolada em `shelf.rs`, com fallback documentado (`DWMSBT_TRANSIENTWINDOW`).
+- WebView2 Runtime é distribuído pela Microsoft sob os termos próprios dela. O Pomar não o redistribui.
+
+## Dependências (licenças)
+
+| Crate | Licença |
+| --- | --- |
+| `windows` | MIT OR Apache-2.0 |
+| `tao` | Apache-2.0 |
+| `wry` | MIT OR Apache-2.0 |
+| `serde`, `serde_json` | MIT OR Apache-2.0 |
+| `png` | MIT OR Apache-2.0 |
+| `base64` | MIT OR Apache-2.0 |
+
+Reverificar as licenças a cada alteração de dependências (por exemplo com `cargo deny check licenses`, ainda não configurado).
+
+## Privacidade
+
+O Pomar não coleta telemetria nem usa rede. Logs ficam apenas no disco do usuário.

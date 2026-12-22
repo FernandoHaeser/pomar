@@ -1,0 +1,92 @@
+# Arquitetura
+
+## Decisões gerais
+
+- **Um processo só** (`pomar.exe`), em Rust. Dock, e no futuro barra superior, launcher e widgets são módulos do mesmo processo, cada um com sua janela. Um processo só facilita config compartilhada, ciclo de vida e uso de memória; se um módulo cair por pânico, o processo inteiro reinicia pelo supervisor (v1: tarefa agendada ou atalho de inicialização).
+- **Nenhuma injeção** em `explorer.exe` ou outro processo. Só APIs públicas do Win32/Shell/DWM.
+- **UI em HTML/CSS/JS** dentro de WebView2 (via `wry`), servida de arquivos embutidos no executável por um protocolo customizado (`pomar://`). Sem rede.
+- **Sistema em Rust**: janelas, appbar, processos em execução, ícones, lançamento de apps e menu de contexto nativo.
+- **Config em JSON**, com recarga automática quando o arquivo muda.
+
+## Módulos (MVP)
+
+```
+src/
+  main.rs         loop de eventos, criação das janelas, ponte Rust <-> WebView
+  config.rs       leitura, validação, valores padrão e arquivo padrão do usuário
+  apps.rs         resolve itens fixados (pasta de atalhos + lista), resolve .lnk
+  icons.rs        extrai ícone de .exe/.lnk e converte para PNG (base64)
+  running.rs      enumera janelas de nível superior e agrupa por executável
+  shelf.rs        janela Win32 com acrílico e cantos arredondados atrás do WebView
+  appbar.rs       registro de appbar (reserva da área de trabalho)
+  autohide.rs     thread que mostra/oculta o dock conforme o cursor
+  launch.rs       abre app (ShellExecute) ou ativa a janela existente
+  menu.rs         menu de contexto nativo (Abrir, Recarregar, Pasta de config, Sair)
+  messages.rs     tipos JSON trocados com a UI
+ui/
+  index.html, dock.css, dock.js     interface do dock
+  dev/                              página com dados simulados para testes no navegador
+```
+
+### Fluxo de dados
+
+1. `config.rs` carrega o JSON e `apps.rs` monta a lista de itens fixados (nome, caminho do executável, argumentos).
+2. `icons.rs` extrai o ícone de cada item uma vez e guarda em cache por caminho.
+3. Uma thread de observação (`running.rs`) consulta as janelas abertas a cada segundo e, se mudar o conjunto de apps em execução, ou o arquivo de config, envia um evento ao loop principal.
+4. O loop principal entrega ao WebView um JSON `{items, settings}`; a UI renderiza.
+5. Clique na UI manda `{type: "activate", id}` por IPC; `launch.rs` ativa a janela do app se ele já roda, senão abre.
+6. A UI informa a largura necessária (`{type: "layout", width}`); o Rust ajusta posição e tamanho das janelas e, quando configurado, o appbar.
+
+### Janelas e camadas visuais
+
+O WebView2 não faz blur do que está atrás da janela. Por isso o dock usa duas janelas topmost:
+
+1. **Shelf** (janela Win32 nativa): fundo com acrílico (`SetWindowCompositionAttribute`, com `DWMSBT_TRANSIENTWINDOW` como fallback), região arredondada. É a "prateleira" de vidro.
+2. **Face** (janela `tao` com WebView2 transparente): fica logo acima da shelf no eixo Z, sem moldura e sem ativação, e desenha ícones, indicadores e animação. Os ícones ampliados podem subir acima da prateleira, como no macOS, porque a face é mais alta que a shelf.
+
+Limite conhecido do MVP: a área transparente acima da prateleira, do tamanho da face, captura cliques. Mitigação na v1: região dinâmica da janela ou hit-test por camada.
+
+### Config
+
+Caminho: `%APPDATA%\Pomar\config.json` (ou `--config <caminho>`). Criado com padrão na primeira execução.
+
+```json
+{
+  "dock": {
+    "icon_size": 48,
+    "max_scale": 1.6,
+    "magnify_radius": 130,
+    "bottom_margin": 8,
+    "reserve_work_area": true,
+    "auto_hide": false,
+    "tint": "#1c1c1ecc"
+  },
+  "pinned_folder": "%APPDATA%\\Pomar\\Pinned",
+  "apps": [
+    { "name": "File Explorer", "path": "%WINDIR%\\explorer.exe" },
+    { "name": "Notepad", "path": "%WINDIR%\\notepad.exe", "args": "" }
+  ],
+  "show_running_unpinned": true
+}
+```
+
+- `pinned_folder`: todo `.lnk` ou `.exe` nessa pasta vira item fixado, em ordem alfabética, antes da lista `apps`.
+- Variáveis de ambiente (`%WINDIR%`, `%APPDATA%`, `%ProgramFiles%`) são expandidas.
+- Itens cujo destino não existe são ignorados e registrados no log.
+
+### Temas
+
+MVP: um tema escuro com tinta configurável (`tint`). Estrutura pronta para v1: variáveis CSS (`--pomar-*`) em `dock.css`, um arquivo `themes/<nome>.json` que preenche essas variáveis, e `theme` na config. Tema também define raio de cantos, cor do indicador e tinta do acrílico, assim a barra superior e o launcher reutilizam o mesmo vocabulário.
+
+### Estados e erros
+
+- Ícone que falha: o dock mostra um ícone genérico próprio (SVG embutido) e segue.
+- Config inválida: mantém a última config válida e escreve o erro em `%LOCALAPPDATA%\Pomar\pomar.log`.
+- WebView2 ausente: mensagem de erro com o link do instalador oficial; o Windows 11 já traz o runtime.
+
+### Segurança
+
+- Sem rede, sem scripts remotos: o WebView só carrega recursos embutidos (`pomar://`).
+- IPC aceita apenas mensagens JSON com `type` conhecido; `activate` só recebe ids que existem na lista atual (não executa caminho vindo da UI).
+- O que é aberto sai do config do próprio usuário; não há execução de texto arbitrário vindo da página.
+- Config é dado do usuário e não é executada como código.
