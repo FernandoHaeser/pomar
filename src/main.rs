@@ -7,6 +7,7 @@ mod autostart;
 mod bar;
 mod builtin_icons;
 mod config;
+mod desktop_icons;
 mod dock;
 mod glass;
 mod hotkey;
@@ -113,6 +114,7 @@ struct App {
     engine: Engine,
     hotkeys: Hotkeys,
     launcher_dark: bool,
+    icons_enabled: Arc<std::sync::atomic::AtomicBool>,
     layout_length: f64,
     system_json: String,
     foreground: Option<isize>,
@@ -147,7 +149,9 @@ impl App {
 
     fn relayout_dock(&mut self) {
         let scale = self.scale();
-        self.dock.relayout(&self.config.dock, &self.config.glass, self.layout_length, scale);
+        let mut dock = self.config.dock.clone();
+        dock.reserve_work_area &= self.config.desktop.reserve_area;
+        self.dock.relayout(&dock, &self.config.glass, self.layout_length, scale);
     }
 
     fn relayout_bar(&mut self) {
@@ -155,7 +159,9 @@ impl App {
             return;
         }
         let scale = self.bar_window.scale_factor();
-        self.bar.relayout(&self.config.bar, &self.config.glass, scale);
+        let mut bar = self.config.bar.clone();
+        bar.reserve_work_area &= self.config.desktop.reserve_area;
+        self.bar.relayout(&bar, &self.config.glass, scale);
         *self.popover.bar_rect.lock().unwrap() = self.bar.geometry.lock().unwrap().shelf;
         let _ = self.bar_webview.evaluate_script(&format!(
             "window.pomar && window.pomar.config({})",
@@ -187,6 +193,14 @@ impl App {
             taskbar::restore();
         }
         delayed(&self.proxy, 700, || UserEvent::Relayout);
+    }
+
+    fn apply_desktop_settings(&self) {
+        let enabled = self.config.desktop.preserve_icons;
+        self.icons_enabled.store(enabled, std::sync::atomic::Ordering::Relaxed);
+        if !enabled {
+            desktop_icons::discard();
+        }
     }
 
     fn apply_launcher_settings(&mut self) {
@@ -313,6 +327,7 @@ impl App {
                 "glass": self.config.glass,
                 "bar": self.config.bar,
                 "launcher": self.config.launcher,
+                "desktop": self.config.desktop,
                 "hide_windows_taskbar": self.config.hide_windows_taskbar,
                 "show_running_unpinned": self.config.show_running_unpinned,
             },
@@ -343,6 +358,7 @@ impl App {
         self.dock.release();
         self.bar.release();
         taskbar::restore();
+        desktop_icons::finish();
         tray::remove();
         *control_flow = ControlFlow::Exit;
     }
@@ -361,6 +377,8 @@ impl App {
         self.config.glass = sections.glass;
         self.config.bar = sections.bar;
         self.config.launcher = sections.launcher;
+        self.config.desktop = sections.desktop;
+        self.apply_desktop_settings();
         self.apply_launcher_settings();
         self.config.hide_windows_taskbar = sections.hide_windows_taskbar;
         self.config.show_running_unpinned = sections.show_running_unpinned;
@@ -614,6 +632,7 @@ impl App {
                 let key = value.get("key").and_then(|v| v.as_str()).unwrap_or("");
                 let new_value = value.get("value").cloned().unwrap_or(serde_json::Value::Null);
                 if config::apply_setting(&mut self.config, key, &new_value) {
+                    self.apply_desktop_settings();
                     self.apply_launcher_settings();
                     self.apply_taskbar_setting();
                     self.relayout_all();
@@ -765,13 +784,29 @@ impl App {
 }
 
 fn main() {
+    if cli_has("--dump-icons") {
+        println!("{}", serde_json::to_string_pretty(&desktop_icons::capture()).unwrap_or_default());
+        return;
+    }
+    if let Some(path) = cli_flag_value("--restore-icons") {
+        let saved = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let moved = saved.map(|layout| desktop_icons::restore(&layout)).unwrap_or(0);
+        println!("moved={moved}");
+        return;
+    }
     if cli_has("--restore-taskbar") {
         taskbar::restore();
-        println!("autohide={} tray_visible={}", taskbar::autohide_enabled(), taskbar::tray_visible());
+        let moved = desktop_icons::restore_any();
+        println!(
+            "autohide={} tray_visible={} icons_restored={moved}",
+            taskbar::autohide_enabled(),
+            taskbar::tray_visible()
+        );
         return;
     }
     if let Some(pid) = cli_flag_value("--taskbar-watchdog").and_then(|v| v.parse::<u32>().ok()) {
         taskbar::watchdog(pid);
+        desktop_icons::restore_after_crash(pid);
         return;
     }
     if cli_has("--taskbar-state") {
@@ -793,6 +828,11 @@ fn main() {
     let initial = config::load(&config_path).unwrap_or_default();
     taskbar::install_panic_restore();
     let hide_taskbar = initial.hide_windows_taskbar && !cli_has("--keep-taskbar");
+    let icons_enabled = Arc::new(std::sync::atomic::AtomicBool::new(initial.desktop.preserve_icons));
+    if initial.desktop.preserve_icons {
+        desktop_icons::begin();
+    }
+    desktop_icons::start_keeper(icons_enabled.clone());
     if hide_taskbar {
         taskbar::hide();
     } else {
@@ -907,6 +947,7 @@ fn main() {
         save_pending: false,
         last_written: None,
         taskbar_hidden: hide_taskbar,
+        icons_enabled,
         menu_owner,
     };
     if app.bar_enabled {

@@ -148,6 +148,19 @@ impl LauncherSettings {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct DesktopSettings {
+    pub reserve_area: bool,
+    pub preserve_icons: bool,
+}
+
+impl Default for DesktopSettings {
+    fn default() -> Self {
+        Self { reserve_area: true, preserve_icons: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct AppEntry {
     pub name: Option<String>,
     pub path: String,
@@ -162,6 +175,7 @@ pub struct Config {
     pub glass: GlassSettings,
     pub bar: BarSettings,
     pub launcher: LauncherSettings,
+    pub desktop: DesktopSettings,
     pub hide_windows_taskbar: bool,
     pub pinned_folder: Option<String>,
     pub apps: Vec<AppEntry>,
@@ -175,6 +189,7 @@ impl Default for Config {
             glass: GlassSettings::default(),
             bar: BarSettings::default(),
             launcher: LauncherSettings::default(),
+            desktop: DesktopSettings::default(),
             hide_windows_taskbar: true,
             pinned_folder: Some("%APPDATA%\\Pomar\\Pinned".into()),
             apps: vec![
@@ -253,6 +268,7 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
     object.insert("bar".into(), serde_json::to_value(&config.bar).expect("bar serializes"));
     object.insert("launcher".into(), serde_json::to_value(&config.launcher).expect("launcher serializes"));
+    object.insert("desktop".into(), serde_json::to_value(&config.desktop).expect("desktop serializes"));
     object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
     object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
     if let Some(parent) = path.parent() {
@@ -284,6 +300,8 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
         "glass.intensity" => number.map(|v| config.glass.intensity = v as f32).is_some(),
         "glass.quality" => text.map(|v| config.glass.quality = v.to_string()).is_some(),
         "glass.mode" => text.map(|v| config.glass.mode = v.to_string()).is_some(),
+        "desktop.reserve_area" => flag.map(|v| config.desktop.reserve_area = v).is_some(),
+        "desktop.preserve_icons" => flag.map(|v| config.desktop.preserve_icons = v).is_some(),
         "launcher.enabled" => flag.map(|v| config.launcher.enabled = v).is_some(),
         "launcher.hotkey" => text
             .filter(|v| crate::hotkey::Hotkey::parse(v).is_some())

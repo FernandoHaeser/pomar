@@ -51,6 +51,13 @@
       ],
     },
     {
+      title: "Desktop",
+      rows: [
+        { kind: "switch", key: "desktop.reserve_area", label: "Reserve desktop area", hint: "Maximized windows stop at the bar and the dock. Turn off to leave the work area untouched" },
+        { kind: "switch", key: "desktop.preserve_icons", label: "Preserve icon layout", hint: "Saves where your desktop icons are and puts them back after the work area changes and on exit" },
+      ],
+    },
+    {
       title: "Search",
       rows: [
         { kind: "switch", key: "launcher.enabled", label: "Enable search", hint: "Opens with the shortcut below or the magnifier in the menu bar" },

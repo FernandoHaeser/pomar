@@ -1,5 +1,5 @@
 use crate::apps::{PinnedApp, resolve_pinned, same_app};
-use crate::config::{self, BarSettings, Config, DockSettings, GlassSettings, LauncherSettings};
+use crate::config::{self, BarSettings, Config, DesktopSettings, DockSettings, GlassSettings, LauncherSettings};
 use crate::icons::icon_data_uri;
 use crate::running;
 use serde::Serialize;
@@ -26,6 +26,7 @@ pub struct Sections {
     pub glass: GlassSettings,
     pub bar: BarSettings,
     pub launcher: LauncherSettings,
+    pub desktop: DesktopSettings,
     pub hide_windows_taskbar: bool,
     pub show_running_unpinned: bool,
 }
@@ -37,6 +38,7 @@ impl Sections {
             glass: config.glass.clone(),
             bar: config.bar.clone(),
             launcher: config.launcher.clone(),
+            desktop: config.desktop.clone(),
             hide_windows_taskbar: config.hide_windows_taskbar,
             show_running_unpinned: config.show_running_unpinned,
         }
