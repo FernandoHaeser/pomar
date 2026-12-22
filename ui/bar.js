@@ -23,7 +23,10 @@
     ids[id] = route.view;
     el(id).addEventListener("click", () => {
       lastClicked = id;
-      open(route.view, el(id), route.align);
+      const view =
+        id === "st-wifi" && system ? BarRoutes.networkView(system.network, system.wifi.available) : route.view;
+      ids[id] = view;
+      open(view, el(id), route.align);
     });
   });
 
@@ -31,9 +34,11 @@
     const s = system;
     if (!s) return;
     const wifi = el("st-wifi");
-    wifi.innerHTML = Icons.svg(s.wifi.on ? "wifi" : "wifi-off");
-    wifi.classList.toggle("hidden", !s.wifi.available);
-    wifi.classList.toggle("dim", !s.wifi.on);
+    wifi.innerHTML = Icons.svg(BarRoutes.networkIcon(s.network, s.wifi));
+    wifi.classList.toggle("hidden", !BarRoutes.networkVisible(s.network, s.wifi));
+    wifi.classList.toggle("dim", !s.network.primary && !s.wifi.on);
+    wifi.classList.toggle("vpn", !!s.network.vpn);
+    wifi.title = s.network.text + (s.network.vpn ? " · VPN " + s.network.vpn.name : "");
     const bt = el("st-bluetooth");
     bt.innerHTML = Icons.svg(s.bluetooth.on ? "bluetooth" : "bluetooth-off");
     bt.classList.toggle("hidden", !s.bluetooth.available);

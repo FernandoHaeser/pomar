@@ -25,3 +25,29 @@ test("views are unique per item and aligned right for status items", () => {
     .forEach((id) => assert.equal(routes.routeFor(id).align, "right"));
   assert.equal(routes.routeFor("unknown"), null);
 });
+
+const ethernet = { state: "ethernet", icon: "ethernet", text: "Ethernet connected", primary: { kind: "ethernet" }, vpn: null };
+const wifiNet = { state: "wifi", icon: "wifi", text: "Wi-Fi connected", primary: { kind: "wifi" }, vpn: null };
+const offline = { state: "disconnected", icon: "network-off", text: "Not connected", primary: null, vpn: null };
+const noInternet = { state: "no_internet", icon: "ethernet-alert", text: "x", primary: { kind: "ethernet" }, vpn: null };
+
+test("network item opens the popover that matches the active connection", () => {
+  assert.equal(routes.networkView(ethernet, true), "network");
+  assert.equal(routes.networkView(noInternet, true), "network");
+  assert.equal(routes.networkView(wifiNet, true), "wifi");
+  assert.equal(routes.networkView(offline, true), "wifi");
+  assert.equal(routes.networkView(offline, false), "network");
+});
+
+test("network icon follows the state and wifi radio", () => {
+  assert.equal(routes.networkIcon(ethernet, { available: true, on: true }), "ethernet");
+  assert.equal(routes.networkIcon(offline, { available: true, on: false }), "wifi-off");
+  assert.equal(routes.networkIcon(offline, { available: false, on: false }), "network-off");
+  assert.equal(routes.networkIcon(noInternet, { available: true, on: true }), "ethernet-alert");
+});
+
+test("network item is visible on wired-only machines and hidden with nothing", () => {
+  assert.equal(routes.networkVisible(ethernet, { available: false }), true);
+  assert.equal(routes.networkVisible(offline, { available: false }), false);
+  assert.equal(routes.networkVisible(offline, { available: true }), true);
+});

@@ -88,3 +88,18 @@
 .hidden {
   display: none;
 }
+
+.icon-item.vpn {
+  position: relative;
+}
+
+.icon-item.vpn::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #4cd964;
+}

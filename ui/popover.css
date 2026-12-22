@@ -583,3 +583,27 @@ html[data-mode="light"] .slider .fill {
   opacity: 0.6;
   padding: 8px 10px 2px;
 }
+
+.net-state {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px 10px;
+}
+
+.kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 2px;
+  font-size: 13px;
+}
+
+.kv span {
+  opacity: 0.6;
+}
+
+.kv b {
+  font-weight: 500;
+  text-align: right;
+}

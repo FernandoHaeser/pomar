@@ -23,5 +23,23 @@
     return Object.keys(ROUTES).filter((id) => ROUTES[id].view === view);
   }
 
-  return { ROUTES, routeFor, itemsOpening };
+  function networkView(network, wifiAvailable) {
+    const primary = network && network.primary;
+    if (primary && primary.kind === "ethernet") return "network";
+    if (primary && primary.kind === "wifi") return "wifi";
+    return wifiAvailable ? "wifi" : "network";
+  }
+
+  function networkIcon(network, wifi) {
+    const state = network ? network.state : "disconnected";
+    if (state !== "disconnected") return network.icon;
+    if (wifi.available && !wifi.on) return "wifi-off";
+    return "network-off";
+  }
+
+  function networkVisible(network, wifi) {
+    return !!(wifi.available || (network && (network.primary || network.vpn)));
+  }
+
+  return { ROUTES, routeFor, itemsOpening, networkView, networkIcon, networkVisible };
 });

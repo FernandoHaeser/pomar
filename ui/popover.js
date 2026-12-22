@@ -134,6 +134,41 @@
     return Icons.svg("wifi", 15);
   }
 
+  function linkRows(link, label) {
+    const rows = [];
+    rows.push('<div class="kv"><span>' + label + '</span><b>' + esc(link.name) + "</b></div>");
+    if (link.ipv4) rows.push('<div class="kv"><span>IP address</span><b>' + esc(link.ipv4) + "</b></div>");
+    if (link.speed_mbps) rows.push('<div class="kv"><span>Link speed</span><b>' + esc(link.speed) + "</b></div>");
+    return rows.join("");
+  }
+
+  function renderNetwork() {
+    panel.classList.remove("menu");
+    const net = state.system && state.system.network;
+    if (!net) {
+      panel.innerHTML = '<div class="head"><span class="title">Network</span></div>';
+      return;
+    }
+    const kindLabel = { ethernet: "Ethernet", wifi: "Wi-Fi" };
+    let body = "";
+    if (net.primary) {
+      body += '<div class="net-state">' + Icons.svg(net.icon, 30) + "<div><b>" + esc(net.text) + "</b></div></div>";
+      body += '<div class="card">' + linkRows(net.primary, kindLabel[net.primary.kind] || "Adapter") + "</div>";
+    } else {
+      body += '<div class="net-state">' + Icons.svg(net.icon, 30) + "<div><b>" + esc(net.text) + "</b></div></div>";
+    }
+    if (net.others.length) {
+      body += '<div class="card">' + net.others.map((o) => linkRows(o, "Also connected: " + (kindLabel[o.kind] || "Adapter"))).join("") + "</div>";
+    }
+    if (net.vpn) body += '<div class="card"><div class="kv"><span>VPN</span><b>' + esc(net.vpn.name) + "</b></div></div>";
+    const wifiAvailable = state.system.wifi.available;
+    panel.innerHTML =
+      '<div class="head"><span class="title">Network</span></div>' +
+      body +
+      (wifiAvailable ? '<button class="link" data-goto="wifi">Wi-Fi networks…</button>' : "") +
+      '<button class="link" data-page="network">Network settings…</button>';
+  }
+
   function renderWifi() {
     panel.classList.remove("menu");
     const s = state.system;
@@ -229,9 +264,11 @@
     holder.innerHTML = message ? '<div class="error">' + esc(message) + "</div>" : "";
   }
 
-  function patchTile(key, on, subtitle, disabled) {
+  function patchTile(key, on, subtitle, disabled, title) {
     const node = panel.querySelector('[data-tile="' + key + '"]');
     if (!node) return;
+    const heading = node.querySelector("b");
+    if (heading && title) heading.textContent = title;
     node.classList.toggle("on", !!on);
     node.classList.toggle("disabled", !!disabled);
     const small = node.querySelector("small");
@@ -323,7 +360,13 @@
     if (!s) return;
     if (state.view === "cc") {
       const wifiOn = effective("wifi", s.wifi.on);
-      patchTile("wifi", wifiOn, !s.wifi.available ? "Unavailable" : wifiOn ? s.wifi.ssid || "Not connected" : "Off", !s.wifi.available);
+      const net = s.network;
+      const wired = net && net.primary && net.primary.kind === "ethernet";
+      if (wired) {
+        patchTile("wifi", true, net.state === "no_internet" ? "Ethernet, no internet" : "Ethernet", false, "Network");
+      } else {
+        patchTile("wifi", wifiOn, !s.wifi.available ? "Unavailable" : wifiOn ? s.wifi.ssid || "Not connected" : "Off", !s.wifi.available, "Wi-Fi");
+      }
       const btOn = effective("bluetooth", s.bluetooth.on);
       patchTile("bluetooth", btOn, !s.bluetooth.available ? "Unavailable" : btOn ? "On" : "Off", !s.bluetooth.available);
       const air = effective("airplane", s.airplane);
@@ -351,6 +394,8 @@
       renderBluetooth();
     } else if (state.view === "battery") {
       renderBattery();
+    } else if (state.view === "network") {
+      renderNetwork();
     } else if (state.view === "volume") {
       const level = effective("volume", s.volume.level);
       const muted = s.volume.muted || level === 0;
@@ -368,6 +413,7 @@
     } else if (view === "bluetooth") renderBluetooth();
     else if (view === "battery") renderBattery();
     else if (view === "volume") renderVolume();
+    else if (view === "network") renderNetwork();
     else if (view === "calendar") renderCalendar();
     else renderMenu(menuItems(view));
     root.dataset.view = view;
@@ -436,6 +482,8 @@
     const target = event.target;
     const back = target.closest("[data-back]");
     if (back) return enter("cc");
+    const goto = target.closest("[data-goto]");
+    if (goto) return enter(goto.dataset.goto);
     const monthButton = target.closest("[data-month]");
     if (monthButton && state.month) {
       const step = Number(monthButton.dataset.month);

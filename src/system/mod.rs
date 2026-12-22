@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod brightness;
 pub mod focus;
+pub mod network;
 pub mod power;
 pub mod radios;
 pub mod registry;
@@ -69,6 +70,7 @@ pub struct SystemView {
     pub dark_theme: bool,
     pub dnd: bool,
     pub airplane: bool,
+    pub network: network::NetworkView,
     pub app: AppView,
     pub error: Option<String>,
 }
@@ -96,7 +98,7 @@ pub enum Action {
     Refresh,
 }
 
-const SETTINGS_PAGES: [(&str, &str); 13] = [
+const SETTINGS_PAGES: [(&str, &str); 14] = [
     ("datetime", "ms-settings:dateandtime"),
     ("wifi", "ms-settings:network-wifi"),
     ("bluetooth", "ms-settings:bluetooth"),
@@ -109,6 +111,7 @@ const SETTINGS_PAGES: [(&str, &str); 13] = [
     ("airplane", "ms-settings:network-airplanemode"),
     ("location", "ms-settings:privacy-location"),
     ("datetime", "ms-settings:dateandtime"),
+    ("network", "ms-settings:network-status"),
     ("home", "ms-settings:"),
 ];
 
@@ -209,6 +212,7 @@ fn read_view(own_pid: u32, previous_brightness: &BrightnessView, refresh_brightn
         dark_theme: theme::is_dark(),
         dnd: theme::notifications_muted(),
         airplane: airplane_from(&wifi_radio, &bluetooth_radio),
+        network: network::current(),
         app: match foreground {
             Some(f) => AppView { name: f.name, focused: true },
             None => AppView { name: String::new(), focused: false },

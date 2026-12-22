@@ -4,6 +4,14 @@
       '<path d="M2.5 9a14 14 0 0 1 19 0"/><path d="M5.6 12.4a9.6 9.6 0 0 1 12.8 0"/><path d="M8.8 15.8a5 5 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor"/>',
     "wifi-off":
       '<path d="M2.5 9a14 14 0 0 1 19 0" opacity=".45"/><path d="M5.6 12.4a9.6 9.6 0 0 1 12.8 0" opacity=".45"/><path d="M8.8 15.8a5 5 0 0 1 6.4 0" opacity=".45"/><path d="M4 3.5l16 17"/>',
+    ethernet:
+      '<rect x="4" y="5" width="16" height="10" rx="2.5"/><path d="M8.5 15v3.5M12 15v3.5M15.5 15v3.5M6.5 20.5h11"/><path d="M8.5 9v2M12 9v2M15.5 9v2"/>',
+    "ethernet-alert":
+      '<rect x="4" y="5" width="14" height="10" rx="2.5"/><path d="M8 15v3.5M11 15v3.5M14 15v3.5M6 20.5h10"/><path d="M21 4v4.5"/><circle cx="21" cy="11" r=".9" fill="currentColor"/>',
+    "wifi-alert":
+      '<path d="M2.5 9a14 14 0 0 1 16-2.2" /><path d="M5.6 12.4a9.6 9.6 0 0 1 10-1.8"/><path d="M8.8 15.8a5 5 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor"/><path d="M21 4v4.5"/><circle cx="21" cy="11" r=".9" fill="currentColor"/>',
+    "network-off":
+      '<rect x="4" y="5" width="16" height="10" rx="2.5" opacity=".45"/><path d="M8.5 15v3.5M12 15v3.5M15.5 15v3.5M6.5 20.5h11" opacity=".45"/><path d="M4 3.5l16 17"/>',
     bluetooth: '<path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/>',
     "bluetooth-off": '<path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9" opacity=".45"/><path d="M4 3.5l16 17"/>',
     volume:
