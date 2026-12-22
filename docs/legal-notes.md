@@ -17,6 +17,7 @@ Regra: nenhum ativo é copiado de produto de terceiros.
 | --- | --- | --- |
 | Ícones dos apps no dock | Extraídos em tempo de execução do próprio executável ou atalho do usuário. Nada é embutido no repositório. | Pertencem aos fabricantes; uso local pelo próprio usuário |
 | Ícone genérico de app (fallback) | SVG próprio, desenhado para o projeto | Apache-2.0 |
+| Identidade visual (logo, ícones de marca, SVG do README) | Desenho próprio, gerado por `scripts/assets/`; ver `branding/brand.md` | Apache-2.0 (nome e logo não licenciados como marca) |
 | Indicador de app aberto, prateleira, efeitos | CSS próprio | Apache-2.0 |
 | Fonte da interface | Pilha `Inter`, `Segoe UI Variable`, `Segoe UI`, `system-ui`. Nenhum arquivo de fonte é distribuído no MVP: usa Inter se o usuário já tiver instalada, senão a fonte do Windows. | Inter é SIL OFL 1.1; Segoe UI é do próprio Windows e não é redistribuída |
 | SF Pro, SF Symbols, ícones e cursores da Apple | **Não usados e proibidos no repositório** | Licença da Apple restringe uso a plataformas Apple |

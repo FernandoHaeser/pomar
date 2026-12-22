@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="290" viewBox="0 0 1200 290" role="img" aria-labelledby="t d">
+<title id="t">Roadmap do Pomar</title>
+<desc id="d">Timeline: MVP dock is done, v1 is next, then menu bar, launcher, window overview and window theme.</desc>
+<rect width="1200" height="290" rx="22" fill="#14211A"/>
+<rect x="0.5" y="0.5" width="1199" height="289" rx="21.5" fill="none" stroke="#2C4436"/>
+<path d="M110 118 H306" stroke="#B7DC5A" stroke-width="4" stroke-linecap="round"/>
+<path d="M306 118 H1090" stroke="#F2B35A" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 9"/>
+<circle cx="110" cy="118" r="16" fill="#B7DC5A"/><path d="M103 118 l5 5.5 l9 -10.5" stroke="#10241A" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="110" y="72" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#B7DC5A" text-anchor="middle" letter-spacing="1.2">PRONTO</text>
+<text x="110" y="168" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#EEF3EA" text-anchor="middle">MVP</text>
+<text x="110" y="188" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#B7DC5A" text-anchor="middle">Dock</text>
+<text x="110" y="212" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">blur, ampliação, indicador,</text>
+<text x="110" y="229" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">appbar, auto-ocultar</text><circle cx="306" cy="118" r="16" fill="none" stroke="#B7DC5A" stroke-width="2"><animate attributeName="r" values="16;24;16" dur="2.4s" repeatCount="indefinite"/><animate attributeName="stroke-opacity" values="0.9;0;0.9" dur="2.4s" repeatCount="indefinite"/></circle><circle cx="306" cy="118" r="16" fill="#14211A" stroke="#B7DC5A" stroke-width="3"/><circle cx="306" cy="118" r="6" fill="#B7DC5A"/>
+<text x="306" y="72" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#B7DC5A" text-anchor="middle" letter-spacing="1.2">PRÓXIMO</text>
+<text x="306" y="168" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#EEF3EA" text-anchor="middle">v1</text>
+<text x="306" y="188" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#B7DC5A" text-anchor="middle">Dock completo</text>
+<text x="306" y="212" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">arrastar para reordenar,</text>
+<text x="306" y="229" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">pilhas, vários monitores,</text>
+<text x="306" y="246" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">instalador</text><circle cx="502" cy="118" r="14" fill="#14211A" stroke="#F2B35A" stroke-width="2.4" stroke-dasharray="4 4"/>
+<text x="502" y="72" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#F2B35A" text-anchor="middle" letter-spacing="1.2">DEPOIS</text>
+<text x="502" y="168" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#EEF3EA" text-anchor="middle">Barra de menu</text>
+
+<text x="502" y="194" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">app em foco, relógio,</text>
+<text x="502" y="211" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">bateria e rede</text><circle cx="698" cy="118" r="14" fill="#14211A" stroke="#F2B35A" stroke-width="2.4" stroke-dasharray="4 4"/>
+<text x="698" y="72" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#F2B35A" text-anchor="middle" letter-spacing="1.2">DEPOIS</text>
+<text x="698" y="168" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#EEF3EA" text-anchor="middle">Launcher</text>
+
+<text x="698" y="194" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">atalho global,</text>
+<text x="698" y="211" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">apps, arquivos, contas</text><circle cx="894" cy="118" r="14" fill="#14211A" stroke="#F2B35A" stroke-width="2.4" stroke-dasharray="4 4"/>
+<text x="894" y="72" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#F2B35A" text-anchor="middle" letter-spacing="1.2">DEPOIS</text>
+<text x="894" y="168" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#EEF3EA" text-anchor="middle">Visão de janelas</text>
+
+<text x="894" y="194" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">grade com miniaturas</text>
+<text x="894" y="211" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">ao vivo (DWM)</text><circle cx="1090" cy="118" r="14" fill="#14211A" stroke="#F2B35A" stroke-width="2.4" stroke-dasharray="4 4"/>
+<text x="1090" y="72" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" fill="#F2B35A" text-anchor="middle" letter-spacing="1.2">DEPOIS</text>
+<text x="1090" y="168" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#EEF3EA" text-anchor="middle">Tema de janelas</text>
+
+<text x="1090" y="194" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">cantos redondos e Mica</text>
+<text x="1090" y="211" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A9B8AC" text-anchor="middle">em outros apps</text>
+<text x="40" y="36" font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#EEF3EA" text-anchor="start">Roadmap</text>
+</svg>
