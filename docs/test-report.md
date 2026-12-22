@@ -59,3 +59,25 @@ CPU medida pelo tempo de processador de `pomar.exe` e dos processos WebView2 do 
 - Taskbar no topo ou à direita, reinício do `explorer.exe`, sessão com vários usuários, bloqueio de tela, vídeo em tela cheia por cima do vidro.
 - Wallpaper do sistema real: as capturas usam wallpapers de teste atrás do Pomar.
 - A lista de redes Wi-Fi mostra nomes de redes vizinhas; as capturas do README não incluem essa tela.
+
+## Rodada 2 (barra de tarefas, bandeja, ajustes, instalador)
+
+Capturas: `docs/img/round2-scene-dune.png` (dock e barra), `docs/img/round2-dock.png` (recorte do dock) e `docs/img/round2-settings.png` (janela de Configurações). A imagem de referência de terceiros foi só olhada e não está no repositório.
+
+### Automatizados
+
+- `cargo test --workspace`: 59 testes do app e 19 do instalador passam. `cargo fmt --check` e `cargo clippy --workspace --all-targets -- -D warnings` sem avisos.
+
+### Medido de verdade
+
+- Barra de tarefas: sem botão do Pomar (`scripts/list-windows.ps1`, `appwindow=False`). Com o Pomar aberto a bandeja do Windows some; encerrar só o processo principal faz o vigia restaurar em até 3 s; `taskkill /im pomar.exe` (mata o vigia também) deixa o estado preso e `pomar.exe --restore-taskbar` restaura. `--taskbar-state` mostrou `tray_visible=true` ao fim de todos os testes.
+- Neste build (26300, barra à esquerda) `ABM_SETSTATE`, `StuckRects3` e `SPI_SETWORKAREA` não surtem efeito; o que funciona é ocultar as janelas `Shell_TrayWnd` e `Shell_SecondaryTrayWnd`. A faixa de 48 px que o Explorer reserva continua reservada.
+- Bandeja: menu e clique esquerdo (abre Configurações) por mensagens postadas à janela da bandeja. Configurações: posição à esquerda e auto-ocultar acionados com cliques reais e gravados no JSON. Alça do dock: arrasto real de 30 px mudou `icon_size` de 56 para 86 e gravou.
+- Instalador em pasta isolada (`scripts/installer-sandbox.ps1`, com `APPDATA`/`LOCALAPPDATA` redirecionados): `/S /D=... /DESKTOP` saiu com 0 e criou arquivos, atalhos, chave `Uninstall`, chave `Run` e config; `/uninstall /S` removeu tudo, inclusive com o Pomar aberto (processo encerrado, barra restaurada) e apagou a própria cópia temporária. Após as correções finais a repetição passou sem sobras em `%TEMP%`.
+
+### Não validado
+
+- Vários monitores, DPI diferente de 100 %, barra do Windows no topo ou à direita, e o caminho de auto-ocultar por `ABM_SETSTATE` (só funciona em builds em que a chamada tem efeito).
+- Reinício do `explorer.exe` com a barra oculta, e o `restore_if_stuck` na partida seguinte a uma falha real.
+- Telas do instalador além de boas-vindas e final (licença, opções com o seletor de pasta, progresso, confirmação de desinstalação) e o idioma pt-BR não foram revisados visualmente. Na primeira execução da interface o instalador avançou até o fim após um único clique roteirizado; a causa não foi identificada.
+- Assinatura de código: o instalador não é assinado, então o SmartScreen pode avisar.

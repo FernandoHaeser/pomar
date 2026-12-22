@@ -22,7 +22,7 @@ Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma
 
 É **gratuito e de código aberto** (Apache-2.0), escrito em Rust, e **não injeta nada no Explorer**: roda como um programa comum, em um processo só, usando apenas APIs públicas do Windows.
 
-> **Status: alpha.** O dock, a barra e a Central de Controle funcionam e são usáveis, mas há limitações conhecidas (veja [abaixo](#limitações-conhecidas)). Ainda não há instalador nem binários publicados.
+> **Status: alpha.** O dock, a barra e a Central de Controle funcionam e são usáveis, mas há limitações conhecidas (veja [abaixo](#limitações-conhecidas)). O instalador próprio chega nas Releases a partir da tag `v0.2.0`.
 
 <p align="center">
   <img alt="Pomar sobre um wallpaper claro: barra de menu de vidro no topo e dock embaixo" src="docs/img/scene-dune.png" width="90%">
@@ -72,7 +72,35 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 
 ## Instalação
 
-Ainda não há instalador nem binário publicado: por enquanto, compile do código. Leva poucos minutos.
+### Instalador (recomendado)
+
+Baixe `pomar-setup-<versão>.exe` na página de [Releases](../../releases) e execute. O instalador é do próprio Pomar (Rust + WebView2), com vidro e animações, em português ou inglês:
+
+1. Boas-vindas, licença Apache-2.0, pasta de instalação e opções (iniciar com o Windows, atalho na área de trabalho, ocultar a barra de tarefas do Windows).
+2. Progresso animado e, no final, "Abrir o Pomar".
+
+A instalação é **por usuário**, em `%LOCALAPPDATA%\Programs\Pomar`, **sem administrador**. Ela cria atalhos no menu Iniciar e registra o desinstalador em "Aplicativos instalados" (`HKCU`). Nada é escrito fora da pasta do usuário. Cada Release traz também `SHA256SUMS.txt` e um `.zip` portátil com o `pomar.exe`.
+
+Modo silencioso, para scripts:
+
+```powershell
+.\pomar-setup-0.2.0.exe /S
+.\pomar-setup-0.2.0.exe /S /D=D:\Apps\Pomar /DESKTOP /NOSTARTUP /KEEPTASKBAR /LAUNCH
+```
+
+| Opção | Efeito |
+| --- | --- |
+| `/S` | Sem janela |
+| `/D=<pasta>` | Pasta de instalação (caminho absoluto) |
+| `/DESKTOP` | Cria atalho na área de trabalho |
+| `/NOSTARTUP` | Não inicia com o Windows |
+| `/KEEPTASKBAR` | Não oculta a barra de tarefas do Windows |
+| `/LAUNCH` | Abre o Pomar ao terminar |
+| `/lang=pt` ou `/lang=en` | Idioma da janela |
+
+**Desinstalar:** "Aplicativos instalados" do Windows, ou `uninstall.exe` na pasta do app (`/S` para silencioso, `/REMOVESETTINGS` para apagar também `%APPDATA%\Pomar`). O desinstalador fecha o Pomar e devolve a barra de tarefas do Windows ao estado original. A pasta de instalação só perde os arquivos que o instalador criou.
+
+### Compilar do código
 
 **Requisitos:** Windows 11 com WebView2 Runtime (já vem no sistema), Rust estável 1.85+ com toolchain MSVC e Visual Studio Build Tools (C++).
 
@@ -82,6 +110,14 @@ cd pomar
 cargo build --release
 .\target\release\pomar.exe
 ```
+
+Para gerar o instalador e o zip: `scripts\build-installer.ps1` (saída em `dist\`).
+
+### Barra de tarefas, bandeja e ajustes
+
+O Pomar **não aparece na barra de tarefas**: só tem um ícone na bandeja, com Configurações, Mostrar/ocultar dock, Iniciar com o Windows, Abrir pasta de configuração e Sair. Por padrão ele **oculta a barra de tarefas do Windows** enquanto roda e a **restaura** ao sair, no menu Sair, em falha (um vigia em segundo plano) e no próximo início caso encontre um estado preso. Para restaurar à mão: `pomar.exe --restore-taskbar`. Para manter a barra do Windows: opção em Configurações, `"hide_windows_taskbar": false` ou `--keep-taskbar`. Com a barra oculta o ícone da bandeja fica fora de alcance; use o menu da pera na barra superior (Configurações do Pomar, Mostrar ou ocultar o dock, Sair).
+
+As **Configurações** (janela de vidro) ajustam ao vivo o tamanho do ícone, a ampliação, a posição do dock (embaixo, esquerda, direita), a distância da borda, o auto-ocultar, a altura e a transparência da barra superior, o desfoque e a refração. Tudo é gravado no `config.json`. No dock, a **linha separadora** funciona como alça: arraste para mudar o tamanho dos ícones e use o botão direito para auto-ocultar, ampliação e posição.
 
 Outras formas de rodar:
 
@@ -108,7 +144,8 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
     "icon_size": 48,
     "max_scale": 1.5,
     "magnify_radius": 130,
-    "bottom_margin": 8,
+    "margin": 10,
+    "position": "bottom",
     "reserve_work_area": true,
     "auto_hide": false
   },
@@ -120,7 +157,8 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
   },
   "bar": {
     "enabled": true,
-    "height": 30,
+    "height": 28,
+    "opacity": 0.55,
     "reserve_work_area": true,
     "auto_hide": false,
     "show_battery_percent": true
@@ -129,7 +167,8 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
   "apps": [
     { "name": "Notepad", "path": "%WINDIR%\\notepad.exe", "args": "" }
   ],
-  "show_running_unpinned": true
+  "show_running_unpinned": true,
+  "hide_windows_taskbar": true
 }
 ```
 
@@ -138,7 +177,8 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `dock.icon_size` | Tamanho do ícone em pixels (24 a 128) |
 | `dock.max_scale` | Fator máximo de ampliação (1.0 a 2.5; 1.0 desliga) |
 | `dock.magnify_radius` | Distância do cursor, em pixels, em que a ampliação age (40 a 400) |
-| `dock.bottom_margin` | Espaço entre o dock e a borda de baixo (até 200) |
+| `dock.margin` | Distância entre o dock e a borda da tela (até 200) |
+| `dock.position` | `bottom`, `left` ou `right` |
 | `dock.reserve_work_area` | Reserva a área de trabalho (appbar) para as janelas não ficarem atrás do dock |
 | `dock.auto_hide` | Esconde o dock quando o cursor sai |
 | `glass.quality` | `auto` (degrada sozinho se o quadro passar do orçamento), `high` (refração e dispersão), `balanced`, `simple` (só desfoque e tinta) ou `flat` (cor translúcida, sem captura) |
@@ -147,11 +187,13 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `glass.mode` | `auto` (claro ou escuro conforme o fundo), `light` ou `dark` |
 | `glass.frame_budget_ms` | Orçamento de sombreamento por quadro para o modo `auto` (padrão 12) |
 | `bar.enabled` | Liga ou desliga a barra superior (`--no-bar` na linha de comando também desliga) |
-| `bar.height` | Altura da barra em pixels (24 a 48) |
+| `bar.height` | Altura da barra em pixels (22 a 48) |
+| `bar.opacity` | Opacidade do véu da barra (0 a 1) |
 | `bar.reserve_work_area` / `bar.auto_hide` | Reserva a área no topo, ou esconde a barra até o cursor tocar a borda de cima |
 | `bar.show_battery_percent` | Mostra o percentual ao lado do ícone da bateria |
 | `pinned_folder` | Pasta de atalhos que viram itens fixados |
 | `apps` | Lista de apps fixados (`name`, `path`, `args`) |
+| `hide_windows_taskbar` | Oculta a barra de tarefas do Windows enquanto o Pomar roda |
 | `show_running_unpinned` | Mostra apps abertos que não estão fixados |
 
 Variáveis de ambiente como `%WINDIR%` e `%APPDATA%` são expandidas.

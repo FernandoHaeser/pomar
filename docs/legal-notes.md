@@ -70,3 +70,11 @@ O Pomar não coleta telemetria nem envia dados. A lista de redes Wi-Fi e de disp
 ## Ícones próprios dos apps padrão
 
 Os ícones de Calculadora, Terminal, Bloco de Notas, Configurações e Paint exibidos no dock (`assets/icons/*.svg`) são desenhos originais do projeto, licenciados em Apache-2.0 junto com o código. Eles substituem o ícone do executável só nesses apps; os demais continuam usando o ícone do próprio executável, que o Windows entrega via `IShellItemImageFactory`. Ícones quadrados sem canto transparente ganham máscara arredondada em tempo de execução.
+
+## Rodada 2: APIs, dados e instalador
+
+- APIs públicas e documentadas: `SHAppBarMessage`, `SystemParametersInfo`, `ShowWindow` em janelas do shell (`Shell_TrayWnd`), `Shell_NotifyIconW`, `DwmSetWindowAttribute` (acrílico e cantos) e `IShellLinkW`. Ocultar a janela da barra de tarefas não é um recurso documentado para isso, é um recurso do sistema de janelas; por isso o estado é sempre restaurado e há `--restore-taskbar`.
+- Registro: só `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Pomar` e `...\Uninstall\Pomar`, removidos na desinstalação. Nenhuma escrita em `HKLM`, nenhum serviço, nenhum driver.
+- O instalador não coleta nem envia dados; não há rede. Instalação por usuário, sem elevação. A licença Apache-2.0 é mostrada e embutida (`LICENSE.txt`).
+- Ícones de calculadora, terminal, bloco de notas, configurações e pintura são desenhos próprios (`assets/icons/*.svg`), sem relação com ícones da Microsoft ou da Apple.
+- A imagem de referência de terceiros usada para comparar o visual foi só olhada; não está no repositório e nenhum pixel dela foi copiado.

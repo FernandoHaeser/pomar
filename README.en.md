@@ -28,6 +28,12 @@ Pomar is a free, open source **app dock for Windows 11**: a glass shelf at the b
 
 Planned: drag to reorder, Store apps, multiple monitors, then a menu bar, a launcher, a window overview and a window theme. See [docs/roadmap.md](docs/roadmap.md) (Portuguese).
 
+## Install
+
+Download `pomar-setup-<version>.exe` from [Releases](../../releases) and run it. It is Pomar's own installer (Rust + WebView2), per-user (`%LOCALAPPDATA%\Programs\Pomar`), no admin rights. Silent mode: `pomar-setup.exe /S [/D=<dir>] [/DESKTOP] [/NOSTARTUP] [/KEEPTASKBAR] [/LAUNCH]`. Uninstall from Installed apps or `uninstall.exe /S`. A portable zip and `SHA256SUMS.txt` are attached to each release.
+
+Pomar has no taskbar button, only a tray icon. By default it hides the Windows taskbar while running and restores it on exit, on crash and at the next start (`pomar.exe --restore-taskbar` to do it by hand; `--keep-taskbar` or the Settings option to keep it).
+
 ## Build and run
 
 Requirements: Windows 11 (WebView2 Runtime is built in), stable Rust 1.85+ with the MSVC toolchain and Visual Studio Build Tools (C++).

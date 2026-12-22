@@ -36,7 +36,7 @@ Fora do MVP, de propósito: apps da Microsoft Store (UWP) como itens abertos cor
 7. Vários monitores e dock em outras bordas (esquerda, direita).
 8. Iniciar com o Windows (entrada em `HKCU\...\Run`, ligada por escolha do usuário).
 9. Sistema de temas por arquivo.
-10. Instalador (MSI ou `winget`), binário assinado.
+10. Instalador próprio feito (Rust + WebView2). Falta: binário assinado e pacote `winget`.
 
 ## Depois da v1
 

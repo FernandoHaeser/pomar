@@ -25,13 +25,7 @@ jobs:
           $expected = "v$($Matches[1])"
           if ($env:GITHUB_REF_NAME -ne $expected) { throw "tag $env:GITHUB_REF_NAME does not match Cargo.toml version $expected" }
       - name: Test
-        run: cargo test --locked
-      - name: Install Inno Setup
-        shell: pwsh
-        run: |
-          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup --no-progress -y
-          }
+        run: cargo test --workspace --locked
       - name: Build release, installer and zip
         shell: pwsh
         run: ./scripts/build-installer.ps1
