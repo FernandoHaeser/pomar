@@ -657,9 +657,7 @@ mod tests {
 
     #[test]
     fn helper_runs_only_with_launcher_and_takeover() {
-        let mut settings = LauncherSettings::default();
-        settings.enabled = true;
-        settings.take_over_win_key = true;
+        let mut settings = LauncherSettings { enabled: true, take_over_win_key: true, ..LauncherSettings::default() };
         assert!(helper_wanted(&settings));
         settings.take_over_win_key = false;
         assert!(!helper_wanted(&settings));
