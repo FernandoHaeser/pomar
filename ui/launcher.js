@@ -66,8 +66,18 @@
     send({ type: "query", seq: state.seq, text: input.value });
   });
 
+  let metaTap = false;
+
+  document.addEventListener("keyup", (event) => {
+    if (event.key === "Meta" && metaTap) {
+      metaTap = false;
+      send({ type: "close" });
+    }
+  });
+
   document.addEventListener("keydown", (event) => {
     const key = event.key;
+    metaTap = key === "Meta" && !event.repeat ? true : key === "Meta" && metaTap;
     if (key === "Escape") {
       event.preventDefault();
       send({ type: "close" });

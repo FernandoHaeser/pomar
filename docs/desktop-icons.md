@@ -1,0 +1,29 @@
+# Ícones da área de trabalho
+
+## O que acontecia
+
+Com o Pomar rodando, a barra superior (28 px) e o dock reservam área de trabalho. O Explorer recalcula a grade dos ícones a cada mudança da área de trabalho. Medido com `IFolderView2` (`pomar --dump-icons`), no PC do dono (1920x1080, ícones pequenos, alinhar à grade ligado, organizar automaticamente desligado):
+
+| Estado | Área de trabalho | Espaçamento (x, y) | Primeiro ícone |
+| --- | --- | --- | --- |
+| Sem o Pomar | 48,0 a 1920,1080 | 78 x 82 | 71, 2 (11 linhas por coluna) |
+| Pomar com a barra reservando | 48,28 a 1920,1080 | 78 x 85 | 71, 30 |
+
+Além do espaçamento maior, durante a transição o Explorer reorganiza os ícones: com a grade nova eles passam a caber em menos linhas e vários foram parar longe, em colunas à direita (x=1319 a 1553). Ao sair, as posições ficavam presas à grade de 85 px, sem voltar ao layout original. A causa é a grade, o tamanho do ícone e o DPI não mudam.
+
+## O que o Pomar faz agora
+
+- **Preservar layout dos ícones** (Configurações > Desktop, ligado por padrão): ao iniciar, o Pomar lê posição e nome de cada ícone por `IFolderView2` e grava em `%LOCALAPPDATA%\Pomar\desktop-icons.json` junto com a área de trabalho e o PID. Uma thread acompanha a área de trabalho, espera 700 ms de estabilidade e reaplica as posições salvas com `SelectAndPositionItems`.
+- **Ao sair** (menu, tray, launcher), depois de liberar a barra e restaurar a barra de tarefas do Windows, o Pomar espera a área de trabalho original voltar e reaplica o layout.
+- **Se o Pomar morrer**, o processo vigia (`--taskbar-watchdog`) restaura os ícones depois de restaurar a barra do Windows. Se nem o vigia rodar, o layout salvo é restaurado no próximo início, quando o dono do arquivo não existe mais.
+- **`pomar --restore-taskbar`** restaura barra e ícones.
+- **Reservar área do desktop** (Configurações > Desktop, ligado por padrão): desligado, a barra e o dock não reservam área. A área de trabalho não muda, a grade fica em 82 px e os ícones nem se mexem, mas janelas maximizadas passam por baixo da barra e do dock.
+- Desligar "Preservar layout" descarta o arquivo salvo e não reaplica nada. Ligar durante a execução vale a partir do próximo início, porque o layout original só é conhecido antes de reservar a área.
+
+## Medido
+
+- Com a preservação ligada: durante a execução 11 linhas por coluna, sem ícones espalhados (espaçamento 85 px, grade nova do Windows); ao sair pelo launcher, as 21 posições idênticas às de antes de iniciar.
+- Morte forçada do processo principal com a reserva ligada: o vigia devolveu a área de trabalho e as 21 posições, espaçamento de volta a 82 px.
+- Reserva desligada: área de trabalho e as 21 posições idênticas durante toda a execução.
+
+Não validado: vários monitores, DPI diferente de 100%, "organizar automaticamente" ligado, ordenação por nome.

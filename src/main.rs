@@ -49,6 +49,7 @@ use tao::window::Window;
 use windows::Win32::Foundation::HWND;
 use wry::{WebContext, WebView};
 
+const LAUNCHER_REOPEN_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 const REPO_URL: &str = "https://github.com/FernandoHaeser/pomar";
 
 fn cli_flag_value(name: &str) -> Option<String> {
@@ -114,6 +115,7 @@ struct App {
     engine: Engine,
     hotkeys: Hotkeys,
     launcher_dark: bool,
+    launcher_hidden_at: Option<std::time::Instant>,
     icons_enabled: Arc<std::sync::atomic::AtomicBool>,
     layout_length: f64,
     system_json: String,
@@ -217,6 +219,9 @@ impl App {
         if !self.config.launcher.enabled {
             return;
         }
+        if self.launcher_hidden_at.is_some_and(|at| at.elapsed() < LAUNCHER_REOPEN_DEBOUNCE) {
+            return;
+        }
         if self.popover.visible {
             self.popover.pending = None;
             self.close_popover();
@@ -229,13 +234,18 @@ impl App {
                 .webview
                 .evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(dark)));
             launcher.show(scale, &glass);
+            hotkey::note_launcher_visible(true);
         }
     }
 
     fn hide_launcher(&mut self) {
         let proxy = self.proxy.clone();
         if let Some(launcher) = self.launcher.as_mut() {
+            if launcher.visible {
+                self.launcher_hidden_at = Some(std::time::Instant::now());
+            }
             launcher.begin_hide(proxy);
+            hotkey::note_launcher_visible(false);
         }
     }
 
@@ -938,6 +948,7 @@ fn main() {
         engine,
         hotkeys,
         launcher_dark: true,
+        launcher_hidden_at: None,
         layout_length: 0.0,
         system_json: String::new(),
         foreground: None,

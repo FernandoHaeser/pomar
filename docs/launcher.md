@@ -86,3 +86,17 @@ A meta de menos de 50 ms de digitação até o resultado para aplicativos foi at
 - Vários monitores e escalas de DPI diferentes de 100%.
 - Desligar a tecla Windows nas Configurações com o Pomar em execução.
 - Ctrl+Esc, Win+S e Win+Q foram testados com `SendKeys` e `SendInput`. O encadeamento de acordes rápidos do script de teste às vezes não chega ao gancho, o que não ocorre com `SendKeys`; teclado físico não foi testado.
+
+## Segunda pressão da tecla Windows
+
+Reproduzido com `scripts/winkey-probe.ps1` (entrada real por `SendInput`, com a struct `INPUT` de 40 bytes em x64). Cenários: Win, Win com 400 ms de intervalo, Win, Win com 80 ms, Win segurado por 1,5 s, Win depois de Esc.
+
+- **Sintoma:** com o launcher aberto pela tecla Windows, a segunda pressão fechava o launcher mas abria o Menu Iniciar (janela "Search" do `SearchHost.exe` em primeiro plano). Com 80 ms de intervalo o launcher ainda ficava visível.
+- **Causa:** enquanto a janela do launcher está em primeiro plano, o gancho `WH_KEYBOARD_LL` não recebe as teclas injetadas (os batimentos da thread do gancho continuavam, então a thread não estava travada). Sem ver a segunda pressão, o Pomar não conseguia engolir o toque e o Windows abria o Iniciar. A causa exata dentro do Windows não foi isolada. Também não foi possível testar com teclado físico.
+- **Correção em três camadas:**
+  1. O estado do toque virou `WinTracker`, uma máquina de estados com testes unitários (toque simples, repetição automática, combinações, modificadores). O toque é engolido de verdade: o Pomar retém o KEYUP real, injeta uma tecla neutra e só então injeta o KEYUP da tecla Windows, tudo marcado com `dwExtraInfo` próprio e em outra thread, para o gancho nunca ficar preso.
+  2. A própria janela do launcher fecha ao receber Win solta sem outra tecla no meio (`ui/launcher.js`). Uma pressão de abrir logo depois de fechar (menos de 250 ms) é ignorada, para os dois caminhos não se anularem.
+  3. Se o Menu Iniciar abrir mesmo assim, um `SetWinEventHook` de primeiro plano reconhece o `SearchHost.exe` ou o `StartMenuExperienceHost.exe` enquanto o launcher está aberto (ou fechou há menos de 600 ms), só com a tomada da tecla Windows ligada, e fecha o menu com Esc.
+- **Resultado:** nos cenários Win,Win (400 ms), Win,Win (80 ms), Win segurado e Win depois de Esc, o launcher abre e fecha, o foco volta à janela anterior e nenhuma tecla fica presa. Nos dois cenários de segunda pressão o gancho estava cego e o Menu Iniciar foi fechado pela camada 3 (2 de 2).
+- **Custo do gancho:** média de 0,8 µs e máximo de 3,4 µs por evento em 400 eventos digitados (`--stats`), longe do limite de 300 ms em que o Windows desativa ganchos lentos.
+- **Combinações:** Win+X abre o menu de atalhos e Win+D mostra a área de trabalho sem abrir o launcher. Win+L e Win+número não foram acionados (travariam a sessão ou abririam apps); eles seguem o mesmo caminho de Win+X, em que qualquer tecla com a Win pressionada marca a combinação e deixa o evento passar, coberto por testes unitários.
