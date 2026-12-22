@@ -5,15 +5,17 @@ use std::sync::{Mutex, OnceLock, mpsc};
 use tao::event_loop::EventLoopProxy;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
-    SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput,
+    UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW,
@@ -112,8 +114,10 @@ static PROXY: OnceLock<Mutex<Option<EventLoopProxy<UserEvent>>>> = OnceLock::new
 static TRACKER: Mutex<WinTracker> = Mutex::new(WinTracker::new());
 static LAUNCHER_VISIBLE: AtomicBool = AtomicBool::new(false);
 static LAUNCHER_LAST_VISIBLE_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_MASK_MS: AtomicU64 = AtomicU64::new(0);
 static SWALLOWED_KEY: AtomicU32 = AtomicU32::new(0);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WinAction {
@@ -132,11 +136,13 @@ impl WinTracker {
         WinTracker { held: false, combo: false }
     }
 
-    pub fn win_down(&mut self) {
-        if !self.held {
-            self.held = true;
-            self.combo = false;
+    pub fn win_down(&mut self) -> bool {
+        if self.held {
+            return false;
         }
+        self.held = true;
+        self.combo = false;
+        true
     }
 
     pub fn win_up(&mut self, modifier_held: bool) -> WinAction {
@@ -170,6 +176,15 @@ fn now_ms() -> u64 {
 pub fn note_launcher_visible(visible: bool) {
     LAUNCHER_VISIBLE.store(visible, Ordering::Relaxed);
     LAUNCHER_LAST_VISIBLE_MS.store(now_ms(), Ordering::Relaxed);
+    if !HELPER_MODE.load(Ordering::Relaxed) {
+        send_to_helper(&format!("visible {}\n", visible as u8));
+    }
+}
+
+pub const MASK_INTERVAL_MS: u64 = 400;
+
+pub fn mask_due(now: u64, last: u64) -> bool {
+    now.saturating_sub(last) >= MASK_INTERVAL_MS
 }
 
 pub const START_GRACE_MS: u64 = 600;
@@ -207,7 +222,7 @@ unsafe extern "system" fn foreground_proc(
     }
     if image_of(pid).is_some_and(|image| is_start_host(&image)) {
         crate::log::write("start menu dismissed after launcher toggle");
-        send_escape();
+        inject(Injection::Escape);
     }
 }
 
@@ -224,19 +239,6 @@ fn image_of(pid: u32) -> Option<String> {
     }
 }
 
-fn send_escape() {
-    let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0x1B), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: OWN_INPUT_MARK },
-        },
-    };
-    let inputs = [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)];
-    unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
 pub struct Hotkeys;
 
 impl Hotkeys {
@@ -246,6 +248,7 @@ impl Hotkeys {
         let (ready, wait) = mpsc::channel();
         std::thread::spawn(move || run(ready));
         let _ = wait.recv();
+        sync_helper();
         Hotkeys
     }
 
@@ -261,10 +264,141 @@ impl Hotkeys {
                 let _ = PostThreadMessageW(thread, WM_REAPPLY, WPARAM(0), LPARAM(0));
             }
         }
+        sync_helper();
+    }
+}
+
+static HELPER_MODE: AtomicBool = AtomicBool::new(false);
+static HELPER_STDIN: Mutex<Option<std::process::ChildStdin>> = Mutex::new(None);
+static HELPER_CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
+static HELPER_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+const HELPER_FLAG: &str = "--key-helper";
+const HELPER_RESPAWN_MS: u64 = 400;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub fn helper_wanted(settings: &LauncherSettings) -> bool {
+    settings.enabled && settings.take_over_win_key
+}
+
+pub fn parse_helper_line(line: &str) -> Option<HelperMessage> {
+    match line.trim() {
+        "toggle" => Some(HelperMessage::Toggle),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelperMessage {
+    Toggle,
+}
+
+fn send_to_helper(line: &str) {
+    use std::io::Write;
+    if let Some(stdin) = HELPER_STDIN.lock().unwrap().as_mut() {
+        let _ = stdin.write_all(line.as_bytes());
+        let _ = stdin.flush();
+    }
+}
+
+fn sync_helper() {
+    let wanted = SETTINGS.lock().unwrap().as_ref().is_some_and(helper_wanted);
+    let running = HELPER_CHILD.lock().unwrap().is_some();
+    if wanted && !running {
+        spawn_helper();
+    } else if !wanted && running {
+        stop_helper();
+    }
+}
+
+fn stop_helper() {
+    HELPER_GENERATION.fetch_add(1, Ordering::SeqCst);
+    *HELPER_STDIN.lock().unwrap() = None;
+    if let Some(mut child) = HELPER_CHILD.lock().unwrap().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn spawn_helper() {
+    use std::io::{BufRead, BufReader};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let Ok(exe) = std::env::current_exe() else { return };
+    let spawned = Command::new(exe)
+        .arg(HELPER_FLAG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            crate::log::write(&format!("could not start keyboard helper: {e}"));
+            return;
+        }
+    };
+    let generation = HELPER_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let stdout = child.stdout.take();
+    *HELPER_STDIN.lock().unwrap() = child.stdin.take();
+    *HELPER_CHILD.lock().unwrap() = Some(child);
+    send_to_helper(&format!("visible {}\n", LAUNCHER_VISIBLE.load(Ordering::Relaxed) as u8));
+    crate::log::write("keyboard helper started");
+    std::thread::spawn(move || {
+        if let Some(stdout) = stdout {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if parse_helper_line(&line) == Some(HelperMessage::Toggle) {
+                    notify_toggle();
+                }
+            }
+        }
+        if HELPER_GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        crate::log::write("keyboard helper exited, restarting");
+        *HELPER_STDIN.lock().unwrap() = None;
+        if let Some(mut child) = HELPER_CHILD.lock().unwrap().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(HELPER_RESPAWN_MS));
+        if HELPER_GENERATION.load(Ordering::SeqCst) == generation {
+            sync_helper();
+        }
+    });
+}
+
+pub fn run_helper() {
+    use std::io::BufRead;
+    HELPER_MODE.store(true, Ordering::Relaxed);
+    let settings = LauncherSettings { enabled: true, take_over_win_key: true, ..LauncherSettings::default() };
+    *SETTINGS.lock().unwrap() = Some(settings);
+    std::thread::spawn(|| {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            if let Some(flag) = line.trim().strip_prefix("visible ") {
+                note_launcher_visible(flag == "1");
+            }
+        }
+        std::process::exit(0);
+    });
+    let (ready, wait) = mpsc::channel();
+    std::thread::spawn(move || run_hook(ready));
+    let _ = wait.recv();
+    loop {
+        std::thread::park();
     }
 }
 
 fn notify_toggle() {
+    if HELPER_MODE.load(Ordering::Relaxed) {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(b"toggle\n");
+        let _ = out.flush();
+        return;
+    }
     if let Some(slot) = PROXY.get()
         && let Some(proxy) = slot.lock().unwrap().as_ref()
     {
@@ -287,20 +421,36 @@ fn run(ready: mpsc::Sender<()>) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
-        let mut hook: Option<HHOOK> = None;
         let mut registered = false;
-        apply(&mut hook, &mut registered);
+        apply_hotkey(&mut registered);
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             match msg.message {
                 WM_HOTKEY => notify_toggle(),
-                WM_REAPPLY => apply(&mut hook, &mut registered),
+                WM_REAPPLY => apply_hotkey(&mut registered),
                 _ => {}
             }
         }
     }
 }
 
-unsafe fn apply(hook: &mut Option<HHOOK>, registered: &mut bool) {
+fn run_hook(ready: mpsc::Sender<()>) {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        let mut msg = MSG::default();
+        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+        HOOK_THREAD_ID.store(GetCurrentThreadId(), Ordering::Relaxed);
+        let _ = ready.send(());
+        let mut hook: Option<HHOOK> = None;
+        apply_hook(&mut hook);
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_REAPPLY {
+                apply_hook(&mut hook);
+            }
+        }
+    }
+}
+
+unsafe fn apply_hotkey(registered: &mut bool) {
     let settings = SETTINGS.lock().unwrap().clone().unwrap_or_default();
     unsafe {
         if *registered {
@@ -318,6 +468,12 @@ unsafe fn apply(hook: &mut Option<HHOOK>, registered: &mut bool) {
                 Err(e) => crate::log::write(&format!("could not register launcher hotkey {}: {e}", settings.hotkey)),
             }
         }
+    }
+}
+
+unsafe fn apply_hook(hook: &mut Option<HHOOK>) {
+    let settings = SETTINGS.lock().unwrap().clone().unwrap_or_default();
+    unsafe {
         let want_hook = settings.enabled && settings.take_over_win_key;
         if want_hook && hook.is_none() {
             TRACKER.lock().unwrap().reset();
@@ -336,33 +492,45 @@ fn modifier_held() -> bool {
     [VK_CONTROL, VK_MENU, VK_SHIFT].iter().any(|key| unsafe { GetAsyncKeyState(key.0 as i32) as u16 & 0x8000 != 0 })
 }
 
-static INJECTOR: OnceLock<mpsc::Sender<u32>> = OnceLock::new();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Injection {
+    Mask,
+    Escape,
+}
 
-fn inject_release(win_vk: u32) {
+static INJECTOR: OnceLock<mpsc::Sender<Injection>> = OnceLock::new();
+
+fn inject(command: Injection) {
     let sender = INJECTOR.get_or_init(|| {
-        let (sender, receiver) = mpsc::channel::<u32>();
+        let (sender, receiver) = mpsc::channel::<Injection>();
         std::thread::spawn(move || {
-            for vk in receiver {
-                send_suppressed_win_release(vk);
+            for command in receiver {
+                perform_injection(command);
             }
         });
         sender
     });
-    let _ = sender.send(win_vk);
+    let _ = sender.send(command);
 }
 
-fn send_suppressed_win_release(win_vk: u32) {
-    let key = |vk: u16, flags: KEYBD_EVENT_FLAGS| INPUT {
+fn own_key(vk: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: OWN_INPUT_MARK },
         },
-    };
-    let inputs = [
-        key(MASK_KEY, KEYBD_EVENT_FLAGS(0)),
-        key(MASK_KEY, KEYEVENTF_KEYUP),
-        key(win_vk as u16, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
-    ];
+    }
+}
+
+fn injection_inputs(command: Injection) -> Vec<INPUT> {
+    match command {
+        Injection::Mask => vec![own_key(MASK_KEY, KEYBD_EVENT_FLAGS(0)), own_key(MASK_KEY, KEYEVENTF_KEYUP)],
+        Injection::Escape => vec![own_key(0x1B, KEYBD_EVENT_FLAGS(0)), own_key(0x1B, KEYEVENTF_KEYUP)],
+    }
+}
+
+fn perform_injection(command: Injection) {
+    let inputs = injection_inputs(command);
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
@@ -417,13 +585,16 @@ unsafe fn handle_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             let is_win = info.vkCode == VK_LWIN.0 as u32 || info.vkCode == VK_RWIN.0 as u32;
             if is_win {
                 if down {
-                    TRACKER.lock().unwrap().win_down();
+                    let fresh = TRACKER.lock().unwrap().win_down();
+                    let now = now_ms();
+                    if fresh || mask_due(now, LAST_MASK_MS.load(Ordering::Relaxed)) {
+                        LAST_MASK_MS.store(now, Ordering::Relaxed);
+                        inject(Injection::Mask);
+                    }
                 } else if up {
                     let action = TRACKER.lock().unwrap().win_up(modifier_held());
                     if action == WinAction::SwallowTap {
-                        inject_release(info.vkCode);
                         notify_toggle();
-                        return LRESULT(1);
                     }
                 }
             } else if up && SWALLOWED_KEY.load(Ordering::Relaxed) == info.vkCode {
@@ -459,6 +630,42 @@ mod tests {
         assert!(is_start_host("C:\\Windows\\SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe"));
         assert!(is_start_host("C:/Windows/SystemApps/StartMenuExperienceHost.exe"));
         assert!(!is_start_host("C:\\Program Files\\Orca\\Orca.exe"));
+    }
+
+    #[test]
+    fn mask_is_rate_limited_for_auto_repeat() {
+        assert!(mask_due(1_000, 0));
+        assert!(!mask_due(1_030, 1_000));
+        assert!(mask_due(1_400, 1_000));
+    }
+
+    #[test]
+    fn injections_carry_the_own_mark() {
+        let mask = injection_inputs(Injection::Mask);
+        assert_eq!(mask.len(), 2);
+        assert_eq!(unsafe { mask[0].Anonymous.ki.wVk.0 }, MASK_KEY);
+        for input in injection_inputs(Injection::Escape).iter().chain(mask.iter()) {
+            assert_eq!(unsafe { input.Anonymous.ki.dwExtraInfo }, OWN_INPUT_MARK);
+        }
+    }
+
+    #[test]
+    fn helper_lines_are_parsed() {
+        assert_eq!(parse_helper_line("toggle\n"), Some(HelperMessage::Toggle));
+        assert_eq!(parse_helper_line("noise"), None);
+    }
+
+    #[test]
+    fn helper_runs_only_with_launcher_and_takeover() {
+        let mut settings = LauncherSettings::default();
+        settings.enabled = true;
+        settings.take_over_win_key = true;
+        assert!(helper_wanted(&settings));
+        settings.take_over_win_key = false;
+        assert!(!helper_wanted(&settings));
+        settings.take_over_win_key = true;
+        settings.enabled = false;
+        assert!(!helper_wanted(&settings));
     }
 
     #[test]

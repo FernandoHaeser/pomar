@@ -796,6 +796,10 @@ impl App {
 }
 
 fn main() {
+    if cli_has("--key-helper") {
+        hotkey::run_helper();
+        return;
+    }
     if cli_has("--capture-probe") {
         let seconds = cli_flag_value("--seconds").and_then(|v| v.parse().ok()).unwrap_or(2.0);
         match capture_probe::run(seconds) {
