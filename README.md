@@ -27,7 +27,7 @@ Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma
 <p align="center">
   <img alt="Pomar sobre um wallpaper claro: barra de menu de vidro no topo e dock embaixo" src="docs/img/scene-dune.png" width="90%">
   <br>
-  <sub>Capturas reais do app no Windows 11, sobre wallpapers de teste desenhados para o projeto.</sub>
+  <sub>Capturas reais do app no Windows 11. O Pomar não troca o seu papel de parede: os fundos aqui são imagens de teste, usadas só para as capturas.</sub>
 </p>
 
 <p align="center">
@@ -90,9 +90,13 @@ Outras formas de rodar:
 cargo test
 ```
 
-Na primeira execução é criado `%APPDATA%\Pomar\config.json` com apps padrão. Atalhos colocados em `%APPDATA%\Pomar\Pinned` entram no dock em ordem alfabética. Logs em `%LOCALAPPDATA%\Pomar\pomar.log`. Para sair: clique direito no dock, "Quit Pomar".
+Na primeira execução é criado `%APPDATA%\Pomar\config.json` com apps padrão. Atalhos colocados em `%APPDATA%\Pomar\Pinned` entram no dock em ordem alfabética. Logs em `%LOCALAPPDATA%\Pomar\pomar.log`. Para sair: menu da pera na barra superior, "Quit Pomar", ou clique direito no dock.
 
-Com `reserve_work_area` ligado, o dock fica acima da barra de tarefas do Windows. Para trocar a barra pelo dock, ative "Ocultar automaticamente a barra de tarefas" nas configurações do Windows.
+**O que o Pomar não substitui:** nada. Ele roda por cima do Windows: a barra de tarefas, o Explorer, o menu Iniciar, o papel de parede e os ícones da área de trabalho continuam como estão. O vidro usa o seu próprio papel de parede e as suas janelas como fundo; os wallpapers das capturas acima existem só para as imagens do README.
+
+**O que ele acrescenta:** o dock embaixo e a barra de menu no topo, que reservam espaço na área de trabalho (as janelas maximizadas não ficam atrás deles). Para ficar com o visual de um Mac, ative "Ocultar automaticamente a barra de tarefas" nas configurações do Windows. Para ficar só com o dock, use `"bar": { "enabled": false }` no `config.json` ou `--no-bar`. Se a barra de tarefas estiver na lateral, a barra superior começa depois dela.
+
+**Para desfazer:** feche o Pomar e reative a barra de tarefas se a tiver ocultado. Ele não grava nada no sistema além do próprio `config.json`, do log, do cache do WebView2 em `%LOCALAPPDATA%\Pomar` e, durante o modo avião, de `airplane.json`. As ações da Central de Controle (Wi-Fi, Bluetooth, tema, volume, brilho, notificações) alteram o estado do Windows e permanecem depois que o Pomar fecha.
 
 ## Configuração
 
