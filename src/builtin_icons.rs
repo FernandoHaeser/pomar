@@ -1,10 +1,11 @@
 use base64::Engine;
 
-const ICONS: [(&[&str], &str); 5] = [
+const ICONS: [(&[&str], &str); 6] = [
     (&["calc", "calculator", "calculatorapp"], include_str!("../assets/icons/calculator.svg")),
     (&["cmd", "wt", "windowsterminal", "powershell", "pwsh"], include_str!("../assets/icons/terminal.svg")),
     (&["notepad"], include_str!("../assets/icons/notepad.svg")),
     (&["systemsettings", "ms-settings"], include_str!("../assets/icons/settings.svg")),
+    (&["pomar:settings"], include_str!("../assets/icons/pomar.svg")),
     (&["mspaint", "paint"], include_str!("../assets/icons/paint.svg")),
 ];
 
@@ -31,6 +32,11 @@ mod tests {
         assert!(builtin_icon("C:\\WINDOWS\\System32\\CMD.EXE").is_some());
         assert!(builtin_icon("%WINDIR%\\notepad.exe").is_some());
         assert!(builtin_icon("C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe").is_some());
+    }
+
+    #[test]
+    fn pomar_item_uses_the_brand_symbol() {
+        assert!(builtin_icon("pomar:settings").is_some());
     }
 
     #[test]

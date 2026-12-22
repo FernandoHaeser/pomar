@@ -450,6 +450,10 @@ impl App {
                 let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
                 let target = id.and_then(|id| self.shared.targets.lock().unwrap().get(&id).cloned());
                 if let Some(target) = target {
+                    if apps::is_pomar_item(&target.launch_path) {
+                        let _ = self.proxy.send_event(UserEvent::Tray(TrayAction::Settings));
+                        return;
+                    }
                     match target.hwnd {
                         Some(hwnd) if launch::window_alive(hwnd) => launch::activate(hwnd),
                         _ => launch::open(&target.launch_path, target.args.as_deref()),
@@ -498,6 +502,10 @@ impl App {
                 match menu::show(self.menu_owner, target.is_some()) {
                     Some(menu::MenuAction::Open) => {
                         if let Some(target) = target {
+                            if apps::is_pomar_item(&target.launch_path) {
+                                let _ = self.proxy.send_event(UserEvent::Tray(TrayAction::Settings));
+                                return;
+                            }
                             launch::open(&target.launch_path, target.args.as_deref());
                         }
                     }

@@ -180,6 +180,7 @@ pub struct Config {
     pub pinned_folder: Option<String>,
     pub apps: Vec<AppEntry>,
     pub show_running_unpinned: bool,
+    pub show_pomar_item: bool,
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
 }
@@ -209,6 +210,7 @@ impl Default for Config {
                 entry("Terminal", "%WINDIR%\\System32\\cmd.exe"),
             ],
             show_running_unpinned: true,
+            show_pomar_item: true,
             schema_version: SCHEMA_VERSION,
         }
     }
@@ -280,6 +282,7 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("desktop".into(), serde_json::to_value(&config.desktop).expect("desktop serializes"));
     object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
     object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
+    object.insert("show_pomar_item".into(), config.show_pomar_item.into());
     object.insert("schema_version".into(), config.schema_version.into());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -322,6 +325,7 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
         "launcher.remember_history" => flag.map(|v| config.launcher.remember_history = v).is_some(),
         "hide_windows_taskbar" => flag.map(|v| config.hide_windows_taskbar = v).is_some(),
         "show_running_unpinned" => flag.map(|v| config.show_running_unpinned = v).is_some(),
+        "show_pomar_item" => flag.map(|v| config.show_pomar_item = v).is_some(),
         _ => return false,
     }
     .then(|| {

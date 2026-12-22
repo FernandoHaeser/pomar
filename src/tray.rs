@@ -58,9 +58,18 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     };
     unsafe {
         let module = GetModuleHandleW(None).unwrap_or_default();
-        if let Ok(handle) =
-            LoadImageW(Some(module.into()), PCWSTR(std::ptr::dangling::<u16>()), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR)
-        {
+        let small = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON,
+        )
+        .max(16);
+        if let Ok(handle) = LoadImageW(
+            Some(module.into()),
+            PCWSTR(std::ptr::dangling::<u16>()),
+            IMAGE_ICON,
+            small,
+            small,
+            LR_DEFAULTCOLOR,
+        ) {
             data.hIcon = HICON(handle.0);
         }
     }

@@ -14,6 +14,12 @@ pub struct PinnedApp {
     pub exe_key: String,
 }
 
+pub const POMAR_ITEM: &str = "pomar:settings";
+
+pub fn is_pomar_item(path: &str) -> bool {
+    path == POMAR_ITEM
+}
+
 pub fn normalize(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
 }
@@ -40,7 +46,7 @@ pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
 
     for entry in &config.apps {
         let path = expand_env(&entry.path);
-        if !Path::new(&path).exists() {
+        if !is_pomar_item(&path) && !Path::new(&path).exists() {
             crate::log::write(&format!("skip missing app: {path}"));
             continue;
         }
@@ -53,6 +59,12 @@ pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
                 launch_path: path,
                 args: entry.args.clone().filter(|a| !a.is_empty()),
             },
+        );
+    }
+    if config.show_pomar_item {
+        push_unique(
+            &mut pinned,
+            PinnedApp { name: "Pomar".into(), exe_key: POMAR_ITEM.into(), launch_path: POMAR_ITEM.into(), args: None },
         );
     }
     pinned
