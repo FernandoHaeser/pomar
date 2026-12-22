@@ -54,3 +54,15 @@ pub fn reveal(path: &str) {
         .unwrap_or_else(|| std::path::PathBuf::from("explorer.exe"));
     let _ = std::process::Command::new(explorer).arg(format!("/select,{path}")).spawn();
 }
+
+pub fn open_directory(path: &str) {
+    if !std::path::Path::new(path).is_dir() {
+        return;
+    }
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| std::path::PathBuf::from("explorer.exe"));
+    let mut target = path.trim_end_matches('\\').to_string();
+    target.push('\\');
+    let _ = std::process::Command::new(explorer).arg(target).spawn();
+}

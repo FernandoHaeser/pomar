@@ -289,6 +289,7 @@ impl App {
                 }
                 match entry.act {
                     Act::Open(path) => launch::open(&path, None),
+                    Act::Folder(path) => launch::open_directory(&path),
                     Act::Url(url) => launch::open(&url, None),
                     Act::Command(command) => self.run_command(command, target, control_flow),
                     Act::Copy => {}

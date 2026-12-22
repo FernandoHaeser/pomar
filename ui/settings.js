@@ -55,7 +55,7 @@
       rows: [
         { kind: "switch", key: "launcher.enabled", label: "Enable search", hint: "Opens with the shortcut below or the magnifier in the menu bar" },
         { kind: "segmented", key: "launcher.hotkey", label: "Shortcut", options: [["alt+space", "Alt Space"], ["ctrl+space", "Ctrl Space"], ["ctrl+alt+space", "Ctrl Alt Space"]] },
-        { kind: "switch", key: "launcher.take_over_win_key", label: "Use the Windows key", hint: "A tap of the Windows key opens search instead of Start. Win+X and other combinations still work" },
+        { kind: "switch", key: "launcher.take_over_win_key", label: "Use the Windows key", hint: "A tap of the Windows key, Win+S, Win+Q and Ctrl+Esc open search instead of Start. Win+X and other combinations still work" },
         { kind: "switch", key: "launcher.search_files", label: "Search files and folders" },
         { kind: "switch", key: "launcher.remember_history", label: "Remember recent items" },
       ],

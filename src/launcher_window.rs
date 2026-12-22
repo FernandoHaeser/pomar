@@ -4,18 +4,23 @@ use crate::placement;
 use crate::state::{Surface, UserEvent};
 use crate::{launch, ui};
 use std::ffi::c_void;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SW_HIDE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+};
 use wry::{WebContext, WebView};
 
 pub const LAUNCHER_PAD: f64 = 30.0;
 pub const LAUNCHER_RADIUS: f64 = 26.0;
 pub const LAUNCHER_WIDTH: f64 = 680.0;
 pub const LAUNCHER_MIN_HEIGHT: f64 = 76.0;
+const GLASS_LEAD_MS: u64 = 30;
 pub const FADE_MS: u64 = 130;
 const BLUR_GRACE: Duration = Duration::from_millis(250);
 
@@ -31,6 +36,8 @@ pub struct LauncherWindow {
     left: i32,
     width: i32,
     scale: f64,
+    face_height: i32,
+    face_seq: Arc<AtomicU32>,
 }
 
 pub fn launcher_origin(
@@ -74,6 +81,8 @@ impl LauncherWindow {
             left: 0,
             width: 0,
             scale: 1.0,
+            face_height: 0,
+            face_seq: Arc::new(AtomicU32::new(0)),
         })
     }
 
@@ -81,23 +90,32 @@ impl LauncherWindow {
         let height = (height_css * self.scale).round() as i32;
         unsafe {
             let face = HWND(self.window.hwnd() as *mut c_void);
-            let flags = if activate {
-                SWP_SHOWWINDOW
+            let flags = if activate { SWP_SHOWWINDOW } else { SWP_SHOWWINDOW | SWP_NOACTIVATE };
+            let sequence = self.face_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            let growing = !activate && height > self.face_height;
+            self.face_height = height;
+            if growing {
+                let shared = self.face_seq.clone();
+                let handle = face.0 as isize;
+                let (left, top, width) = (self.left, self.top, self.width);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(GLASS_LEAD_MS));
+                    if shared.load(Ordering::SeqCst) == sequence {
+                        let face = HWND(handle as *mut c_void);
+                        let _ = SetWindowPos(face, Some(HWND_TOPMOST), left, top, width, height, flags);
+                    }
+                });
             } else {
-                SWP_SHOWWINDOW | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
-            };
-            let _ = SetWindowPos(face, Some(HWND_TOPMOST), self.left, self.top, self.width, height, flags);
-            let _ = SetWindowPos(
-                self.glass.handle(),
-                Some(face),
-                self.left - self.pad,
-                self.top - self.pad,
-                self.width + self.pad * 2,
-                height + self.pad * 2,
-                windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+                let _ = SetWindowPos(face, Some(HWND_TOPMOST), self.left, self.top, self.width, height, flags);
+            }
+            let _ = SetWindowPos(self.glass.handle(), Some(face), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        self.glass.nudge();
+        self.glass.set_target(RECT {
+            left: self.left - self.pad,
+            top: self.top - self.pad,
+            right: self.left + self.width + self.pad,
+            bottom: self.top + height + self.pad,
+        });
     }
 
     pub fn show(&mut self, scale: f64, glass_settings: &GlassSettings) {
@@ -126,6 +144,7 @@ impl LauncherWindow {
         self.generation = self.generation.wrapping_add(1);
         self.visible = true;
         self.shown_at = Instant::now();
+        self.glass.begin_reveal();
         self.place(LAUNCHER_MIN_HEIGHT, true);
         launch::activate(self.window.hwnd());
         let _ = self.webview.focus();

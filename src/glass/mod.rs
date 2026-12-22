@@ -16,9 +16,10 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowRect, IsWindowVisible, RegisterClassW,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetWindowDisplayAffinity, ULW_ALPHA,
-    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowDisplayAffinity, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -95,6 +96,17 @@ struct Control {
     stop: AtomicBool,
     boost_until_ms: AtomicU32,
     opacity: AtomicU32,
+    target: Mutex<Option<RECT>>,
+    reveal: AtomicBool,
+    waker: Mutex<Option<std::thread::Thread>>,
+}
+
+impl Control {
+    fn wake(&self) {
+        if let Some(thread) = self.waker.lock().unwrap().as_ref() {
+            thread.unpark();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,10 +179,14 @@ impl GlassWindow {
             stop: AtomicBool::new(false),
             boost_until_ms: AtomicU32::new(0),
             opacity: AtomicU32::new(255),
+            target: Mutex::new(None),
+            reveal: AtomicBool::new(false),
+            waker: Mutex::new(None),
         });
         let handle = hwnd.0 as isize;
         let thread_control = control.clone();
-        std::thread::spawn(move || run(name, handle, thread_control, Box::new(on_mode)));
+        let worker = std::thread::spawn(move || run(name, handle, thread_control, Box::new(on_mode)));
+        *control.waker.lock().unwrap() = Some(worker.thread().clone());
         Ok(GlassWindow { hwnd: handle, control })
     }
 
@@ -198,17 +214,32 @@ impl GlassWindow {
         self.control.opacity.store(opacity as u32, Ordering::Relaxed);
         self.control.boost_until_ms.store(now_ms() + 300, Ordering::Relaxed);
         self.control.boost_until_ms.store(now_ms() + 400, Ordering::Relaxed);
+        self.control.wake();
+    }
+
+    pub fn set_target(&self, rect: RECT) {
+        *self.control.target.lock().unwrap() = Some(rect);
+        self.control.generation.fetch_add(1, Ordering::Relaxed);
+        self.control.boost_until_ms.store(now_ms() + 500, Ordering::Relaxed);
+        self.control.wake();
+    }
+
+    pub fn begin_reveal(&self) {
+        self.control.reveal.store(true, Ordering::Relaxed);
+        self.control.wake();
     }
 
     pub fn nudge(&self) {
         self.control.generation.fetch_add(1, Ordering::Relaxed);
         self.control.boost_until_ms.store(now_ms() + 500, Ordering::Relaxed);
+        self.control.wake();
     }
 }
 
 impl Drop for GlassWindow {
     fn drop(&mut self) {
         self.control.stop.store(true, Ordering::Relaxed);
+        self.control.wake();
         unsafe {
             let _ = DestroyWindow(self.handle());
         }
@@ -335,13 +366,15 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     while !control.stop.load(Ordering::Relaxed) {
         let boosted = now_ms() < control.boost_until_ms.load(Ordering::Relaxed);
         let interval = if boosted { 16 } else { 330 };
-        std::thread::sleep(Duration::from_millis(interval));
+        std::thread::park_timeout(Duration::from_millis(interval));
         let tick_elapsed = last_tick.elapsed();
         last_tick = Instant::now();
-        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        let revealing = control.reveal.load(Ordering::Relaxed);
+        if !revealing && !unsafe { IsWindowVisible(hwnd) }.as_bool() {
             continue;
         }
-        let Some(rect) = window_rect(hwnd) else { continue };
+        let target = *control.target.lock().unwrap();
+        let Some(rect) = target.or_else(|| window_rect(hwnd)) else { continue };
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         if width < 8 || height < 8 || width > 8192 || height > 4096 {
@@ -430,6 +463,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             && !rect_changed
             && generation == last_generation
             && !fading
+            && !revealing
             && last_opacity_sent == shown_opacity as i32
         {
             continue;
@@ -503,6 +537,18 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
                 Some(&blend),
                 ULW_ALPHA,
             );
+            if revealing {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                control.reveal.store(false, Ordering::Relaxed);
+            }
         }
 
         let elapsed = started.elapsed();

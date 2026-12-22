@@ -57,6 +57,13 @@ pub fn cached_icon_keyed(cache: &IconCache, key: &str, source: &str) -> Option<S
     icon
 }
 
+pub fn is_shortcut_file(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .is_some_and(|ext| ["lnk", "url", "appref-ms"].contains(&ext.as_str()))
+}
+
 pub fn file_icon_key(path: &str, dir: bool) -> String {
     if dir {
         return "<folder>".into();
@@ -280,6 +287,13 @@ pub fn parent_folder(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_files_are_detected_by_extension() {
+        assert!(is_shortcut_file("C:\\a\\b.LNK"));
+        assert!(is_shortcut_file("C:\\a\\b.url"));
+        assert!(!is_shortcut_file("C:\\a\\b.pdf"));
+    }
 
     #[test]
     fn store_json_array_and_single_object_are_parsed() {

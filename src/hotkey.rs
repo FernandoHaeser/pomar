@@ -104,6 +104,7 @@ static SETTINGS: Mutex<Option<LauncherSettings>> = Mutex::new(None);
 static PROXY: OnceLock<Mutex<Option<EventLoopProxy<UserEvent>>>> = OnceLock::new();
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static COMBO: AtomicBool = AtomicBool::new(false);
+static SWALLOWED_KEY: AtomicU32 = AtomicU32::new(0);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 
 pub struct Hotkeys;
@@ -215,6 +216,22 @@ fn send_mask_key() {
     }
 }
 
+fn key_held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(key.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+fn is_search_chord(vk: u32) -> bool {
+    let win = WIN_DOWN.load(Ordering::Relaxed);
+    let ctrl = key_held(VK_CONTROL);
+    let alt = key_held(VK_MENU);
+    let shift = key_held(VK_SHIFT);
+    match vk {
+        0x53 | 0x51 => win && !ctrl && !alt && !shift,
+        0x1B => ctrl && !win && !alt && !shift,
+        _ => false,
+    }
+}
+
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -236,6 +253,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                     send_mask_key();
                     notify_toggle();
                 }
+            } else if up && SWALLOWED_KEY.load(Ordering::Relaxed) == info.vkCode {
+                SWALLOWED_KEY.store(0, Ordering::Relaxed);
+                return LRESULT(1);
+            } else if down && is_search_chord(info.vkCode) {
+                COMBO.store(true, Ordering::Relaxed);
+                SWALLOWED_KEY.store(info.vkCode, Ordering::Relaxed);
+                notify_toggle();
+                return LRESULT(1);
             } else if down && WIN_DOWN.load(Ordering::Relaxed) {
                 COMBO.store(true, Ordering::Relaxed);
             }

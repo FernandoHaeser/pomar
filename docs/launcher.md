@@ -8,7 +8,7 @@ Tudo roda localmente. Nenhum texto digitado é enviado a servidor algum. A linha
 
 | Ação | Atalho |
 | --- | --- |
-| Abrir ou fechar | Alt+Espaço (configurável), ou tecla Windows sozinha |
+| Abrir ou fechar | Alt+Espaço (configurável), tecla Windows sozinha, Win+S, Win+Q ou Ctrl+Esc |
 | Navegar | Seta para cima e para baixo, ou Tab |
 | Abrir o item | Enter |
 | Abrir a pasta do item | Ctrl+Enter |
@@ -42,9 +42,13 @@ Um processo PowerShell oculto e persistente (`%LOCALAPPDATA%\Pomar\winsearch.ps1
 
 ### Tecla Windows
 
-Com a opção ligada, um gancho `WH_KEYBOARD_LL` observa a tecla Windows. Se ela for solta sem que outra tecla tenha sido apertada durante o toque, o Pomar injeta uma tecla neutra (VK `0xE8`, marcada com `dwExtraInfo` próprio) para o Windows não abrir o menu Iniciar e então abre o launcher. Qualquer combinação (Win+X, Win+E, Win+D e as demais) passa intacta. Eventos com a marca do Pomar são ignorados. A opção é desligável em Configurações, na seção "Pesquisa".
+Com a opção ligada, um gancho `WH_KEYBOARD_LL` observa a tecla Windows. Se ela for solta sem que outra tecla tenha sido apertada durante o toque, o Pomar injeta uma tecla neutra (VK `0xE8`, marcada com `dwExtraInfo` próprio) para o Windows não abrir o menu Iniciar e então abre o launcher. Win+S, Win+Q e Ctrl+Esc, que abririam a pesquisa e o menu Iniciar do Windows, são interceptados no mesmo gancho (a tecla é engolida e o launcher alterna). Qualquer outra combinação (Win+X, Win+E, Win+D e as demais) passa intacta. Eventos com a marca do Pomar são ignorados. A opção é desligável em Configurações, na seção "Pesquisa".
 
 Limites conhecidos: o gancho não vê teclas enviadas a janelas elevadas por outro nível de integridade em alguns casos, e outro programa com gancho de teclado pode interferir na ordem dos eventos.
+
+### Vidro
+
+A thread de vidro é dona da geometria da janela de vidro do launcher: o retângulo alvo é aplicado junto com o bitmap em uma única chamada `UpdateLayeredWindow`, então posição, tamanho e conteúdo nunca ficam fora de sincronia. Ao abrir, a janela de vidro fica escondida até o primeiro quadro novo ficar pronto (acabou a imagem antiga por 2 a 3 quadros). A thread acorda na hora por `unpark` em vez de esperar o próximo ciclo. Ao crescer a lista, o vidro cresce primeiro e a janela com o conteúdo segue 30 ms depois, então o conteúdo nunca aparece sem vidro atrás.
 
 ## Privacidade
 
@@ -81,4 +85,4 @@ A meta de menos de 50 ms de digitação até o resultado para aplicativos foi at
 - Alternar tema pelo launcher.
 - Vários monitores e escalas de DPI diferentes de 100%.
 - Desligar a tecla Windows nas Configurações com o Pomar em execução.
-- O vidro mostra por 2 a 3 quadros uma imagem antiga ao abrir, e acompanha o redimensionamento com atraso de até algumas centenas de milissegundos ao digitar muito rápido.
+- Ctrl+Esc, Win+S e Win+Q foram testados com `SendKeys` e `SendInput`. O encadeamento de acordes rápidos do script de teste às vezes não chega ao gancho, o que não ocorre com `SendKeys`; teclado físico não foi testado.

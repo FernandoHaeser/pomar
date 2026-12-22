@@ -31,6 +31,7 @@ pub fn system32(relative: &str) -> PathBuf {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     Open(String),
+    Folder(String),
     Url(String),
     Command(Cmd),
     Copy,
@@ -321,10 +322,18 @@ impl Worker {
             subtitle: parent_folder(&file.path),
             kind: if file.dir { "folder" } else { "file" },
             label: if file.dir { Kind::Folder } else { Kind::File }.label().into(),
-            icon: index::cached_icon_keyed(&self.icons, &index::file_icon_key(&file.path, file.dir), &file.path),
+            icon: if index::is_shortcut_file(&file.path) {
+                None
+            } else {
+                index::cached_icon_keyed(&self.icons, &index::file_icon_key(&file.path, file.dir), &file.path)
+            },
             glyph: if file.dir { "folder" } else { "file" },
             copy: None,
-            entry: Entry { act: Act::Open(file.path.clone()), reveal: Some(file.path.clone()), remember: true },
+            entry: Entry {
+                act: if file.dir { Act::Folder(file.path.clone()) } else { Act::Open(file.path.clone()) },
+                reveal: Some(file.path.clone()),
+                remember: true,
+            },
         }
     }
 
