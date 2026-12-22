@@ -4,7 +4,7 @@
 
 <p align="center"><b>O dock livre para o Windows 11.</b></p>
 
-<p align="center">Apache-2.0 · Windows 11 · Rust · alpha</p>
+<p align="center">Apache-2.0 · Windows 11 · Rust · alpha · sem administrador · sem injeção de DLL</p>
 
 <p align="center">
   <a href="#o-que-é">O que é</a> ·
@@ -22,12 +22,18 @@ Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma
 
 É **gratuito e de código aberto** (Apache-2.0), escrito em Rust, e **não injeta nada no Explorer**: roda como um programa comum, em um processo só, usando apenas APIs públicas do Windows.
 
-> **Status: alpha.** O dock, a barra e a Central de Controle funcionam e são usáveis, mas há limitações conhecidas (veja [abaixo](#limitações-conhecidas)). O instalador próprio chega nas Releases a partir da tag `v0.2.0`.
+> **Status: alpha.** Dock, barra, Central de Controle, Configurações e instalador funcionam e são usáveis, mas há limitações conhecidas (veja [abaixo](#limitações-conhecidas)). Baixe o instalador na página de [Releases](../../releases).
 
 <p align="center">
   <img alt="Pomar sobre um wallpaper claro: barra de menu de vidro no topo e dock embaixo" src="docs/img/scene-dune.png" width="90%">
   <br>
   <sub>Capturas reais do app no Windows 11. O Pomar não troca o seu papel de parede: os fundos aqui são imagens de teste, usadas só para as capturas.</sub>
+</p>
+
+<p align="center">
+  <img alt="Janela de Configurações em vidro, com o dock embaixo" src="docs/img/round2-settings.png" width="90%">
+  <br>
+  <sub>Configurações em vidro: tudo muda ao vivo e é gravado no <code>config.json</code>.</sub>
 </p>
 
 <p align="center">
@@ -49,26 +55,38 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 
 ## Recursos
 
-**Já existe (MVP):**
+**Dock**
 
-- [x] Vidro líquido próprio: desfoque, refração nas bordas, saturação, realce especular, sombra e adaptação a fundo claro/escuro (`glass`, com qualidade `auto`, `high`, `balanced`, `simple` e `flat`)
-- [x] Dock sem borda, sempre acima, com cantos arredondados e animações com mola
-- [x] Barra de menu no topo (appbar): menu do Pomar, app em foco, menus Window, relógio e data, Wi-Fi, Bluetooth, bateria, volume e Central de Controle; auto-ocultar opcional
-- [x] Central de Controle: Wi-Fi (liga/desliga, redes, conectar a redes salvas), Bluetooth (liga/desliga, dispositivos pareados), modo avião, Não Perturbar, tema claro/escuro, brilho, volume e atalhos para as Configurações
-- [x] Apps fixados por atalhos `.lnk`/`.exe` de uma pasta e/ou por lista no `config.json`
-- [x] Ícones extraídos dos próprios apps
-- [x] Ampliação ao passar o mouse, rótulo com o nome, animação ao abrir
-- [x] Indicador de app aberto; apps abertos e não fixados aparecem depois de um separador
-- [x] Clique abre o app, ou traz a janela para frente se já estiver aberto
-- [x] Reserva da área de trabalho (appbar) ou auto-ocultar
-- [x] Clique direito: Open, Reload config, Open config folder, Quit Pomar
+- [x] Pílula de vidro flutuante, com cantos grandes, refração nas bordas, realce especular e sombra suave; adapta-se a fundo claro ou escuro
+- [x] Embaixo, à esquerda ou à direita, com distância da borda, tamanho do ícone e ampliação ajustáveis
+- [x] Ampliação com mola; os vizinhos se afastam e não se sobrepõem
+- [x] Linha separadora que serve de alça: arraste para redimensionar os ícones; botão direito abre auto-ocultar, ampliação e posição
+- [x] Ícones extraídos dos apps, com desenhos próprios para calculadora, terminal, bloco de notas, configurações e pintura, e máscara arredondada nos ícones quadrados
+- [x] Apps fixados por atalhos `.lnk`/`.exe` e/ou lista no `config.json`; abertos e não fixados aparecem depois do separador, com indicador discreto de app aberto
+- [x] Clique abre o app ou traz a janela para frente; reserva da área de trabalho ou auto-ocultar
+
+**Barra superior**
+
+- [x] Véu translúcido e suave, com altura e transparência ajustáveis
+- [x] Menu do Pomar, nome do app em foco, menu Window, relógio e status (Wi-Fi, Bluetooth, bateria, volume, Central de Controle); auto-ocultar opcional
+
+**Central de Controle**
+
+- [x] Wi-Fi (liga/desliga, redes, conectar a redes salvas), Bluetooth (liga/desliga, pareados), modo avião, Não Perturbar, tema claro/escuro, brilho e volume
+
+**Sistema**
+
+- [x] Sem botão na barra de tarefas: só um ícone na bandeja (Configurações, mostrar/ocultar dock, iniciar com o Windows, pasta de configuração, sair)
+- [x] Oculta a barra de tarefas do Windows enquanto roda e a restaura ao sair, em falha e no próximo início
+- [x] Janela de Configurações em vidro, com aplicação ao vivo
+- [x] Instalador próprio, por usuário, sem administrador, com modo silencioso e desinstalador
 - [x] Config recarregada automaticamente ao salvar
 
 **Planejado (roadmap):**
 
-- [ ] Reordenar e fixar/desafixar arrastando; vizinhos que se deslocam na ampliação
-- [ ] Região de clique dinâmica, apps da Microsoft Store, vários monitores, iniciar com o Windows
-- [ ] Vários monitores (barra e dock), captura de fundo mais barata (Windows.Graphics.Capture), launcher com atalho global, visão de janelas e tema de janelas (módulos opcionais)
+- [ ] Reordenar e fixar/desafixar arrastando
+- [ ] Apps da Microsoft Store, vários monitores, região de clique dinâmica
+- [ ] Captura de fundo mais barata (Windows.Graphics.Capture), launcher com atalho global, visão de janelas e tema de janelas (módulos opcionais)
 
 ## Instalação
 
@@ -223,14 +241,14 @@ O Pomar é alpha. Seja franco com você mesmo antes de usar como dock principal:
 
 - Apps da Microsoft Store são associados ao item fixado só pelo nome do executável; não há `AppUserModelID` ainda, então alguns aparecem como itens separados.
 - A área transparente acima do dock captura cliques do mouse.
-- Só funciona no monitor primário (barra e dock), e o dock fica sempre embaixo.
+- Só funciona no monitor primário (barra e dock).
 - O fundo do vidro vem de uma captura da tela (3 quadros por segundo em repouso, 30 em animação): janelas arrastadas por trás aparecem com pequeno atraso e vídeo protegido por DRM sai preto.
 - Não Perturbar liga/desliga o interruptor de notificações do usuário; o Windows não tem API pública para o Assistente de foco. Modo avião liga/desliga Wi-Fi e Bluetooth e lembra o estado anterior.
 - Dispositivos Bluetooth só são listados: conectar/desconectar abre as Configurações. Redes Wi-Fi novas (com senha) também abrem as Configurações.
 - Brilho funciona em telas internas (WMI). Monitores externos (DDC/CI) ainda não são suportados: o controle fica desabilitado.
-- Os vizinhos não se deslocam na ampliação: há uma leve sobreposição de ícones.
+- Neste Windows 11 (build 26300) o auto-ocultar oficial da barra de tarefas não surte efeito; o Pomar oculta a janela dela e o Explorer continua reservando a faixa, então janelas maximizadas param nela.
 - Não testado em DPI diferente de 100%, em vários monitores nem após o reinício do `explorer.exe`. Veja o [relatório de testes](docs/test-report.md).
-- Ainda não há instalador, assinatura de código nem "iniciar com o Windows".
+- O instalador e o executável não são assinados: o SmartScreen pode avisar.
 
 ## Como contribuir
 
@@ -240,7 +258,7 @@ Para ver a interface sem rodar o app, abra `ui/dev/index.html` no navegador (dad
 
 ## Documentação
 
-[Pesquisa e stack](docs/research.md) · [Vidro líquido e controles do sistema](docs/research-liquid-glass.md) · [Relatório de testes](docs/test-report.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Notas legais](docs/legal-notes.md) · [Identidade visual](branding/brand.md)
+[Pesquisa e stack](docs/research.md) · [Vidro líquido e controles do sistema](docs/research-liquid-glass.md) · [Relatório de testes](docs/test-report.md) · [Proteção da branch](docs/branch-protection.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Notas legais](docs/legal-notes.md) · [Identidade visual](branding/brand.md)
 
 ## Licença
 

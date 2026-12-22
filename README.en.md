@@ -20,13 +20,13 @@ Pomar is a free, open source **app dock for Windows 11**: a glass shelf at the b
 
 ## What works today
 
-- Borderless always-on-top dock with DWM blur and rounded corners
-- Pinned apps from a shortcuts folder and/or `config.json`; real icons from the apps
-- Hover magnification, name label, running indicator, click to open or focus
-- Work-area reservation (appbar) or auto-hide
-- Right-click menu and automatic config reload
+- **Dock:** floating glass pill (edge refraction, specular highlight, soft shadow, light/dark adaptation) at the bottom, left or right; spring magnification where neighbours move apart; a grip line to resize icons by dragging (right-click for auto-hide, magnification and position); own icons for a few default apps
+- **Menu bar:** soft translucent veil with adjustable height and opacity, focused app, Window menu, clock and status items
+- **Control Center:** Wi-Fi, Bluetooth, airplane mode, Do Not Disturb, dark mode, brightness and volume
+- **System:** no taskbar button (tray icon only), hides and restores the Windows taskbar, glass Settings window that applies live, own installer
+- Pinned apps from a shortcuts folder and/or `config.json`, running indicator, click to open or focus, work-area reservation or auto-hide, automatic config reload
 
-Planned: drag to reorder, Store apps, multiple monitors, then a menu bar, a launcher, a window overview and a window theme. See [docs/roadmap.md](docs/roadmap.md) (Portuguese).
+Planned: drag to reorder, Store apps, multiple monitors, a launcher and a window overview. See [docs/roadmap.md](docs/roadmap.md) (Portuguese).
 
 ## Install
 
