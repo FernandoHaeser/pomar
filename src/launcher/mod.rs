@@ -393,7 +393,7 @@ impl Worker {
             let recent = self.usage.lock().unwrap().recent(MAX_RESULTS + 3);
             return recent.iter().filter_map(|id| self.resolve_history(id)).take(MAX_RESULTS).collect();
         }
-        let usage = self.usage.lock().unwrap().clone();
+        let usage = ranking_usage(settings.remember_history, &self.usage.lock().unwrap());
         let mut items: Vec<Item> = Vec::new();
         if let Some(result) = calc::evaluate(query) {
             items.push(Item {
@@ -476,9 +476,21 @@ fn reveal_target(app: &index::AppItem) -> Option<String> {
     (!app.store).then(|| app.launch.clone())
 }
 
+fn ranking_usage(remember_history: bool, stored: &rank::UsageStore) -> rank::UsageStore {
+    if remember_history { stored.clone() } else { rank::UsageStore::default() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_history_does_not_influence_ranking_when_history_is_off() {
+        let mut stored = rank::UsageStore::default();
+        stored.record("app:x", 100);
+        assert!(!ranking_usage(true, &stored).recent(5).is_empty());
+        assert!(ranking_usage(false, &stored).recent(5).is_empty());
+    }
 
     #[test]
     fn reveal_is_only_available_for_shortcut_apps() {
