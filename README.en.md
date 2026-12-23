@@ -47,6 +47,9 @@ To uninstall, use Installed apps, or run `uninstall.exe` from the install folder
 - The glass background comes from a screen capture (3 fps idle, 30 fps animating): DRM-protected video renders black.
 - The transparent area above the dock captures mouse clicks.
 - Installer and executable are unsigned.
+- Restoring the Windows taskbar and desktop icons is best effort. If every Pomar process is killed or the PC loses power, the taskbar can stay hidden until Pomar runs again (or `pomar.exe --restore-taskbar`). Repairing a leftover work-area reservation uses `SPI_SETWORKAREA` and can temporarily overlap another app bar; set `"dock": { "reserve_work_area": false }` to avoid reserving space.
+- If restoring the desktop icons fails five times, Pomar keeps `%LOCALAPPDATA%\Pomar\desktop-icons.json`, does not retry at startup and does not capture a new layout. Copy that file somewhere safe before deleting it, then run `pomar.exe --restore-icons <file>` and `pomar.exe --restore-taskbar` with Pomar closed.
+- Uninstalling is refused while another copy of Pomar (for example the portable one) is running, and installing to a different folder is refused while an install is registered: uninstall first or choose the same folder. The uninstaller's exit code reflects removing files, shortcuts and data; deleting `uninstall.exe` itself and its Apps entry happens right after it exits and is retried from that entry if it fails.
 
 ## Privacy and intercepted keys
 

@@ -282,7 +282,9 @@ Esta é uma release candidate. Seja franco com você mesmo antes de usar como do
 - Só foi validado no Windows 11.
 - O instalador e o executável não são assinados: o SmartScreen pode avisar.
 - A restauração da barra de tarefas e dos ícones é um esforço, não uma garantia: ela acontece ao sair, pelo vigia se o Pomar travar ou for encerrado e no próximo início, mas se todos os processos do Pomar forem encerrados à força ou o computador desligar de repente, a barra pode continuar oculta até a próxima execução do Pomar (ou `pomar.exe --restore-taskbar`). A posição dos ícones da área de trabalho é restaurada na grade do Explorer: com "Alinhar à grade" ligado, posições fora da grade podem ser ajustadas pelo Windows.
-- O Pomar pede ao Explorer, não ao usuário, que reserve a área útil: outra barra de aplicativos nas bordas pode ter a área recalculada pelo Windows ao sair.
+- O Pomar ajusta a área útil com `SPI_SETWORKAREA` (monitor primário menos a barra do Windows) ao reparar uma reserva deixada para trás: outra barra de aplicativos nas bordas pode ser sobreposta temporariamente. Para não reservar espaço, desligue `"dock": { "reserve_work_area": false }` no `config.json`.
+- Se a restauração dos ícones falhar cinco vezes, o Pomar mantém `%LOCALAPPDATA%\Pomar\desktop-icons.json` sem tentar de novo no início e sem capturar um novo layout. Copie esse arquivo para um lugar seguro antes de apagá-lo e, com o Pomar encerrado, use `pomar.exe --restore-icons <arquivo>` e `pomar.exe --restore-taskbar`.
+- A desinstalação recusa seguir enquanto outra cópia do Pomar (por exemplo, a versão portátil) estiver aberta, e a instalação em outra pasta é recusada enquanto houver uma instalação registrada: desinstale primeiro ou escolha a mesma pasta.
 
 ## Como contribuir
 

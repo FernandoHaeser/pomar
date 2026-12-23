@@ -55,6 +55,9 @@ jobs:
           if (($entries -join "|") -cne ($wanted -join "|")) { throw "unexpected zip entries: $($entries -join ', ')" }
           $sums = @(Get-Content dist/SHA256SUMS.txt)
           if ($sums.Count -ne 2) { throw "SHA256SUMS.txt must have exactly two lines" }
+          $names = @($sums | ForEach-Object { ($_ -split "\s+", 2)[1] } | Sort-Object)
+          $wantedNames = @("pomar-$version-windows-x64.zip", "pomar-setup-$version.exe") | Sort-Object
+          if (($names -join "|") -cne ($wantedNames -join "|")) { throw "SHA256SUMS.txt must list each package exactly once" }
           foreach ($line in $sums) {
             $hash, $name = $line -split "\s+", 2
             $actualHash = (Get-FileHash (Join-Path dist $name) -Algorithm SHA256).Hash.ToLower()

@@ -295,7 +295,7 @@ impl App {
     }
 
     fn apply_taskbar_setting(&mut self) {
-        let wanted = self.config.hide_windows_taskbar;
+        let wanted = self.config.hide_windows_taskbar && !cli_has("--keep-taskbar");
         if wanted == self.taskbar_hidden {
             return;
         }
@@ -1080,7 +1080,7 @@ impl App {
             }
             Event::UserEvent(UserEvent::DockDrop(paths)) => self.pin_dropped(&paths),
             Event::UserEvent(UserEvent::ShellRestarted) => {
-                if self.config.hide_windows_taskbar {
+                if self.config.hide_windows_taskbar && !cli_has("--keep-taskbar") {
                     self.taskbar_hidden = taskbar::reapply_hide();
                 }
                 self.dock.release();
