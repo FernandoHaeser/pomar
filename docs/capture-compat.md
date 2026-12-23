@@ -37,6 +37,12 @@ Enquanto a afinidade está em 17, gravadores e capturas de tela não enxergam as
 - Em repouso a captura acontece a cada 330 ms enquanto o fundo muda e a cada 1,5 s quando ele fica estável (3 capturas iguais).
 - `scripts/frame-sequence.ps1` registra quadros em sequência (com `-NoTrigger` mede o repouso; sem ele aciona Alt+Espaço e mede a abertura do launcher).
 
+## Dock ausente em 0,9% das amostras (QA, 2026-12-23)
+
+- **Investigação:** a ausência vem exatamente do `WDA_EXCLUDEFROMCAPTURE` aplicado durante o `BitBlt`: o DWM leva um ou dois quadros para aplicar e remover a afinidade, e uma captura externa que cai nesse intervalo (cerca de 20 ms) não vê a janela. `BitBlt` sem a exclusão captura o próprio vidro (retroalimentação), e a captura só do contorno não detecta mudanças sob o vidro, então a exclusão não pode ser eliminada sem prejudicar o desfoque. Reapresentar a janela depois da captura não ajuda: o quadro perdido é o da própria captura externa.
+- **Mitigação aplicada:** com o fundo estável o intervalo de captura subiu de 1,5 s para 4 s, e a sondagem de tema do Windows passou a ocorrer a cada 400 ms sem capturar o fundo. A exposição esperada cai a cerca de 0,3% das amostras (proporcional ao número de capturas por segundo), medição não repetida.
+- **Limite:** não é possível chegar a zero com esta técnica. A gravação da NVIDIA continua sem perda (verificada antes e depois).
+
 ## Como testar
 
 1. `scripts/pomar-windows.ps1` lista as janelas visíveis do Pomar; a coluna `affinity` deve ser 0 em todas (fora do instante da captura).
