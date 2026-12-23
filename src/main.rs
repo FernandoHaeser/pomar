@@ -685,6 +685,27 @@ impl App {
         }
     }
 
+    fn pin_dropped(&mut self, paths: &[std::path::PathBuf]) {
+        let mut pins = config::load_pins(&self.config_path);
+        let mut added = false;
+        for path in paths.iter().take(16) {
+            if let Some(entry) = apps::entry_from_dropped(path) {
+                added |= pins::pin(&mut pins, entry) == pins::PinOutcome::Added;
+            }
+        }
+        if !added {
+            return;
+        }
+        if let Err(e) = config::save_pins(&self.config_path, &pins) {
+            log::write(&format!("could not save pinned apps: {e}"));
+            return;
+        }
+        self.config.apps = pins.apps;
+        self.config.pinned_order = pins.order;
+        self.config.unpinned = pins.unpinned;
+        self.shared.reload.store(true, Ordering::Relaxed);
+    }
+
     fn change_pin(&mut self, id: &str, pin: bool) {
         let target = self.shared.targets.lock().unwrap().get(id).cloned();
         let Some(target) = target else { return };
@@ -998,6 +1019,10 @@ impl App {
             Event::UserEvent(UserEvent::Settings(sections)) => self.on_settings_from_file(sections),
             Event::UserEvent(UserEvent::Tray(action)) => self.handle_tray(action, target),
             Event::UserEvent(UserEvent::Relayout) => self.relayout_all(),
+            Event::UserEvent(UserEvent::DockDropHint(active)) => {
+                self.eval_dock(&format!("window.pomar && window.pomar.dropHint({active})"));
+            }
+            Event::UserEvent(UserEvent::DockDrop(paths)) => self.pin_dropped(&paths),
             Event::UserEvent(UserEvent::ShellRestarted) => {
                 self.dock.release();
                 self.bar.release();

@@ -349,3 +349,14 @@ html[data-edge="right"] #label.visible {
 html[data-indicators="off"] .dot {
   display: none;
 }
+
+html.drop-hint #row {
+  border-radius: 22px;
+  box-shadow: inset 0 0 0 2px var(--dot);
+}
+
+html.drop-hint .sep i {
+  background: var(--dot);
+  width: 3px;
+  left: 6.5px;
+}

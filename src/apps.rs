@@ -160,7 +160,51 @@ fn file_stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "App".into())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DroppedKind {
+    Executable,
+    Shortcut,
+    Unsupported,
+}
+
+pub fn dropped_kind(path: &Path) -> DroppedKind {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() {
+        Some("exe") if !path.is_dir() => DroppedKind::Executable,
+        Some("lnk") if !path.is_dir() => DroppedKind::Shortcut,
+        _ => DroppedKind::Unsupported,
+    }
+}
+
+pub fn entry_from_dropped(path: &Path) -> Option<crate::config::AppEntry> {
+    let name = Some(file_stem(path));
+    match dropped_kind(path) {
+        DroppedKind::Executable => {
+            Some(crate::config::AppEntry { name, path: path.to_string_lossy().to_string(), args: None, aumid: None })
+        }
+        DroppedKind::Shortcut => {
+            let (target, args) = link_details(path)?;
+            let usable = target.as_ref().filter(|t| Path::new(t).is_file());
+            Some(match usable {
+                Some(target) => crate::config::AppEntry {
+                    name,
+                    path: target.clone(),
+                    args: args.filter(|a| !a.is_empty()),
+                    aumid: None,
+                },
+                None => {
+                    crate::config::AppEntry { name, path: path.to_string_lossy().to_string(), args: None, aumid: None }
+                }
+            })
+        }
+        DroppedKind::Unsupported => None,
+    }
+}
+
 pub fn link_target(path: &Path) -> Option<String> {
+    link_details(path).and_then(|(target, _)| target)
+}
+
+pub fn link_details(path: &Path) -> Option<(Option<String>, Option<String>)> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let file: IPersistFile = link.cast().ok()?;
@@ -170,10 +214,13 @@ pub fn link_target(path: &Path) -> Option<String> {
         link.GetPath(&mut buffer, &mut data, SLGP_RAWPATH.0 as u32).ok()?;
         let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
         let raw = String::from_utf16_lossy(&buffer[..len]);
-        if raw.is_empty() {
-            return None;
-        }
-        Some(expand_env(&raw))
+        let target = (!raw.is_empty()).then(|| expand_env(&raw));
+        let mut arguments = [0u16; 1024];
+        let args = link.GetArguments(&mut arguments).ok().map(|_| {
+            let len = arguments.iter().position(|&c| c == 0).unwrap_or(arguments.len());
+            String::from_utf16_lossy(&arguments[..len])
+        });
+        Some((target, args))
     }
 }
 
@@ -243,6 +290,23 @@ mod tests {
         assert!(window_matches(&app, Some("x!APP"), "c:\\windowsapps\\v9\\calc.exe"));
         assert!(!window_matches(&app, Some("other"), "c:\\windowsapps\\v9\\calc.exe"));
         assert!(!window_matches(&app, None, "c:\\windowsapps\\v9\\calc.exe"));
+    }
+
+    #[test]
+    fn only_executables_and_shortcuts_can_be_dropped() {
+        assert_eq!(dropped_kind(Path::new("C:\\x\\App.EXE")), DroppedKind::Executable);
+        assert_eq!(dropped_kind(Path::new("C:\\x\\App.lnk")), DroppedKind::Shortcut);
+        assert_eq!(dropped_kind(Path::new("C:\\x\\notes.txt")), DroppedKind::Unsupported);
+        assert_eq!(dropped_kind(Path::new("C:\\x\\folder")), DroppedKind::Unsupported);
+        assert!(entry_from_dropped(Path::new("C:\\x\\notes.txt")).is_none());
+    }
+
+    #[test]
+    fn dropped_executable_becomes_an_entry_named_after_the_file() {
+        let entry = entry_from_dropped(Path::new("C:\\tools\\Fancy.exe")).unwrap();
+        assert_eq!(entry.name.as_deref(), Some("Fancy"));
+        assert_eq!(entry.path, "C:\\tools\\Fancy.exe");
+        assert!(entry.args.is_none() && entry.aumid.is_none());
     }
 
     #[test]

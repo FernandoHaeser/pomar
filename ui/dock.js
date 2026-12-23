@@ -669,6 +669,9 @@
     setMode(mode) {
       root.dataset.mode = mode;
     },
+    dropHint(active) {
+      root.classList.toggle("drop-hint", !!active);
+    },
     holdLabel(held) {
       state.labelHeld = !!held;
       if (held) label.classList.remove("visible");

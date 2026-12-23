@@ -100,6 +100,7 @@ pub fn make_webview(
     let mut last_error = String::new();
     for _ in 0..40 {
         let ipc_proxy = proxy.clone();
+        let drop_proxy = proxy.clone();
         let result = WebViewBuilder::new_with_web_context(context)
             .with_transparent(true)
             .with_background_color((0, 0, 0, 0))
@@ -107,7 +108,25 @@ pub fn make_webview(
             .with_url(format!("pomar://localhost/{page}"))
             .with_navigation_handler(|url| is_app_origin(&url))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_drag_drop_handler(|_| true)
+            .with_drag_drop_handler(move |event| {
+                if surface == Surface::Dock {
+                    match event {
+                        wry::DragDropEvent::Enter { .. } => {
+                            let _ = drop_proxy.send_event(UserEvent::DockDropHint(true));
+                        }
+                        wry::DragDropEvent::Leave => {
+                            let _ = drop_proxy.send_event(UserEvent::DockDropHint(false));
+                        }
+                        wry::DragDropEvent::Drop { paths, .. } => {
+                            let _ = drop_proxy.send_event(UserEvent::DockDropHint(false));
+                            let _ = drop_proxy.send_event(UserEvent::DockDrop(paths));
+                        }
+                        wry::DragDropEvent::Over { .. } => {}
+                        _ => {}
+                    }
+                }
+                true
+            })
             .with_ipc_handler(move |request| {
                 let origin = request.uri().to_string();
                 if !is_app_origin(&origin) {
