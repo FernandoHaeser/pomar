@@ -27,3 +27,10 @@ Além do espaçamento maior, durante a transição o Explorer reorganiza os íco
 - Reserva desligada: área de trabalho e as 21 posições idênticas durante toda a execução.
 
 Não validado: vários monitores, DPI diferente de 100%, "organizar automaticamente" ligado, ordenação por nome.
+
+## Terceira rodada: mover um ícone reorganizava todos
+
+- **Sintoma:** depois de mover um único ícone, os demais saíam do lugar e a primeira coluna sumia, com um vão de uma coluna (78 px) à esquerda.
+- **Causa:** o Pomar devolve à área de trabalho a faixa da barra do Windows oculta (`SPI_SETWORKAREA` sem aviso, porque com aviso o Explorer a toma de volta), mas o Explorer continua reservando essa faixa (48 px) para a validação da grade dos ícones. Os ícones eram guardados a partir da origem 0, onde a primeira coluna fica fora do limite que o Explorer ainda respeita; ao soltar um ícone, o Explorer revalida a grade e empurra todos os ícones dessa coluna para a próxima coluna válida. Medido: com a área de trabalho em `0,28` e a lista em `-78,28`, soltar o NVIDIA App moveu 14 ícones; com a origem dos ícones em `48,28` só o ícone solto muda.
+- **Correção:** a grade dos ícones usa a área que o Explorer ainda honra (`taskbar::shell_work_area`: monitor menos a faixa da barra nativa); janelas continuam usando a faixa recuperada. Além disso, as posições guardadas são atualizadas a cada 2 s com a área estável, para que mover um ícone durante a sessão não seja desfeito na saída (só espaçamento, alinhar à grade e organizar automaticamente continuam os do início). Ao sair, a área da lista volta à do Explorer.
+- **Reinício do Explorer:** o Pomar detecta a nova barra do Windows, recadastra a reserva da barra e do dock e reaplica as posições. Medido: 21 ícones idênticos, área `0,28`.

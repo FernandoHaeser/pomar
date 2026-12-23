@@ -92,7 +92,7 @@ pub fn capture() -> Option<Layout> {
     let view = open_view()?;
     unsafe {
         let mut layout = Layout::default();
-        let work = work_area();
+        let work = icon_area();
         layout.origin = [work[0], work[1]];
         let mut spacing = POINT::default();
         if view.view.GetSpacing(&mut spacing).is_ok() {
@@ -178,6 +178,52 @@ fn set_list_area(area: [i32; 4]) {
     }
 }
 
+pub fn get_list_area() -> Option<(isize, Vec<[i32; 4]>)> {
+    use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
+    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+    const LVM_GETNUMBEROFWORKAREAS: u32 = 0x1049;
+    const LVM_GETWORKAREAS: u32 = 0x1046;
+    let list = find_list_view()?;
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(list, Some(&mut pid));
+        let process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ, false, pid).ok()?;
+        let mut count = 0u32;
+        let remote_count = VirtualAllocEx(process, None, 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        let _ = SendMessageTimeoutW(
+            list,
+            LVM_GETNUMBEROFWORKAREAS,
+            WPARAM(0),
+            LPARAM(remote_count as isize),
+            SMTO_ABORTIFHUNG,
+            500,
+            None,
+        );
+        let _ = ReadProcessMemory(process, remote_count, (&mut count as *mut u32).cast(), 4, None);
+        let remote = VirtualAllocEx(process, None, 512, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        let _ = SendMessageTimeoutW(
+            list,
+            LVM_GETWORKAREAS,
+            WPARAM(count as usize),
+            LPARAM(remote as isize),
+            SMTO_ABORTIFHUNG,
+            500,
+            None,
+        );
+        let mut raw = vec![0i32; 4 * count.min(8) as usize];
+        let _ = ReadProcessMemory(process, remote, raw.as_mut_ptr().cast(), raw.len() * 4, None);
+        let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        let _ = VirtualFreeEx(process, remote_count, 0, MEM_RELEASE);
+        let _ = CloseHandle(process);
+        Some((count as isize, raw.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()))
+    }
+}
+
 fn set_spacing(x: i32, y: i32) {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
@@ -209,7 +255,7 @@ pub fn restore(saved: &Layout) -> usize {
             set_spacing(saved.spacing_x, saved.spacing_y);
         }
     }
-    let work = work_area();
+    let work = icon_area();
     set_list_area(list_area_for(work, saved.spacing_x));
     let targets: HashMap<String, (i32, i32)> = shifted(saved, work).into_iter().map(|i| (i.name, (i.x, i.y))).collect();
     let items = view.items();
@@ -279,6 +325,12 @@ pub struct Stored {
     pub owner_pid: u32,
     pub work_area: [i32; 4],
     pub layout: Layout,
+}
+
+pub fn icon_area() -> [i32; 4] {
+    let work = work_area();
+    let shell = crate::taskbar::shell_work_area();
+    [work[0].max(shell[0]), work[1].max(shell[1]), work[2].min(shell[2]), work[3].min(shell[3])]
 }
 
 pub fn work_area() -> [i32; 4] {
@@ -376,6 +428,7 @@ pub fn restore_stored(owner: Option<u32>) -> usize {
     wait_for_work_area(stored.work_area, 3000);
     std::thread::sleep(std::time::Duration::from_millis(350));
     let moved = restore(&stored.layout);
+    set_list_area(icon_area());
     clear();
     moved
 }
@@ -410,14 +463,47 @@ pub fn keeper_step(previous: [i32; 4], current: [i32; 4], stable_ms: u64, handle
 
 const SETTLE_MS: u64 = 700;
 
+const REFRESH_AFTER_MS: u64 = 3000;
+const REFRESH_EVERY_MS: u64 = 2000;
+
+pub fn should_refresh(stable_ms: u64, since_refresh_ms: u64, current: [i32; 4], handled: [i32; 4]) -> bool {
+    current == handled && stable_ms >= REFRESH_AFTER_MS && since_refresh_ms >= REFRESH_EVERY_MS
+}
+
+pub fn merge_positions(stored: &mut Layout, current: Layout) {
+    stored.icons = current.icons;
+    stored.origin = current.origin;
+}
+
+fn refresh_stored_positions() {
+    let Some(mut stored) = read_stored() else { return };
+    if stored.owner_pid != std::process::id() {
+        return;
+    }
+    let Some(current) = capture() else { return };
+    if current.icons.is_empty() {
+        return;
+    }
+    merge_positions(&mut stored.layout, current);
+    write_stored(&stored);
+}
+
 pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     use std::sync::atomic::Ordering;
     std::thread::spawn(move || {
         let mut handled = work_area();
         let mut previous = handled;
         let mut stable_since = std::time::Instant::now();
+        let mut refreshed_at = std::time::Instant::now();
+        let mut shell = crate::taskbar::tray_handle();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
+            let current_shell = crate::taskbar::tray_handle();
+            if current_shell != 0 && current_shell != shell {
+                shell = current_shell;
+                handled = [0; 4];
+                stable_since = std::time::Instant::now();
+            }
             let current = work_area();
             if current != previous {
                 previous = current;
@@ -429,6 +515,13 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 continue;
             }
             let stable_ms = stable_since.elapsed().as_millis() as u64;
+            if should_refresh(stable_ms, refreshed_at.elapsed().as_millis() as u64, current, handled) {
+                refreshed_at = std::time::Instant::now();
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                }
+                refresh_stored_positions();
+            }
             if keeper_step(previous, current, stable_ms, handled) == KeeperStep::Restore {
                 handled = current;
                 if let Some(stored) = read_stored()
@@ -462,6 +555,30 @@ mod tests {
     fn keeper_restores_once_per_work_area() {
         assert_eq!(keeper_step(RESERVED, RESERVED, 5000, RESERVED), KeeperStep::Wait);
         assert_eq!(keeper_step(NORMAL, NORMAL, 900, RESERVED), KeeperStep::Restore);
+    }
+
+    #[test]
+    fn positions_refresh_only_when_settled_and_already_restored() {
+        assert!(should_refresh(3500, 2500, NORMAL, NORMAL));
+        assert!(!should_refresh(1000, 2500, NORMAL, NORMAL));
+        assert!(!should_refresh(3500, 500, NORMAL, NORMAL));
+        assert!(!should_refresh(3500, 2500, RESERVED, NORMAL));
+    }
+
+    #[test]
+    fn refresh_keeps_the_original_grid_settings() {
+        let mut stored =
+            Layout { spacing_x: 78, spacing_y: 82, snap_to_grid: true, origin: [48, 0], ..Default::default() };
+        let current = Layout {
+            icons: vec![IconPosition { name: "a".into(), x: 9, y: 9 }],
+            spacing_x: 78,
+            spacing_y: 85,
+            origin: [48, 28],
+            ..Default::default()
+        };
+        merge_positions(&mut stored, current);
+        assert_eq!((stored.spacing_y, stored.origin), (82, [48, 28]));
+        assert_eq!(stored.icons.len(), 1);
     }
 
     #[test]

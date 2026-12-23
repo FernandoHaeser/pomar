@@ -82,6 +82,10 @@ fn data() -> APPBARDATA {
     APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: tray, ..Default::default() }
 }
 
+pub fn tray_handle() -> isize {
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.map(|hwnd| hwnd.0 as isize).unwrap_or(0)
+}
+
 pub fn autohide_enabled() -> bool {
     unsafe {
         let mut data = data();
@@ -278,7 +282,15 @@ pub fn subtract_tray_area(monitor: Area, tray: Area) -> Area {
     result
 }
 
+pub fn shell_work_area() -> [i32; 4] {
+    area_below_tray(hidden_by_window())
+}
+
 fn clean_work_area() -> [i32; 4] {
+    area_below_tray(false)
+}
+
+fn area_below_tray(ignore_visibility: bool) -> [i32; 4] {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
     let monitor = crate::placement::primary_monitor().full;
@@ -288,7 +300,9 @@ fn clean_work_area() -> [i32; 4] {
     }
     let Ok(tray) = (unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }) else { return full.array() };
     let mut rect = RECT::default();
-    if unsafe { IsWindowVisible(tray) }.as_bool() && unsafe { GetWindowRect(tray, &mut rect) }.is_ok() {
+    if (ignore_visibility || unsafe { IsWindowVisible(tray) }.as_bool())
+        && unsafe { GetWindowRect(tray, &mut rect) }.is_ok()
+    {
         return subtract_tray_area(
             full,
             Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },

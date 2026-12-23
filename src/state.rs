@@ -58,6 +58,7 @@ pub enum UserEvent {
     Settings(Sections),
     Tray(TrayAction),
     Relayout,
+    ShellRestarted,
     SaveConfig,
     FinishSettingsHide,
     GlassMode(Surface, bool),

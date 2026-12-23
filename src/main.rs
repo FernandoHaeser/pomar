@@ -103,6 +103,21 @@ fn delayed(proxy: &EventLoopProxy<UserEvent>, millis: u64, event: fn() -> UserEv
     });
 }
 
+fn watch_shell(proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let mut known = taskbar::tray_handle();
+        loop {
+            std::thread::sleep(Duration::from_millis(1000));
+            let current = taskbar::tray_handle();
+            if current != 0 && current != known {
+                known = current;
+                std::thread::sleep(Duration::from_millis(1500));
+                let _ = proxy.send_event(UserEvent::ShellRestarted);
+            }
+        }
+    });
+}
+
 fn watch_scale(proxy: EventLoopProxy<UserEvent>) {
     std::thread::spawn(move || {
         let mut known = placement::monitor_scale();
@@ -921,6 +936,12 @@ impl App {
             Event::UserEvent(UserEvent::Settings(sections)) => self.on_settings_from_file(sections),
             Event::UserEvent(UserEvent::Tray(action)) => self.handle_tray(action, target),
             Event::UserEvent(UserEvent::Relayout) => self.relayout_all(),
+            Event::UserEvent(UserEvent::ShellRestarted) => {
+                self.dock.release();
+                self.bar.release();
+                self.relayout_all();
+                delayed(&self.proxy, 800, || UserEvent::Relayout);
+            }
             Event::UserEvent(UserEvent::SaveConfig) => {
                 self.save_pending = false;
                 self.last_written = Some(self.sections());
@@ -1023,6 +1044,10 @@ fn main() {
         }
         return;
     }
+    if cli_has("--list-area") {
+        println!("{:?}", desktop_icons::get_list_area());
+        return;
+    }
     if cli_has("--dump-icons") {
         println!("{}", serde_json::to_string_pretty(&desktop_icons::capture()).unwrap_or_default());
         return;
@@ -1099,6 +1124,7 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     watch_scale(proxy.clone());
+    watch_shell(proxy.clone());
 
     let mut web_context = ui::web_context();
     let dock_window = ui::make_face(&event_loop, "Pomar");
