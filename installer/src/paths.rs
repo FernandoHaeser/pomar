@@ -4,6 +4,7 @@ pub const APP_NAME: &str = "Pomar";
 pub const EXE_NAME: &str = "pomar.exe";
 pub const UNINSTALLER_NAME: &str = "uninstall.exe";
 pub const LICENSE_NAME: &str = "LICENSE.txt";
+pub const NOTICES_NAME: &str = "THIRD-PARTY-NOTICES.txt";
 
 pub fn default_install_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));

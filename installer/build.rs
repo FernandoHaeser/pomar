@@ -22,6 +22,7 @@ fn main() {
     println!("cargo:rustc-env=POMAR_VERSION={version}");
     println!("cargo:rerun-if-changed={}", root.join("Cargo.toml").display());
 
+    println!("cargo:rerun-if-changed=../THIRD-PARTY-NOTICES.txt");
     println!("cargo:rerun-if-changed=assets/installer.rc");
     println!("cargo:rerun-if-changed=assets/installer.manifest");
     println!("cargo:rerun-if-changed=../assets/pomar.ico");

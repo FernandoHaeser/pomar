@@ -1,5 +1,5 @@
 use crate::args::Options;
-use crate::paths::{self, EXE_NAME, LICENSE_NAME, UNINSTALLER_NAME};
+use crate::paths::{self, EXE_NAME, LICENSE_NAME, NOTICES_NAME, UNINSTALLER_NAME};
 use crate::{process, registry, shell};
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,7 @@ impl Step {
 pub struct Payload<'a> {
     pub exe: &'a [u8],
     pub license: &'a str,
+    pub notices: &'a str,
     pub version: &'a str,
 }
 
@@ -44,6 +45,7 @@ pub fn write_files(dir: &Path, payload: &Payload, self_exe: &Path) -> Result<(),
     std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     std::fs::write(dir.join(EXE_NAME), payload.exe).map_err(|e| format!("write {EXE_NAME}: {e}"))?;
     std::fs::write(dir.join(LICENSE_NAME), payload.license).map_err(|e| format!("write {LICENSE_NAME}: {e}"))?;
+    std::fs::write(dir.join(NOTICES_NAME), payload.notices).map_err(|e| format!("write {NOTICES_NAME}: {e}"))?;
     let uninstaller = dir.join(UNINSTALLER_NAME);
     if self_exe != uninstaller {
         std::fs::copy(self_exe, &uninstaller).map_err(|e| format!("write {UNINSTALLER_NAME}: {e}"))?;
@@ -185,8 +187,11 @@ fn remove_known_files(dir: &Path, names: &[&str]) -> Result<(), String> {
 }
 
 pub fn remove_installed_files(dir: &Path, keep_uninstaller: bool) -> Result<(), String> {
-    let names: Vec<&str> =
-        if keep_uninstaller { vec![EXE_NAME, LICENSE_NAME] } else { vec![EXE_NAME, LICENSE_NAME, UNINSTALLER_NAME] };
+    let names: Vec<&str> = if keep_uninstaller {
+        vec![EXE_NAME, LICENSE_NAME, NOTICES_NAME]
+    } else {
+        vec![EXE_NAME, LICENSE_NAME, NOTICES_NAME, UNINSTALLER_NAME]
+    };
     remove_known_files(dir, &names)?;
     if !keep_uninstaller {
         let _ = std::fs::remove_dir(dir);
@@ -282,10 +287,11 @@ mod tests {
         let fake_self = root.join("setup.exe");
         std::fs::write(&fake_self, b"installer-bytes").unwrap();
         let target = root.join("app");
-        let payload = Payload { exe: b"app-bytes", license: "license text", version: "1.2.3" };
+        let payload = Payload { exe: b"app-bytes", license: "license text", notices: "notices text", version: "1.2.3" };
         write_files(&target, &payload, &fake_self).unwrap();
         assert_eq!(std::fs::read(target.join(EXE_NAME)).unwrap(), b"app-bytes");
         assert_eq!(std::fs::read_to_string(target.join(LICENSE_NAME)).unwrap(), "license text");
+        assert_eq!(std::fs::read_to_string(target.join(NOTICES_NAME)).unwrap(), "notices text");
         assert_eq!(std::fs::read(target.join(UNINSTALLER_NAME)).unwrap(), b"installer-bytes");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -293,7 +299,7 @@ mod tests {
     #[test]
     fn empty_payload_is_rejected() {
         let root = temp_dir("empty");
-        let payload = Payload { exe: b"", license: "", version: "0" };
+        let payload = Payload { exe: b"", license: "", notices: "", version: "0" };
         assert_eq!(write_files(&root.join("app"), &payload, &root.join("x.exe")), Err("payload_missing".into()));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -342,8 +348,10 @@ mod tests {
         let root = temp_dir("remove");
         std::fs::write(root.join(EXE_NAME), b"a").unwrap();
         std::fs::write(root.join(UNINSTALLER_NAME), b"b").unwrap();
+        std::fs::write(root.join(NOTICES_NAME), b"n").unwrap();
         std::fs::write(root.join("user-notes.txt"), b"keep me").unwrap();
         assert_eq!(remove_installed_files(&root, false), Ok(()));
+        assert!(!root.join(NOTICES_NAME).exists());
         assert!(!root.join(EXE_NAME).exists());
         assert!(root.join("user-notes.txt").exists());
         assert!(root.exists());

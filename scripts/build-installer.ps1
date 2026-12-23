@@ -30,6 +30,7 @@ Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $exe $stage
 Copy-Item (Join-Path $root "LICENSE") $stage
+Copy-Item (Join-Path $root "THIRD-PARTY-NOTICES.txt") $stage
 Copy-Item (Join-Path $root "README.md") $stage
 $zip = Join-Path $out "pomar-$version-windows-x64.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue

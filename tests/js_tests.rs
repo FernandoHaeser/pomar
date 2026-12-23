@@ -18,6 +18,18 @@ fn test_files() -> Vec<PathBuf> {
 }
 
 #[test]
+fn third_party_notices_cover_the_core_dependencies() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("THIRD-PARTY-NOTICES.txt");
+    let text = std::fs::read_to_string(path)
+        .expect("THIRD-PARTY-NOTICES.txt exists; run scripts/generate-third-party-notices.py");
+    for component in ["windows ", "wry ", "tao ", "serde_json ", "webview2-com ", "png "] {
+        assert!(text.contains(component), "missing {component}");
+    }
+    assert!(text.contains("Apache License"));
+    assert!(text.contains("MIT"));
+}
+
+#[test]
 fn ui_unit_tests_pass_when_node_is_available() {
     let files = test_files();
     assert!(!files.is_empty(), "no *.test.js, *.test.mjs or *.test.cjs files found in tests/");

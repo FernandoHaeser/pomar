@@ -33,7 +33,7 @@ enum AppEvent {
 }
 
 fn payload() -> Payload<'static> {
-    Payload { exe: payload::POMAR_EXE, license: payload::LICENSE, version: payload::VERSION }
+    Payload { exe: payload::POMAR_EXE, license: payload::LICENSE, notices: payload::NOTICES, version: payload::VERSION }
 }
 
 fn running_as_uninstaller(exe: &Path) -> bool {
