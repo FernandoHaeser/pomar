@@ -18,9 +18,9 @@ html[data-mode="light"] {
   --fg: #16181d;
   --fg-dim: rgba(22, 24, 29, 0.66);
   --fg-faint: rgba(22, 24, 29, 0.4);
-  --card: rgba(255, 255, 255, 0.30);
+  --card: rgba(255, 255, 255, 0.36);
   --card-hover: rgba(255, 255, 255, 0.44);
-  --card-line: rgba(255, 255, 255, 0.40);
+  --card-line: rgba(20, 24, 32, 0.12);
   --hover: rgba(0, 0, 0, 0.12);
   --track: rgba(0, 0, 0, 0.16);
   --accent: #4f9d2f;

@@ -5,7 +5,7 @@ use crate::config::GlassSettings;
 use render::{Quality, Rgb, Style};
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -98,6 +98,7 @@ struct Control {
     boost_until_ms: AtomicU32,
     opacity: AtomicU32,
     target: Mutex<Option<RECT>>,
+    follow: AtomicIsize,
     reveal: AtomicBool,
     waker: Mutex<Option<std::thread::Thread>>,
 }
@@ -164,6 +165,7 @@ impl GlassWindow {
         let control = Arc::new(Control {
             settings: Mutex::new(settings),
             shape: Mutex::new(shape),
+            follow: AtomicIsize::new(0),
             generation: AtomicU32::new(1),
             stop: AtomicBool::new(false),
             boost_until_ms: AtomicU32::new(0),
@@ -210,6 +212,11 @@ impl GlassWindow {
         *self.control.target.lock().unwrap() = Some(rect);
         self.control.generation.fetch_add(1, Ordering::Relaxed);
         self.control.boost_until_ms.store(now_ms() + 500, Ordering::Relaxed);
+        self.control.wake();
+    }
+
+    pub fn follow_window(&self, hwnd: HWND) {
+        self.control.follow.store(hwnd.0 as isize, Ordering::Relaxed);
         self.control.wake();
     }
 
@@ -388,7 +395,14 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             continue;
         }
         let target = *control.target.lock().unwrap();
-        let Some(rect) = target.or_else(|| window_rect(hwnd)) else { continue };
+        let followed = match control.follow.load(Ordering::Relaxed) {
+            0 => None,
+            handle => window_rect(HWND(handle as *mut c_void)).map(|rect| {
+                let pad = control.shape.lock().unwrap().pad;
+                RECT { left: rect.left - pad, top: rect.top - pad, right: rect.right + pad, bottom: rect.bottom + pad }
+            }),
+        };
+        let Some(rect) = target.or(followed).or_else(|| window_rect(hwnd)) else { continue };
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         if width < 8 || height < 8 || width > 8192 || height > 4096 {

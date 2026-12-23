@@ -41,7 +41,7 @@ impl SettingsWindow {
         proxy: EventLoopProxy<UserEvent>,
         glass_settings: &GlassSettings,
     ) -> Option<SettingsWindow> {
-        let window = ui::make_face(target, "Pomar Settings");
+        let window = ui::make_interactive_face(target, "Pomar Settings");
         let webview = ui::make_webview(context, &window, Surface::Settings, "settings.html", proxy.clone());
         let mode_proxy = proxy;
         let glass = GlassWindow::create(
@@ -53,6 +53,7 @@ impl SettingsWindow {
             },
         )
         .ok()?;
+        glass.follow_window(HWND(window.hwnd() as *mut c_void));
         Some(SettingsWindow { window, webview, glass, visible: false, pad: SETTINGS_PAD as i32 })
     }
 
@@ -92,6 +93,8 @@ impl SettingsWindow {
         }
         self.glass.nudge();
         self.visible = true;
+        self.window.set_focus();
+        let _ = self.webview.focus();
         let _ = self.webview.evaluate_script("window.pomar && window.pomar.shown()");
     }
 
