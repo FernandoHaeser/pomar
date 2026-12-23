@@ -473,6 +473,18 @@ impl App {
                     self.dock.set_extent(before.clamp(0.0, 200.0), after.clamp(0.0, 200.0), scale);
                 }
             }
+            Some("label") => {
+                let scale = self.scale();
+                let field = |name: &str| value.get(name).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+                let visible = value.get("visible").and_then(|v| v.as_bool()).unwrap_or(false);
+                let label = match (visible, field("left"), field("top"), field("width"), field("height")) {
+                    (true, Some(left), Some(top), Some(width), Some(height)) if width > 0.0 && height > 0.0 => {
+                        Some(dock::LabelBox { left, top, width: width.min(600.0), height: height.min(120.0) })
+                    }
+                    _ => None,
+                };
+                self.dock.set_label(label, scale);
+            }
             Some("activate") => {
                 let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
                 let target = id.and_then(|id| self.shared.targets.lock().unwrap().get(&id).cloned());
@@ -1040,7 +1052,14 @@ fn main() {
         glass_proxy(Surface::Dock),
     )
     .expect("glass window");
-    let dock = Dock::new(shelf, face_handle);
+    let label_glass = GlassWindow::create(
+        "dock-label",
+        initial.glass.clone(),
+        Shape { radius: 11.0, pad: 14, tint_strength: 0.7, veil: false },
+        |_dark: bool| {},
+    )
+    .expect("label glass");
+    let dock = Dock::new(shelf, label_glass, face_handle);
 
     let bar_window = ui::make_face(&event_loop, "Pomar Bar");
     let bar_webview = ui::make_webview(&mut web_context, &bar_window, Surface::Bar, "bar.html", proxy.clone());

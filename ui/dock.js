@@ -318,6 +318,38 @@
     label.classList.add("visible");
   }
 
+  let labelFrame = 0;
+  let labelSent = "";
+
+  function reportLabel() {
+    labelFrame = 0;
+    const visible = label.classList.contains("visible");
+    let message = { type: "label", visible: false };
+    if (visible) {
+      const width = label.offsetWidth;
+      const height = label.offsetHeight;
+      const left = state.vertical ? label.offsetLeft : label.offsetLeft - width / 2;
+      const top = state.vertical ? label.offsetTop - height / 2 : label.offsetTop;
+      message = { type: "label", visible: true, left, top, width, height };
+    }
+    const key = JSON.stringify(message);
+    if (key === labelSent) return;
+    labelSent = key;
+    if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(key);
+  }
+
+  function scheduleLabelReport() {
+    if (!labelFrame) labelFrame = requestAnimationFrame(reportLabel);
+  }
+
+  new MutationObserver(scheduleLabelReport).observe(label, {
+    attributes: true,
+    attributeFilter: ["class", "style"],
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+
   function schedule() {
     if (!state.frame) state.frame = requestAnimationFrame(step);
   }

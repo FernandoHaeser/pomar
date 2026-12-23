@@ -5,12 +5,35 @@ use crate::glass::{GlassWindow, Shape};
 use crate::placement::{self, DockLayout, Geometry};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+};
 
 pub const DOCK_GLASS_PAD: f64 = 28.0;
 pub const DOCK_RADIUS_RATIO: f64 = 0.36;
 pub const DOCK_END_MARGIN: f64 = 12.0;
+pub const LABEL_GLASS_PAD: f64 = 14.0;
+pub const LABEL_RADIUS: f64 = 11.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelBox {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+pub fn label_screen_rect(face: RECT, offset: (i32, i32), label: LabelBox, scale: f64, pad: i32) -> RECT {
+    let left = face.left + offset.0 + (label.left * scale).round() as i32;
+    let top = face.top + offset.1 + (label.top * scale).round() as i32;
+    RECT {
+        left: left - pad,
+        top: top - pad,
+        right: left + (label.width * scale).round() as i32 + pad,
+        bottom: top + (label.height * scale).round() as i32 + pad,
+    }
+}
 
 pub fn max_length_css(work_length_px: i32, scale: f64, side_margin_css: u32) -> f64 {
     let scale = if scale > 0.0 { scale } else { 1.0 };
@@ -34,6 +57,8 @@ pub fn edge_for(settings: &DockSettings) -> Edge {
 
 pub struct Dock {
     pub shelf: GlassWindow,
+    label: GlassWindow,
+    label_visible: bool,
     face: isize,
     appbar: Appbar,
     autohide: Option<AutoHide>,
@@ -46,10 +71,12 @@ pub struct Dock {
 }
 
 impl Dock {
-    pub fn new(shelf: GlassWindow, face: isize) -> Dock {
+    pub fn new(shelf: GlassWindow, label: GlassWindow, face: isize) -> Dock {
         let appbar = Appbar::new(shelf.handle(), Edge::Bottom);
         Dock {
             shelf,
+            label,
+            label_visible: false,
             face,
             appbar,
             autohide: None,
@@ -113,6 +140,7 @@ impl Dock {
         };
         let computed = placement::compute_dock(&monitor, &layout);
         *self.geometry.lock().unwrap() = computed;
+        self.label.set_settings(glass.clone());
         self.shelf.set_settings(glass.clone());
         self.shelf.set_shape(Shape {
             radius: (thickness as f64 * DOCK_RADIUS_RATIO) as f32,
@@ -163,7 +191,52 @@ impl Dock {
         }
     }
 
+    pub fn set_label(&mut self, label: Option<LabelBox>, scale: f64) {
+        let Some(label) = label else {
+            self.hide_label();
+            return;
+        };
+        if !self.visible {
+            return;
+        }
+        let geometry = *self.geometry.lock().unwrap();
+        let offset = self.offset.load(Ordering::Relaxed);
+        let offset = if matches!(self.edge, Edge::Left | Edge::Right) { (offset, 0) } else { (0, offset) };
+        let pad = (LABEL_GLASS_PAD * scale).round() as i32;
+        self.label.set_shape(Shape { radius: (LABEL_RADIUS * scale) as f32, pad, tint_strength: 0.7, veil: false });
+        self.label.set_target(label_screen_rect(geometry.face, offset, label, scale, pad));
+        unsafe {
+            let _ = SetWindowPos(
+                self.label.handle(),
+                Some(HWND(self.face as *mut std::ffi::c_void)),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        if !self.label_visible {
+            self.label_visible = true;
+            self.label.set_opacity(255);
+            self.label.begin_reveal();
+        }
+        self.label.nudge();
+    }
+
+    pub fn hide_label(&mut self) {
+        if !self.label_visible {
+            return;
+        }
+        self.label_visible = false;
+        self.label.set_opacity(0);
+        unsafe {
+            let _ = ShowWindow(self.label.handle(), SW_HIDE);
+        }
+    }
+
     pub fn hide(&mut self) {
+        self.hide_label();
         self.visible = false;
         self.autohide = None;
         self.appbar.release();
@@ -182,6 +255,24 @@ impl Dock {
 mod tests {
     use super::*;
     use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn label_rect_is_face_relative_scaled_and_padded() {
+        let face = RECT { left: 100, top: 900, right: 600, bottom: 1000 };
+        let label = LabelBox { left: 50.0, top: 10.0, width: 80.0, height: 24.0 };
+        let rect = label_screen_rect(face, (0, 0), label, 1.5, 21);
+        assert_eq!((rect.left, rect.top), (100 + 75 - 21, 900 + 15 - 21));
+        assert_eq!((rect.right, rect.bottom), (100 + 75 + 120 + 21, 900 + 15 + 36 + 21));
+    }
+
+    #[test]
+    fn label_rect_follows_autohide_offset() {
+        let face = RECT { left: 0, top: 900, right: 500, bottom: 1000 };
+        let label = LabelBox { left: 10.0, top: 10.0, width: 40.0, height: 20.0 };
+        let shown = label_screen_rect(face, (0, 0), label, 1.0, 0);
+        let hidden = label_screen_rect(face, (0, 30), label, 1.0, 0);
+        assert_eq!(hidden.top - shown.top, 30);
+    }
 
     #[test]
     fn max_length_leaves_room_for_margins_and_magnification() {
