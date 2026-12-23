@@ -478,6 +478,7 @@ impl App {
     fn quit(&mut self, control_flow: &mut ControlFlow) {
         self.dock.release();
         self.bar.release();
+        self.icons_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
         taskbar::finish();
         desktop_icons::finish();
         tray::remove();
@@ -1245,8 +1246,8 @@ fn main() {
     taskbar::restore_if_stuck();
     let hide_taskbar = initial.hide_windows_taskbar && !cli_has("--keep-taskbar");
     let icons_enabled = Arc::new(std::sync::atomic::AtomicBool::new(initial.desktop.preserve_icons));
-    if initial.desktop.preserve_icons {
-        desktop_icons::begin();
+    if initial.desktop.preserve_icons && !desktop_icons::begin() {
+        icons_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     desktop_icons::start_keeper(icons_enabled.clone());
     let hide_taskbar = hide_taskbar && taskbar::hide();

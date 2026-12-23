@@ -87,6 +87,10 @@ impl View {
                     found.push((item, name));
                 } else {
                     CoTaskMemFree(Some(item as *const _));
+                    for (leftover, _) in found.drain(..) {
+                        CoTaskMemFree(Some(leftover as *const _));
+                    }
+                    return Err(());
                 }
             }
         }
@@ -101,21 +105,21 @@ pub fn capture() -> Option<Layout> {
         let work = icon_area();
         layout.origin = [work[0], work[1]];
         let mut spacing = POINT::default();
-        if view.view.GetSpacing(&mut spacing).is_ok() {
-            layout.spacing_x = spacing.x;
-            layout.spacing_y = spacing.y;
-        }
-        if let Ok(flags) = view.view.GetCurrentFolderFlags() {
-            layout.auto_arrange = flags & FWF_AUTOARRANGE.0 as u32 != 0;
-            layout.snap_to_grid = flags & FWF_SNAPTOGRID.0 as u32 != 0;
-        }
+        view.view.GetSpacing(&mut spacing).ok()?;
+        layout.spacing_x = spacing.x;
+        layout.spacing_y = spacing.y;
+        let flags = view.view.GetCurrentFolderFlags().ok()?;
+        layout.auto_arrange = flags & FWF_AUTOARRANGE.0 as u32 != 0;
+        layout.snap_to_grid = flags & FWF_SNAPTOGRID.0 as u32 != 0;
+        let mut complete = true;
         for (pidl, name) in view.items().ok()? {
-            if let Ok(point) = view.view.GetItemPosition(pidl) {
-                layout.icons.push(IconPosition { name, x: point.x, y: point.y });
+            match view.view.GetItemPosition(pidl) {
+                Ok(point) => layout.icons.push(IconPosition { name, x: point.x, y: point.y }),
+                Err(_) => complete = false,
             }
             CoTaskMemFree(Some(pidl as *const _));
         }
-        Some(layout)
+        complete.then_some(layout)
     }
 }
 
@@ -358,45 +362,42 @@ pub fn restore_on(
     let Some(flags) = desktop.flags() else { return Restored::Unavailable };
     let auto = FWF_AUTOARRANGE.0 as u32;
     let snap = FWF_SNAPTOGRID.0 as u32;
-    if flags & auto != 0 {
-        if saved.auto_arrange {
-            return Restored::Applied { expected: 0, mismatched: 0 };
-        }
-        set_flag_with_retries(desktop, auto, 0);
-    }
     let present: std::collections::HashSet<&str> = current.iter().map(|(name, _)| name.as_str()).collect();
     let moves: Vec<(String, i32, i32)> =
         targets.iter().filter(|t| present.contains(t.name.as_str())).map(|t| (t.name.clone(), t.x, t.y)).collect();
+    let failed = |count: usize| Restored::Applied { expected: count.max(1), mismatched: count.max(1) };
+    if saved.auto_arrange {
+        if flags & auto == 0 && !set_flag_with_retries(desktop, auto, auto) {
+            return failed(moves.len());
+        }
+        return Restored::Applied { expected: 0, mismatched: 0 };
+    }
+    if flags & auto != 0 && !set_flag_with_retries(desktop, auto, 0) {
+        return failed(moves.len());
+    }
     if moves.is_empty() {
         return Restored::Applied { expected: 0, mismatched: 0 };
     }
-    if !saved.auto_arrange {
-        desktop.set_flags(auto, auto);
-        std::thread::sleep(pause);
-        set_flag_with_retries(desktop, auto, 0);
+    if flags & snap != 0 && !set_flag_with_retries(desktop, snap, 0) {
+        return failed(moves.len());
     }
-    if flags & snap != 0 {
-        desktop.set_flags(snap, 0);
-    }
-    let mismatched_after = |desktop: &dyn Desktop| -> Option<usize> {
-        let after = desktop.icons()?;
+    let mismatched_after = |desktop: &dyn Desktop| -> usize {
+        let Some(after) = desktop.icons() else { return moves.len() };
         let positions: HashMap<&str, (i32, i32)> = after.iter().map(|(n, p)| (n.as_str(), *p)).collect();
-        Some(
-            moves
-                .iter()
-                .filter(|(name, x, y)| {
-                    positions.get(name.as_str()).is_none_or(|(px, py)| {
-                        (px - x).abs() > POSITION_TOLERANCE || (py - y).abs() > POSITION_TOLERANCE
-                    })
-                })
-                .count(),
-        )
+        moves
+            .iter()
+            .filter(|(name, x, y)| {
+                positions
+                    .get(name.as_str())
+                    .is_none_or(|(px, py)| (px - x).abs() > POSITION_TOLERANCE || (py - y).abs() > POSITION_TOLERANCE)
+            })
+            .count()
     };
     let mut mismatched = moves.len();
     for attempt in 0..attempts {
         if desktop.position(&moves) {
             std::thread::sleep(pause);
-            mismatched = mismatched_after(desktop).unwrap_or(moves.len());
+            mismatched = mismatched_after(desktop);
         }
         if mismatched == 0 {
             break;
@@ -406,8 +407,19 @@ pub fn restore_on(
         }
     }
     if saved.snap_to_grid {
-        desktop.set_flags(snap, snap);
-        desktop.position(&moves);
+        let snapped = set_flag_with_retries(desktop, snap, snap);
+        if desktop.position(&moves) {
+            std::thread::sleep(pause);
+        }
+        mismatched = mismatched_after(desktop);
+        if !snapped {
+            mismatched = mismatched.max(1);
+        }
+    }
+    let final_flags = desktop.flags();
+    let flags_ok = final_flags.is_some_and(|now| now & auto == 0 && (now & snap != 0) == saved.snap_to_grid);
+    if !flags_ok {
+        mismatched = mismatched.max(1);
     }
     Restored::Applied { expected: moves.len(), mismatched }
 }
@@ -428,15 +440,17 @@ impl Desktop for ComDesktop {
     fn icons(&self) -> Option<IconSnapshot> {
         let items = self.view.items().ok()?;
         let mut found = Vec::new();
+        let mut complete = true;
         for (pidl, name) in items {
             unsafe {
-                if let Ok(point) = self.view.view.GetItemPosition(pidl) {
-                    found.push((name, (point.x, point.y)));
+                match self.view.view.GetItemPosition(pidl) {
+                    Ok(point) => found.push((name, (point.x, point.y))),
+                    Err(_) => complete = false,
                 }
                 CoTaskMemFree(Some(pidl as *const _));
             }
         }
-        Some(found)
+        complete.then_some(found)
     }
 
     fn position(&self, moves: &[(String, i32, i32)]) -> bool {
@@ -519,17 +533,17 @@ pub struct Stored {
     pub failed_restores: u32,
 }
 
-const MAX_FAILED_RESTORES: u32 = 5;
+pub const MAX_FAILED_RESTORES: u32 = 5;
 
 pub fn after_restore(stored: &Stored, outcome: Restored) -> Option<Stored> {
     if outcome.confirmed() {
         return None;
     }
-    let failed = stored.failed_restores + 1;
-    if failed >= MAX_FAILED_RESTORES {
-        return None;
-    }
-    Some(Stored { failed_restores: failed, ..stored.clone() })
+    Some(Stored { failed_restores: stored.failed_restores.saturating_add(1), ..stored.clone() })
+}
+
+pub fn retries_exhausted(stored: &Stored) -> bool {
+    stored.failed_restores >= MAX_FAILED_RESTORES
 }
 
 pub fn icon_area() -> [i32; 4] {
@@ -562,16 +576,30 @@ fn read_stored() -> Option<Stored> {
     serde_json::from_str(&std::fs::read_to_string(store_path()).ok()?).ok()
 }
 
-fn write_stored(stored: &Stored) {
+static OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static STORE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn write_stored(stored: &Stored) -> bool {
+    use std::io::Write;
     let path = store_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    if let Some(parent) = path.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return false;
     }
-    let Ok(text) = serde_json::to_string(stored) else { return };
-    let temporary = path.with_extension("json.tmp");
-    if std::fs::write(&temporary, text).is_ok() && std::fs::rename(&temporary, &path).is_err() {
-        let _ = std::fs::remove_file(&temporary);
+    let Ok(text) = serde_json::to_string(stored) else { return false };
+    let sequence = STORE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = path.with_extension(format!("json.{}.{sequence}.tmp", std::process::id()));
+    let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary) else {
+        return false;
+    };
+    let written = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    if written.is_ok() && std::fs::rename(&temporary, &path).is_ok() {
+        return true;
     }
+    let _ = std::fs::remove_file(&temporary);
+    false
 }
 
 fn wait_for_work_area(target: [i32; 4], timeout_ms: u64) -> bool {
@@ -605,30 +633,30 @@ pub fn process_alive(pid: u32) -> bool {
 
 pub fn begin() -> bool {
     on_sta_thread(|| {
+        let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(stale) = read_stored()
             && !process_alive(stale.owner_pid)
         {
+            if retries_exhausted(&stale) {
+                crate::log::write("the saved desktop icon copy kept failing to restore; it was left untouched");
+                return false;
+            }
             wait_for_work_area(stale.work_area, 1500);
             let outcome = restore_outcome(&stale.layout);
-            match after_restore(&stale, outcome) {
-                Some(kept) => {
-                    crate::log::write("desktop icons could not be restored yet; the saved copy was kept");
-                    write_stored(&kept);
-                    return false;
-                }
-                None => clear(),
+            if let Some(kept) = after_restore(&stale, outcome) {
+                crate::log::write("desktop icons could not be restored yet; the saved copy was kept");
+                write_stored(&kept);
+                return false;
             }
+            clear();
         }
         match capture() {
-            Some(layout) => {
-                write_stored(&Stored {
-                    owner_pid: std::process::id(),
-                    work_area: work_area(),
-                    layout,
-                    failed_restores: 0,
-                });
-                true
-            }
+            Some(layout) => write_stored(&Stored {
+                owner_pid: std::process::id(),
+                work_area: work_area(),
+                layout,
+                failed_restores: 0,
+            }),
             None => false,
         }
     })
@@ -641,6 +669,7 @@ pub fn finish() {
 }
 
 pub fn restore_stored(owner: Option<u32>) -> usize {
+    let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let owned = read_stored().is_none_or(|stored| owner.is_none_or(|pid| pid == stored.owner_pid));
     if owned {
         clear_list_shift();
@@ -651,8 +680,14 @@ pub fn restore_stored(owner: Option<u32>) -> usize {
     }
     wait_for_work_area(stored.work_area, 3000);
     std::thread::sleep(std::time::Duration::from_millis(350));
+    if read_stored().is_none_or(|now| now.owner_pid != stored.owner_pid) {
+        return 0;
+    }
     let outcome = restore_outcome(&stored.layout);
     set_list_area(icon_area());
+    if read_stored().is_none_or(|now| now.owner_pid != stored.owner_pid) {
+        return outcome.moved();
+    }
     match after_restore(&stored, outcome) {
         Some(kept) => {
             crate::log::write("desktop icons could not be restored yet; the saved copy was kept");
@@ -706,6 +741,7 @@ pub fn merge_positions(stored: &mut Layout, current: Layout) {
 }
 
 fn refresh_stored_positions() {
+    let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(mut stored) = read_stored() else { return };
     if stored.owner_pid != std::process::id() {
         return;
@@ -715,7 +751,7 @@ fn refresh_stored_positions() {
         return;
     }
     merge_positions(&mut stored.layout, current);
-    write_stored(&stored);
+    let _ = write_stored(&stored);
 }
 
 pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
@@ -726,6 +762,8 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         let mut stable_since = std::time::Instant::now();
         let mut refreshed_at = std::time::Instant::now();
         let mut shell = crate::taskbar::tray_handle();
+        let mut restore_failures = 0u32;
+        let mut last_restore_failed = false;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             let current_shell = crate::taskbar::tray_handle();
@@ -750,7 +788,9 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 continue;
             }
             let stable_ms = stable_since.elapsed().as_millis() as u64;
-            if should_refresh(stable_ms, refreshed_at.elapsed().as_millis() as u64, current, handled) {
+            if !last_restore_failed
+                && should_refresh(stable_ms, refreshed_at.elapsed().as_millis() as u64, current, handled)
+            {
                 refreshed_at = std::time::Instant::now();
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -758,14 +798,31 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 refresh_stored_positions();
             }
             if keeper_step(previous, current, stable_ms, handled) == KeeperStep::Restore {
-                handled = current;
-                if let Some(stored) = read_stored()
-                    && stored.owner_pid == std::process::id()
-                {
-                    unsafe {
-                        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                let Some(stored) = read_stored().filter(|stored| stored.owner_pid == std::process::id()) else {
+                    handled = current;
+                    continue;
+                };
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                }
+                let outcome = {
+                    let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    restore_outcome(&stored.layout)
+                };
+                if outcome.confirmed() {
+                    handled = current;
+                    restore_failures = 0;
+                    last_restore_failed = false;
+                } else {
+                    restore_failures += 1;
+                    last_restore_failed = true;
+                    if restore_failures >= MAX_FAILED_RESTORES {
+                        crate::log::write("desktop icons could not be restored after the work area changed");
+                        handled = current;
+                        restore_failures = 0;
+                    } else {
+                        stable_since = std::time::Instant::now();
                     }
-                    restore(&stored.layout);
                 }
             }
         }
@@ -786,6 +843,9 @@ mod tests {
         icons: RefCell<Option<IconSnapshot>>,
         position_works: bool,
         flag_log: RefCell<Vec<(u32, u32)>>,
+        set_flags_works: bool,
+        flags_readable: bool,
+        snap_shifts_by: i32,
     }
 
     impl FakeDesktop {
@@ -795,17 +855,23 @@ mod tests {
                 icons: RefCell::new(icons),
                 position_works,
                 flag_log: RefCell::new(Vec::new()),
+                set_flags_works: true,
+                flags_readable: true,
+                snap_shifts_by: 0,
             }
         }
     }
 
     impl Desktop for FakeDesktop {
         fn flags(&self) -> Option<u32> {
-            Some(*self.flags.borrow())
+            self.flags_readable.then(|| *self.flags.borrow())
         }
 
         fn set_flags(&self, mask: u32, value: u32) -> bool {
             self.flag_log.borrow_mut().push((mask, value));
+            if !self.set_flags_works {
+                return false;
+            }
             let mut flags = self.flags.borrow_mut();
             *flags = (*flags & !mask) | (value & mask);
             true
@@ -821,9 +887,11 @@ mod tests {
             }
             let mut icons = self.icons.borrow_mut();
             if let Some(list) = icons.as_mut() {
+                let snapped = *self.flags.borrow() & SNAP != 0;
+                let shift = if snapped { self.snap_shifts_by } else { 0 };
                 for (name, x, y) in moves {
                     if let Some(entry) = list.iter_mut().find(|(n, _)| n == name) {
-                        entry.1 = (*x, *y);
+                        entry.1 = (*x + shift, *y + shift);
                     }
                 }
             }
@@ -854,24 +922,40 @@ mod tests {
     }
 
     #[test]
-    fn auto_arrange_is_always_switched_back_off_after_the_brief_toggle() {
+    fn auto_arrange_is_never_toggled_for_a_user_who_has_it_off() {
         let desktop = FakeDesktop::new(0, Some(vec![("a".into(), (5, 5))]), true);
         let layout = Layout { auto_arrange: false, ..Default::default() };
         let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
         assert!(outcome.confirmed());
         assert_eq!(*desktop.flags.borrow() & AUTO, 0);
-        let log = desktop.flag_log.borrow();
-        assert_eq!(log.iter().filter(|(mask, value)| *mask == AUTO && *value == AUTO).count(), 1);
-        assert_eq!(log.iter().filter(|(mask, value)| *mask == AUTO && *value == 0).count(), 1);
+        assert!(desktop.flag_log.borrow().iter().all(|(mask, _)| *mask != AUTO));
     }
 
     #[test]
-    fn auto_arrange_left_on_by_an_interrupted_restore_is_turned_off() {
+    fn auto_arrange_left_on_by_an_interrupted_restore_is_turned_off_and_verified() {
         let desktop = FakeDesktop::new(AUTO, Some(vec![("a".into(), (5, 5))]), true);
         let layout = Layout { auto_arrange: false, ..Default::default() };
         let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
         assert!(outcome.confirmed());
         assert_eq!(*desktop.flags.borrow() & AUTO, 0);
+    }
+
+    #[test]
+    fn a_flag_that_cannot_be_turned_off_makes_the_restore_unconfirmed() {
+        let mut desktop = FakeDesktop::new(AUTO, Some(vec![("a".into(), (5, 5))]), true);
+        desktop.set_flags_works = false;
+        let layout = Layout { auto_arrange: false, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert!(!outcome.confirmed());
+    }
+
+    #[test]
+    fn unreadable_flags_are_unavailable_and_never_replaced_by_defaults() {
+        let mut desktop = FakeDesktop::new(0, Some(vec![("a".into(), (5, 5))]), true);
+        desktop.flags_readable = false;
+        let outcome = restore_on(&desktop, &Layout::default(), &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Unavailable);
+        assert!(desktop.flag_log.borrow().is_empty());
     }
 
     #[test]
@@ -894,6 +978,15 @@ mod tests {
     }
 
     #[test]
+    fn final_positions_after_snapping_back_are_verified_not_assumed() {
+        let mut desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5))]), true);
+        desktop.snap_shifts_by = 10;
+        let layout = Layout { snap_to_grid: true, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 1 });
+    }
+
+    #[test]
     fn only_icons_still_on_the_desktop_are_moved_and_positions_are_verified() {
         let desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5)), ("b".into(), (9, 9))]), true);
         let layout = Layout { snap_to_grid: true, ..Default::default() };
@@ -905,14 +998,35 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_copy_is_dropped_only_after_confirmation_or_too_many_failures() {
+    fn the_saved_copy_is_never_dropped_by_failures_only_by_confirmation() {
         let stored = sample_stored();
         assert!(after_restore(&stored, Restored::Applied { expected: 2, mismatched: 0 }).is_none());
         let unconfirmed = Restored::Applied { expected: 2, mismatched: 1 };
         let kept = after_restore(&stored, unconfirmed).unwrap();
         assert_eq!(kept.failed_restores, 1);
         let exhausted = Stored { failed_restores: MAX_FAILED_RESTORES - 1, ..stored };
-        assert!(after_restore(&exhausted, unconfirmed).is_none());
+        let last = after_restore(&exhausted, unconfirmed).unwrap();
+        assert!(retries_exhausted(&last));
+        assert_eq!(last.failed_restores, MAX_FAILED_RESTORES);
+        assert!(after_restore(&last, Restored::Unavailable).is_some());
+    }
+
+    #[test]
+    fn writing_the_saved_copy_reports_failure_when_the_folder_is_not_writable() {
+        let dir = std::env::temp_dir().join(format!("pomar-icons-blocked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("Pomar");
+        std::fs::write(&blocker, b"a file where the folder should be").unwrap();
+        let previous = std::env::var("LOCALAPPDATA").ok();
+        unsafe { std::env::set_var("LOCALAPPDATA", &dir) };
+        let written = write_stored(&sample_stored());
+        match previous {
+            Some(value) => unsafe { std::env::set_var("LOCALAPPDATA", value) },
+            None => unsafe { std::env::remove_var("LOCALAPPDATA") },
+        }
+        assert!(!written);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
