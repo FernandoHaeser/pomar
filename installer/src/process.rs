@@ -170,6 +170,10 @@ fn any_exists(files: &[PathBuf]) -> bool {
     files.iter().any(|p| p.exists())
 }
 
+pub fn ensure_no_other_owner() -> Result<(), String> {
+    if live_owner()? { Err("other_instance_running".into()) } else { Ok(()) }
+}
+
 pub fn restore_with_embedded(payload: &[u8]) -> Result<(), String> {
     if live_owner()? {
         return Ok(());

@@ -381,8 +381,15 @@ pub fn finalize_uninstall(dir: &Path) -> Result<(), String> {
 }
 
 pub fn remove_local_data(dir: &Path) -> bool {
+    remove_local_data_with(dir, process::live_owner() != Ok(false))
+}
+
+fn remove_local_data_with(dir: &Path, other_owner_alive: bool) -> bool {
     if !dir.exists() {
         return true;
+    }
+    if other_owner_alive {
+        return false;
     }
     if paths::chain_has_redirect(dir) {
         return false;
@@ -434,6 +441,7 @@ pub fn run_uninstall(
     }
     report(Step::Stop, 10);
     stop_running(dir, payload_exe)?;
+    process::ensure_no_other_owner()?;
 
     report(Step::Files, 35);
     remove_installed_files(dir, keep_uninstaller)?;
@@ -689,6 +697,47 @@ mod tests {
     }
 
     #[test]
+    fn local_data_and_recovery_records_survive_while_another_instance_is_alive() {
+        let root = temp_dir("local-live-owner");
+        for name in ["taskbar-state.json", "work-guard.json", "desktop-icons.json", "pomar.log"] {
+            std::fs::write(root.join(name), b"{}").unwrap();
+        }
+        std::fs::create_dir_all(root.join("WebView2")).unwrap();
+        assert!(!remove_local_data_with(&root, true));
+        for name in ["taskbar-state.json", "work-guard.json", "desktop-icons.json", "pomar.log"] {
+            assert!(root.join(name).exists(), "{name}");
+        }
+        assert!(root.join("WebView2").exists());
+        assert!(remove_local_data_with(&root, false));
+        assert!(!root.join("taskbar-state.json").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn uninstall_is_refused_before_any_deletion_while_another_instance_is_alive() {
+        use windows::Win32::System::Threading::CreateMutexW;
+        let root = temp_dir("uninstall-live-owner");
+        if process::live_owner() != Ok(false) {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+        for name in [EXE_NAME, UNINSTALLER_NAME, LICENSE_NAME, NOTICES_NAME] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        let mutex =
+            unsafe { CreateMutexW(None, false, &windows::core::HSTRING::from("Local\\PomarSingleInstance")) }.unwrap();
+        let result = run_uninstall(&root, false, b"", false, &mut |_, _| {});
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(mutex);
+        }
+        assert_eq!(result, Err("other_instance_running".to_string()));
+        for name in [EXE_NAME, UNINSTALLER_NAME, LICENSE_NAME, NOTICES_NAME] {
+            assert!(root.join(name).exists(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn local_data_with_a_redirected_webview_folder_is_reported_not_followed() {
         let root = temp_dir("local-junction");
         let outside = temp_dir("local-junction-outside");
@@ -701,7 +750,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success());
-        assert!(!remove_local_data(&root));
+        assert!(!remove_local_data_with(&root, false));
         assert!(outside.join("precious.txt").exists());
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(root);
@@ -715,7 +764,7 @@ mod tests {
         std::fs::create_dir_all(root.join("WebView2").join("inner")).unwrap();
         std::fs::write(root.join("WebView2").join("inner").join("x"), b"x").unwrap();
         std::fs::write(root.join("precious.txt"), b"keep").unwrap();
-        remove_local_data(&root);
+        remove_local_data_with(&root, false);
         assert!(!root.join("pomar.log").exists());
         assert!(!root.join("WebView2").exists());
         assert_eq!(std::fs::read(root.join("precious.txt")).unwrap(), b"keep");
