@@ -63,14 +63,23 @@ fn read_saved() -> Option<Saved> {
     serde_json::from_str(&text).ok()
 }
 
-fn write_saved(saved: &Saved) {
-    let path = state_path();
+fn write_atomically(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
-    if let Ok(text) = serde_json::to_string(saved) {
-        let _ = std::fs::write(path, text);
-    }
+    let temporary = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&temporary)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
+fn write_saved(saved: &Saved) -> std::io::Result<()> {
+    let text = serde_json::to_string(saved).map_err(std::io::Error::other)?;
+    write_atomically(&state_path(), &text)
 }
 
 fn clear_saved() {
@@ -338,12 +347,10 @@ fn read_guard() -> Option<WorkGuard> {
 }
 
 pub fn arm_work_guard() {
-    let path = guard_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string(&WorkGuard { owner_pid: std::process::id() }) {
-        let _ = std::fs::write(path, text);
+    let Ok(text) = serde_json::to_string(&WorkGuard { owner_pid: std::process::id() }) else { return };
+    if let Err(e) = write_atomically(&guard_path(), &text) {
+        crate::log::write(&format!("could not record the work area guard: {e}"));
+        return;
     }
     spawn_watchdog();
 }
@@ -358,15 +365,102 @@ fn release_work_guard(only_owner: Option<u32>) -> bool {
     true
 }
 
-fn apply_restore(saved: &Saved) {
-    KEEP_HIDDEN.store(false, Ordering::Relaxed);
-    if saved.hidden_by_window {
-        set_tray_visible(true);
-        force_clean_work_area();
-    } else {
-        set_autohide(saved.restore_autohide);
+pub trait Shell {
+    fn set_autohide(&self, on: bool);
+    fn autohide(&self) -> bool;
+    fn set_tray_visible(&self, visible: bool);
+    fn tray_visible(&self) -> bool;
+    fn clean_work_area(&self);
+}
+
+struct RealShell;
+
+impl Shell for RealShell {
+    fn set_autohide(&self, on: bool) {
+        set_autohide(on);
     }
-    clear_saved();
+
+    fn autohide(&self) -> bool {
+        autohide_enabled()
+    }
+
+    fn set_tray_visible(&self, visible: bool) {
+        set_tray_visible(visible);
+    }
+
+    fn tray_visible(&self) -> bool {
+        tray_visible()
+    }
+
+    fn clean_work_area(&self) {
+        force_clean_work_area();
+    }
+}
+
+pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std::time::Duration) -> bool {
+    for attempt in 0..attempts {
+        if shell.autohide() != saved.restore_autohide {
+            shell.set_autohide(saved.restore_autohide);
+        }
+        if saved.hidden_by_window {
+            if !shell.tray_visible() {
+                shell.set_tray_visible(true);
+            }
+            shell.clean_work_area();
+        }
+        let autohide_ok = shell.autohide() == saved.restore_autohide;
+        let tray_ok = !saved.hidden_by_window || shell.tray_visible();
+        if autohide_ok && tray_ok {
+            return true;
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(pause);
+        }
+    }
+    false
+}
+
+fn apply_restore(saved: &Saved) -> bool {
+    KEEP_HIDDEN.store(false, Ordering::Relaxed);
+    if restore_shell(&RealShell, saved, 10, std::time::Duration::from_millis(150)) {
+        clear_saved();
+        true
+    } else {
+        crate::log::write("could not verify the taskbar restoration; the recovery record was kept");
+        false
+    }
+}
+
+pub fn hide_sequence(
+    shell: &dyn Shell,
+    record: Saved,
+    write: &mut dyn FnMut(&Saved) -> bool,
+    spawn_guard: &mut dyn FnMut() -> bool,
+    took_effect: &mut dyn FnMut() -> bool,
+    clear: &mut dyn FnMut(),
+    start_keeper: &mut dyn FnMut(),
+) -> bool {
+    let mut record = record;
+    if !write(&record) {
+        return false;
+    }
+    if !spawn_guard() {
+        clear();
+        return false;
+    }
+    shell.set_autohide(true);
+    if took_effect() {
+        return true;
+    }
+    record.hidden_by_window = true;
+    if !write(&record) {
+        shell.set_autohide(record.restore_autohide);
+        clear();
+        return false;
+    }
+    shell.set_tray_visible(false);
+    start_keeper();
+    true
 }
 
 fn process_alive(pid: u32) -> bool {
@@ -392,27 +486,34 @@ pub fn hide() -> bool {
     for step in plan_begin(autohide_enabled(), saved, owner_alive) {
         match step {
             Plan::Restore(_) => {
-                if let Some(saved) = saved {
-                    apply_restore(&saved);
+                if let Some(saved) = saved
+                    && !apply_restore(&saved)
+                {
+                    return false;
                 }
             }
             Plan::Hide { restore_autohide } => {
-                let mut record = Saved {
+                let record = Saved {
                     restore_autohide,
                     owner_pid: std::process::id(),
                     hidden_by_window: false,
                     original_work: None,
                 };
-                write_saved(&record);
-                spawn_watchdog();
-                set_autohide(true);
-                if !autohide_took_effect() {
-                    record.hidden_by_window = true;
-                    write_saved(&record);
-                    set_tray_visible(false);
-                    start_keeper();
-                }
-                hidden = true;
+                hidden = hide_sequence(
+                    &RealShell,
+                    record,
+                    &mut |saved| match write_saved(saved) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            crate::log::write(&format!("could not record the taskbar state: {e}"));
+                            false
+                        }
+                    },
+                    &mut spawn_watchdog,
+                    &mut autohide_took_effect,
+                    &mut clear_saved,
+                    &mut start_keeper,
+                );
             }
             Plan::Nothing => {}
         }
@@ -436,8 +537,7 @@ pub fn restore_if_stuck() -> bool {
     if let Some(saved) = read_saved()
         && !process_alive(saved.owner_pid)
     {
-        apply_restore(&saved);
-        repaired = true;
+        repaired = apply_restore(&saved);
     }
     if let Some(guard) = read_guard()
         && !process_alive(guard.owner_pid)
@@ -449,17 +549,26 @@ pub fn restore_if_stuck() -> bool {
 
 static WATCHDOG_SPAWNED: AtomicBool = AtomicBool::new(false);
 
-fn spawn_watchdog() {
+fn spawn_watchdog() -> bool {
     use std::os::windows::process::CommandExt;
-    if WATCHDOG_SPAWNED.swap(true, Ordering::Relaxed) {
-        return;
+    if WATCHDOG_SPAWNED.load(Ordering::Relaxed) {
+        return true;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe)
-            .arg("--taskbar-watchdog")
-            .arg(std::process::id().to_string())
-            .creation_flags(CREATE_NO_WINDOW.0 | DETACHED_PROCESS.0)
-            .spawn();
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let spawned = std::process::Command::new(exe)
+        .arg("--taskbar-watchdog")
+        .arg(std::process::id().to_string())
+        .creation_flags(CREATE_NO_WINDOW.0 | DETACHED_PROCESS.0)
+        .spawn();
+    match spawned {
+        Ok(_) => {
+            WATCHDOG_SPAWNED.store(true, Ordering::Relaxed);
+            true
+        }
+        Err(e) => {
+            crate::log::write(&format!("could not start the taskbar watchdog: {e}"));
+            false
+        }
     }
 }
 
@@ -579,6 +688,184 @@ mod tests {
         assert_eq!(visible_strip(MONITOR, shown), 48);
         let gone = Area { left: 0, top: 1080, right: 1920, bottom: 1128 };
         assert_eq!(visible_strip(MONITOR, gone), 0);
+    }
+
+    use std::cell::RefCell;
+
+    struct FakeShell {
+        autohide: RefCell<bool>,
+        tray: RefCell<bool>,
+        autohide_applies_after: RefCell<u32>,
+        log: RefCell<Vec<String>>,
+        cleaned: RefCell<u32>,
+    }
+
+    impl FakeShell {
+        fn new(autohide: bool, tray: bool, delay: u32) -> FakeShell {
+            FakeShell {
+                autohide: RefCell::new(autohide),
+                tray: RefCell::new(tray),
+                autohide_applies_after: RefCell::new(delay),
+                log: RefCell::new(Vec::new()),
+                cleaned: RefCell::new(0),
+            }
+        }
+    }
+
+    impl Shell for FakeShell {
+        fn set_autohide(&self, on: bool) {
+            self.log.borrow_mut().push(format!("autohide={on}"));
+            let mut delay = self.autohide_applies_after.borrow_mut();
+            if *delay > 0 {
+                *delay -= 1;
+            } else {
+                *self.autohide.borrow_mut() = on;
+            }
+        }
+
+        fn autohide(&self) -> bool {
+            *self.autohide.borrow()
+        }
+
+        fn set_tray_visible(&self, visible: bool) {
+            self.log.borrow_mut().push(format!("tray={visible}"));
+            *self.tray.borrow_mut() = visible;
+        }
+
+        fn tray_visible(&self) -> bool {
+            *self.tray.borrow()
+        }
+
+        fn clean_work_area(&self) {
+            *self.cleaned.borrow_mut() += 1;
+        }
+    }
+
+    fn record(hidden_by_window: bool, restore_autohide: bool) -> Saved {
+        Saved { restore_autohide, owner_pid: 1, hidden_by_window, original_work: None }
+    }
+
+    const NO_PAUSE: std::time::Duration = std::time::Duration::from_millis(0);
+
+    #[test]
+    fn restoring_a_window_hidden_taskbar_also_restores_autohide_independently() {
+        let shell = FakeShell::new(true, false, 0);
+        assert!(restore_shell(&shell, &record(true, false), 3, NO_PAUSE));
+        assert!(!shell.autohide());
+        assert!(shell.tray_visible());
+        assert!(*shell.cleaned.borrow() >= 1);
+    }
+
+    #[test]
+    fn restoring_without_the_window_flag_does_not_touch_the_tray_window() {
+        let shell = FakeShell::new(true, true, 0);
+        assert!(restore_shell(&shell, &record(false, false), 3, NO_PAUSE));
+        assert!(!shell.log.borrow().iter().any(|entry| entry.starts_with("tray=")));
+    }
+
+    #[test]
+    fn a_late_autohide_change_is_retried_until_it_takes_effect() {
+        let shell = FakeShell::new(true, true, 2);
+        assert!(restore_shell(&shell, &record(false, false), 5, NO_PAUSE));
+        assert!(!shell.autohide());
+    }
+
+    #[test]
+    fn restoration_reports_failure_when_the_shell_never_cooperates() {
+        let shell = FakeShell::new(true, true, 100);
+        assert!(!restore_shell(&shell, &record(false, false), 3, NO_PAUSE));
+    }
+
+    #[test]
+    fn hide_does_not_touch_the_shell_when_the_record_cannot_be_written() {
+        let shell = FakeShell::new(false, true, 0);
+        let hidden = hide_sequence(
+            &shell,
+            record(false, false),
+            &mut |_| false,
+            &mut || true,
+            &mut || true,
+            &mut || {},
+            &mut || {},
+        );
+        assert!(!hidden);
+        assert!(shell.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn hide_does_not_touch_the_shell_when_the_watchdog_cannot_start() {
+        let shell = FakeShell::new(false, true, 0);
+        let mut cleared = false;
+        let hidden = hide_sequence(
+            &shell,
+            record(false, false),
+            &mut |_| true,
+            &mut || false,
+            &mut || true,
+            &mut || cleared = true,
+            &mut || {},
+        );
+        assert!(!hidden);
+        assert!(cleared);
+        assert!(shell.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn late_autohide_failure_records_the_window_flag_before_hiding_the_window() {
+        let shell = FakeShell::new(false, true, 0);
+        let writes = RefCell::new(Vec::new());
+        let hidden = hide_sequence(
+            &shell,
+            record(false, false),
+            &mut |saved| {
+                writes.borrow_mut().push((saved.hidden_by_window, shell.log.borrow().clone()));
+                true
+            },
+            &mut || true,
+            &mut || false,
+            &mut || {},
+            &mut || {},
+        );
+        assert!(hidden);
+        let writes = writes.borrow();
+        assert_eq!(writes.len(), 2);
+        assert_eq!(writes[0], (false, Vec::new()));
+        assert_eq!(writes[1], (true, vec!["autohide=true".to_string()]));
+        assert_eq!(shell.log.borrow().last().map(String::as_str), Some("tray=false"));
+    }
+
+    #[test]
+    fn failing_to_record_the_window_flag_undoes_the_autohide_change() {
+        let shell = FakeShell::new(false, true, 0);
+        let calls = RefCell::new(0);
+        let mut cleared = false;
+        let hidden = hide_sequence(
+            &shell,
+            record(false, false),
+            &mut |_| {
+                *calls.borrow_mut() += 1;
+                *calls.borrow() == 1
+            },
+            &mut || true,
+            &mut || false,
+            &mut || cleared = true,
+            &mut || {},
+        );
+        assert!(!hidden);
+        assert!(cleared);
+        assert!(!shell.autohide());
+        assert!(shell.tray_visible());
+    }
+
+    #[test]
+    fn atomic_write_leaves_no_temporary_file_and_replaces_the_old_content() {
+        let dir = std::env::temp_dir().join(format!("pomar-atomic-{}", std::process::id()));
+        let path = dir.join("state.json");
+        write_atomically(&path, "one").unwrap();
+        write_atomically(&path, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
