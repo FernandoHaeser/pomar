@@ -5,7 +5,10 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
-use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetWindowLongW, HWND_TOPMOST, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetWindowPos, WS_EX_TOPMOST,
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Geometry {
@@ -182,6 +185,7 @@ pub fn apply(face: isize, shelf: isize, geometry: &Geometry, edge: Edge, offset:
     let (offset_x, offset_y) = if matches!(edge, Edge::Left | Edge::Right) { (offset, 0) } else { (0, offset) };
     let face_hwnd = HWND(face as *mut c_void);
     let shelf_hwnd = HWND(shelf as *mut c_void);
+    let keep_order = if is_topmost(face_hwnd) { SWP_NOZORDER } else { SET_WINDOW_POS_FLAGS(0) };
     unsafe {
         let _ = SetWindowPos(
             face_hwnd,
@@ -190,7 +194,7 @@ pub fn apply(face: isize, shelf: isize, geometry: &Geometry, edge: Edge, offset:
             geometry.face.top + offset_y,
             geometry.face.right - geometry.face.left,
             geometry.face.bottom - geometry.face.top,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW | keep_order,
         );
         let _ = SetWindowPos(
             shelf_hwnd,
@@ -202,6 +206,10 @@ pub fn apply(face: isize, shelf: isize, geometry: &Geometry, edge: Edge, offset:
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
     }
+}
+
+fn is_topmost(hwnd: HWND) -> bool {
+    unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }
 
 #[cfg(test)]
