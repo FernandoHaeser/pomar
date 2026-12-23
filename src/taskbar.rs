@@ -130,6 +130,11 @@ pub fn tray_visible() -> bool {
     tray_windows().iter().any(|hwnd| unsafe { IsWindowVisible(*hwnd).as_bool() })
 }
 
+fn all_trays_visible() -> bool {
+    let windows = tray_windows();
+    !windows.is_empty() && windows.iter().all(|hwnd| unsafe { IsWindowVisible(*hwnd).as_bool() })
+}
+
 fn set_tray_visible(visible: bool) {
     for hwnd in tray_windows() {
         unsafe {
@@ -215,11 +220,27 @@ pub fn reclaim_hidden_tray_area() {
     }
 }
 
+static KEEPER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+pub fn stop_thread(flag: &AtomicBool, slot: &std::sync::Mutex<Option<std::thread::JoinHandle<()>>>) {
+    flag.store(false, Ordering::Relaxed);
+    let handle = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    if let Some(handle) = handle
+        && handle.thread().id() != std::thread::current().id()
+    {
+        let _ = handle.join();
+    }
+}
+
+fn stop_keeper() {
+    stop_thread(&KEEP_HIDDEN, &KEEPER);
+}
+
 fn start_keeper() {
     if KEEP_HIDDEN.swap(true, Ordering::Relaxed) {
         return;
     }
-    std::thread::spawn(|| {
+    let handle = std::thread::spawn(|| {
         while KEEP_HIDDEN.load(Ordering::Relaxed) {
             for hwnd in tray_windows() {
                 unsafe {
@@ -238,6 +259,7 @@ fn start_keeper() {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     });
+    *KEEPER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
 }
 
 pub fn visible_strip(monitor: Area, tray: Area) -> i32 {
@@ -371,9 +393,12 @@ fn release_work_guard(only_owner: Option<u32>) -> bool {
     true
 }
 
+const RESTORE_ATTEMPTS: u32 = 10;
+const RESTORE_PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
+
 pub trait Shell {
     fn set_autohide(&self, on: bool);
-    fn autohide(&self) -> bool;
+    fn autohide(&self) -> Option<bool>;
     fn set_tray_visible(&self, visible: bool);
     fn tray_visible(&self) -> bool;
     fn clean_work_area(&self);
@@ -386,8 +411,14 @@ impl Shell for RealShell {
         set_autohide(on);
     }
 
-    fn autohide(&self) -> bool {
-        autohide_enabled()
+    fn autohide(&self) -> Option<bool> {
+        let first = tray_handle();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let second = tray_handle();
+        if first == 0 || first != second {
+            return None;
+        }
+        Some(autohide_enabled())
     }
 
     fn set_tray_visible(&self, visible: bool) {
@@ -395,7 +426,7 @@ impl Shell for RealShell {
     }
 
     fn tray_visible(&self) -> bool {
-        tray_visible()
+        all_trays_visible()
     }
 
     fn clean_work_area(&self) {
@@ -405,7 +436,7 @@ impl Shell for RealShell {
 
 pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std::time::Duration) -> bool {
     for attempt in 0..attempts {
-        if shell.autohide() != saved.restore_autohide {
+        if shell.autohide().is_some_and(|current| current != saved.restore_autohide) {
             shell.set_autohide(saved.restore_autohide);
         }
         if saved.hidden_by_window {
@@ -414,7 +445,7 @@ pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std
             }
             shell.clean_work_area();
         }
-        let autohide_ok = shell.autohide() == saved.restore_autohide;
+        let autohide_ok = shell.autohide() == Some(saved.restore_autohide);
         let tray_ok = !saved.hidden_by_window || shell.tray_visible();
         if autohide_ok && tray_ok {
             return true;
@@ -428,7 +459,7 @@ pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std
 
 fn restore_taskbar_now() {
     if let Some(saved) = read_saved() {
-        let restored = restore_shell(&RealShell, &saved, 10, std::time::Duration::from_millis(150));
+        let restored = restore_shell(&RealShell, &saved, RESTORE_ATTEMPTS, RESTORE_PAUSE);
         if restored {
             clear_saved();
         }
@@ -436,8 +467,8 @@ fn restore_taskbar_now() {
 }
 
 fn apply_restore(saved: &Saved) -> bool {
-    KEEP_HIDDEN.store(false, Ordering::Relaxed);
-    if restore_shell(&RealShell, saved, 10, std::time::Duration::from_millis(150)) {
+    stop_keeper();
+    if restore_shell(&RealShell, saved, RESTORE_ATTEMPTS, RESTORE_PAUSE) {
         clear_saved();
         true
     } else {
@@ -467,10 +498,12 @@ pub fn hide_sequence(
     if took_effect() {
         return true;
     }
+    let before_window_flag = record;
     record.hidden_by_window = true;
     if !write(&record) {
-        shell.set_autohide(record.restore_autohide);
-        clear();
+        if restore_shell(shell, &before_window_flag, RESTORE_ATTEMPTS, RESTORE_PAUSE) {
+            clear();
+        }
         return false;
     }
     shell.set_tray_visible(false);
@@ -853,6 +886,8 @@ mod tests {
         autohide_applies_after: RefCell<u32>,
         log: RefCell<Vec<String>>,
         cleaned: RefCell<u32>,
+        unavailable_reads: RefCell<u32>,
+        ignore_turning_off: bool,
     }
 
     impl FakeShell {
@@ -863,6 +898,8 @@ mod tests {
                 autohide_applies_after: RefCell::new(delay),
                 log: RefCell::new(Vec::new()),
                 cleaned: RefCell::new(0),
+                unavailable_reads: RefCell::new(0),
+                ignore_turning_off: false,
             }
         }
     }
@@ -873,13 +910,19 @@ mod tests {
             let mut delay = self.autohide_applies_after.borrow_mut();
             if *delay > 0 {
                 *delay -= 1;
+            } else if self.ignore_turning_off && !on {
             } else {
                 *self.autohide.borrow_mut() = on;
             }
         }
 
-        fn autohide(&self) -> bool {
-            *self.autohide.borrow()
+        fn autohide(&self) -> Option<bool> {
+            let mut unavailable = self.unavailable_reads.borrow_mut();
+            if *unavailable > 0 {
+                *unavailable -= 1;
+                return None;
+            }
+            Some(*self.autohide.borrow())
         }
 
         fn set_tray_visible(&self, visible: bool) {
@@ -906,7 +949,7 @@ mod tests {
     fn restoring_a_window_hidden_taskbar_also_restores_autohide_independently() {
         let shell = FakeShell::new(true, false, 0);
         assert!(restore_shell(&shell, &record(true, false), 3, NO_PAUSE));
-        assert!(!shell.autohide());
+        assert_eq!(shell.autohide(), Some(false));
         assert!(shell.tray_visible());
         assert!(*shell.cleaned.borrow() >= 1);
     }
@@ -922,7 +965,7 @@ mod tests {
     fn a_late_autohide_change_is_retried_until_it_takes_effect() {
         let shell = FakeShell::new(true, true, 2);
         assert!(restore_shell(&shell, &record(false, false), 5, NO_PAUSE));
-        assert!(!shell.autohide());
+        assert_eq!(shell.autohide(), Some(false));
     }
 
     #[test]
@@ -1008,8 +1051,60 @@ mod tests {
         );
         assert!(!hidden);
         assert!(cleared);
-        assert!(!shell.autohide());
+        assert_eq!(shell.autohide(), Some(false));
         assert!(shell.tray_visible());
+    }
+
+    #[test]
+    fn an_unavailable_shell_state_is_never_read_as_visible_or_zero() {
+        let shell = FakeShell::new(true, true, 0);
+        *shell.unavailable_reads.borrow_mut() = 1000;
+        assert!(!restore_shell(&shell, &record(false, false), 3, NO_PAUSE));
+        assert!(shell.log.borrow().is_empty());
+        *shell.unavailable_reads.borrow_mut() = 2;
+        assert!(restore_shell(&shell, &record(false, false), 5, NO_PAUSE));
+        assert_eq!(shell.autohide(), Some(false));
+    }
+
+    #[test]
+    fn a_rollback_that_cannot_be_confirmed_keeps_the_recovery_record() {
+        let mut shell = FakeShell::new(false, true, 0);
+        shell.ignore_turning_off = true;
+        let calls = RefCell::new(0);
+        let mut cleared = false;
+        let hidden = hide_sequence(
+            &shell,
+            record(false, false),
+            &mut |_| {
+                *calls.borrow_mut() += 1;
+                *calls.borrow() == 1
+            },
+            &mut || true,
+            &mut || false,
+            &mut || cleared = true,
+            &mut || {},
+        );
+        assert!(!hidden);
+        assert!(!cleared);
+    }
+
+    #[test]
+    fn stopping_the_keeper_waits_for_its_thread_before_returning() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let flag = Arc::new(AtomicBool::new(true));
+        let finished = Arc::new(AtomicBool::new(false));
+        let slot = std::sync::Mutex::new(None);
+        let (thread_flag, thread_finished) = (flag.clone(), finished.clone());
+        *slot.lock().unwrap() = Some(std::thread::spawn(move || {
+            while thread_flag.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            thread_finished.store(true, Ordering::Relaxed);
+        }));
+        stop_thread(&flag, &slot);
+        assert!(finished.load(Ordering::Relaxed));
     }
 
     #[test]
