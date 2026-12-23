@@ -10,6 +10,8 @@ $manifest = Get-Content (Join-Path $root "Cargo.toml") -Raw
 if ($manifest -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "version not found in Cargo.toml" }
 $version = $Matches[1]
 
+$env:POMAR_REQUIRE_PAYLOAD = "1"
+
 if (-not $SkipBuild) {
     cargo build --release --locked -p pomar
     if ($LASTEXITCODE -ne 0) { throw "cargo build pomar failed" }

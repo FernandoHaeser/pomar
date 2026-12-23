@@ -29,13 +29,17 @@ fn third_party_notices_cover_the_core_dependencies() {
     assert!(text.contains("MIT"));
 }
 
+fn node_required() -> bool {
+    std::env::var("POMAR_REQUIRE_NODE").is_ok_and(|value| value == "1")
+}
+
 #[test]
-fn ui_unit_tests_pass_when_node_is_available() {
+fn ui_unit_tests_pass() {
     let files = test_files();
     assert!(!files.is_empty(), "no *.test.js, *.test.mjs or *.test.cjs files found in tests/");
     let output = match Command::new("node").arg("--test").args(&files).output() {
         Ok(output) => output,
-        Err(e) if e.kind() == ErrorKind::NotFound => return,
+        Err(e) if e.kind() == ErrorKind::NotFound && !node_required() => return,
         Err(e) => panic!("could not run node: {e}"),
     };
     assert!(

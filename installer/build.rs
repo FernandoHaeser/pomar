@@ -10,7 +10,12 @@ fn main() {
         .unwrap_or_else(|_| root.join("target").join("release").join("pomar.exe"));
     println!("cargo:rerun-if-env-changed=POMAR_PAYLOAD");
     println!("cargo:rerun-if-changed={}", payload.display());
+    println!("cargo:rerun-if-env-changed=POMAR_REQUIRE_PAYLOAD");
     let bytes = std::fs::read(&payload).unwrap_or_default();
+    if std::env::var("POMAR_REQUIRE_PAYLOAD").is_ok_and(|value| value == "1") {
+        let valid = bytes.len() > 100_000 && bytes.starts_with(b"MZ");
+        assert!(valid, "payload {} is missing, empty or not an executable; build pomar first", payload.display());
+    }
     std::fs::write(out_dir.join("payload.bin"), &bytes).unwrap();
 
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();

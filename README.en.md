@@ -60,7 +60,7 @@ Pomar has no telemetry, update checker or network traffic of its own; the launch
 
 ## Build and run
 
-Requirements: Windows 11 (WebView2 Runtime is built in), stable Rust 1.85+ with the MSVC toolchain and Visual Studio Build Tools (C++).
+Requirements: Windows 11 (WebView2 Runtime is built in), stable Rust 1.92+ with the MSVC toolchain and Visual Studio Build Tools (C++).
 
 ```powershell
 cargo build --release

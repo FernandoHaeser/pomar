@@ -124,7 +124,7 @@ Modo silencioso, para scripts:
 
 ### Compilar do código
 
-**Requisitos:** Windows 11 com WebView2 Runtime (já vem no sistema), Rust estável 1.85+ com toolchain MSVC e Visual Studio Build Tools (C++).
+**Requisitos:** Windows 11 com WebView2 Runtime (já vem no sistema), Rust estável 1.92+ com toolchain MSVC e Visual Studio Build Tools (C++).
 
 ```powershell
 git clone <url-do-repositorio> pomar
