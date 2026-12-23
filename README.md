@@ -4,7 +4,7 @@
 
 <p align="center"><b>O dock livre para o Windows 11.</b></p>
 
-<p align="center">Apache-2.0 · Windows 11 · Rust · alpha · sem administrador · sem injeção de DLL</p>
+<p align="center">Apache-2.0 · Windows 11 · Rust · release candidate 0.0.1-rc.1 · sem administrador · sem injeção de DLL</p>
 
 <p align="center">
   <a href="#o-que-é">O que é</a> ·
@@ -22,7 +22,7 @@ Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma
 
 É **gratuito e de código aberto** (Apache-2.0), escrito em Rust, e **não injeta nada no Explorer**: roda como um programa comum, em um processo só, usando apenas APIs públicas do Windows.
 
-> **Status: alpha.** Dock, barra, Central de Controle, Configurações e instalador funcionam e são usáveis, mas há limitações conhecidas (veja [abaixo](#limitações-conhecidas)). Baixe o instalador na página de [Releases](../../releases).
+> **Release candidate 0.0.1-rc.1 (pré-lançamento).** Dock, barra, Central de Controle, Configurações e instalador funcionam e são usáveis, mas esta versão ainda está em teste e pode ter falhas. Há limitações conhecidas (veja [abaixo](#limitações-conhecidas)) e o que mudou está no [CHANGELOG](CHANGELOG.md). Baixe o instalador na página de [Releases](../../releases), onde esta versão aparece marcada como pré-lançamento.
 
 <p align="center">
   <img alt="Pomar sobre um wallpaper claro: barra de menu de vidro no topo e dock embaixo" src="docs/img/scene-dune.png" width="90%">
@@ -91,6 +91,8 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 - [ ] Captura de fundo mais barata (Windows.Graphics.Capture), launcher com atalho global, visão de janelas e tema de janelas (módulos opcionais)
 
 ## Instalação
+
+**Requisitos:** Windows 11 (testado na build 26300), 64 bits, com o WebView2 Runtime (já vem no sistema). Não precisa de administrador. O Pomar não foi validado no Windows 10.
 
 ### Instalador (recomendado)
 
@@ -243,7 +245,7 @@ O plano completo, com a lista da v1, está em [docs/roadmap.md](docs/roadmap.md)
 
 ## Limitações conhecidas
 
-O Pomar é alpha. Seja franco com você mesmo antes de usar como dock principal:
+Esta é uma release candidate. Seja franco com você mesmo antes de usar como dock principal:
 
 - Apps da Microsoft Store e empacotados são fixados pelo `AppUserModelID` quando o item é fixado pelo menu ou arrastando o app aberto; atalhos soltos que apontam para `WindowsApps` guardam o caminho com versão. Veja [docs/dock-fixar.md](docs/dock-fixar.md).
 - A área transparente acima do dock captura cliques do mouse.
@@ -253,7 +255,10 @@ O Pomar é alpha. Seja franco com você mesmo antes de usar como dock principal:
 - Dispositivos Bluetooth só são listados: conectar/desconectar abre as Configurações. Redes Wi-Fi novas (com senha) também abrem as Configurações.
 - Brilho funciona em telas internas (WMI). Monitores externos (DDC/CI) ainda não são suportados: o controle fica desabilitado.
 - Neste Windows 11 (build 26300) o auto-ocultar oficial da barra de tarefas não surte efeito; o Pomar oculta a janela dela e o Explorer continua reservando a faixa, então janelas maximizadas param nela.
-- Não testado em DPI diferente de 100%, em vários monitores nem após o reinício do `explorer.exe`. Veja o [relatório de testes](docs/test-report.md).
+- Testado em 100%, 125% e 150% de escala, mas não em vários monitores nem após o reinício do `explorer.exe`. Veja o [relatório de testes](docs/test-report.md).
+- Ao apertar a tecla Windows em rajadas, o foco do SearchHost aparece de forma transitória em cerca de 3,2% das rajadas medidas; e em cerca de 0,4% das capturas de teste o dock não apareceu.
+- O comportamento com a tela de bloqueio não foi validado.
+- Só foi validado no Windows 11.
 - O instalador e o executável não são assinados: o SmartScreen pode avisar.
 
 ## Como contribuir

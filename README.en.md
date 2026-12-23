@@ -4,7 +4,7 @@
 
 <p align="center"><b>The free dock for Windows 11.</b></p>
 
-<p align="center">Apache-2.0 · Windows 11 · Rust · alpha</p>
+<p align="center">Apache-2.0 · Windows 11 · Rust · release candidate 0.0.1-rc.1</p>
 
 <p align="center"><a href="README.md">Português</a> · English</p>
 
@@ -16,7 +16,7 @@ Pomar is a free, open source **app dock for Windows 11**: a glass shelf at the b
   <img alt="The Pomar dock with the cursor over Terminal" src="docs/img/scene-dune.png" width="720">
 </p>
 
-> **Status: alpha.** It works, but there is no installer or published binary yet, and there are known limitations (primary monitor only, transparent area above the dock captures clicks, Store apps matched by executable name, untested at non-100% DPI).
+> **Release candidate 0.0.1-rc.1 (pre-release).** It works and has its own installer, but this version is still being tested and may have bugs. See [Known limitations](#known-limitations) and the [CHANGELOG](CHANGELOG.md#english). Releases are published as pre-releases on the [Releases](../../releases) page.
 
 ## What works today
 
@@ -26,13 +26,27 @@ Pomar is a free, open source **app dock for Windows 11**: a glass shelf at the b
 - **System:** no taskbar button (tray icon only), hides and restores the Windows taskbar, glass Settings window that applies live, own installer
 - Pinned apps from a shortcuts folder and/or `config.json`, running indicator, click to open or focus, work-area reservation or auto-hide, automatic config reload
 
-Planned: drag to reorder, Store apps, multiple monitors, a launcher and a window overview. See [docs/roadmap.md](docs/roadmap.md) (Portuguese).
+Planned: multiple monitors, a window overview and a cheaper background capture. See [docs/roadmap.md](docs/roadmap.md) (Portuguese).
 
 ## Install
+
+**Requirements:** Windows 11 (tested on build 26300), 64-bit, with the WebView2 Runtime (built in). No administrator rights needed. Windows 10 is not validated.
 
 Download `pomar-setup-<version>.exe` from [Releases](../../releases) and run it. It is Pomar's own installer (Rust + WebView2), per-user (`%LOCALAPPDATA%\Programs\Pomar`), no admin rights. Silent mode: `pomar-setup.exe /S [/D=<dir>] [/DESKTOP] [/NOSTARTUP] [/KEEPTASKBAR] [/LAUNCH]`. Uninstall from Installed apps or `uninstall.exe /S`. A portable zip and `SHA256SUMS.txt` are attached to each release.
 
 Pomar has no taskbar button, only a tray icon. By default it hides the Windows taskbar while running and restores it on exit, on crash and at the next start (`pomar.exe --restore-taskbar` to do it by hand; `--keep-taskbar` or the Settings option to keep it).
+
+To uninstall, use Installed apps, or run `uninstall.exe` from the install folder (`/S` for silent, `/REMOVESETTINGS` to also delete `%APPDATA%\Pomar`). The uninstaller closes Pomar and restores the Windows taskbar. The installer and the executable are not code-signed, so SmartScreen may warn.
+
+## Known limitations
+
+- Primary monitor only (bar and dock); multiple monitors and `explorer.exe` restarts were not tested.
+- Tested at 100%, 125% and 150% display scale, on Windows 11 only.
+- When pressing the Windows key in quick bursts, SearchHost focus flashes briefly in about 3.2% of measured bursts; the dock was missing in about 0.4% of test captures.
+- Behavior with the lock screen was not validated.
+- The glass background comes from a screen capture (3 fps idle, 30 fps animating): DRM-protected video renders black.
+- The transparent area above the dock captures mouse clicks.
+- Installer and executable are unsigned.
 
 ## Build and run
 
@@ -55,8 +69,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT
 [Apache-2.0](LICENSE). Pomar is independent and **not affiliated with, sponsored by or endorsed by** Apple Inc., Microsoft Corporation or Yadokari. All trademarks belong to their owners. The "Pomar" name and logo are not licensed for use as a trademark; forks should rename and rebrand (see [branding/brand.md](branding/brand.md)).
 
 
-## What is new (0.2)
-
-- Liquid-glass material of our own (blur, edge refraction, specular rim, shadow, light/dark adaptation).
-- Top menu bar (appbar) with focused app, clock and status items.
-- Control Center: Wi-Fi, Bluetooth, airplane mode, Do Not Disturb, dark mode, brightness and volume. See the [test report](docs/test-report.md) (pt-BR) for what was verified on real hardware.
