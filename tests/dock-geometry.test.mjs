@@ -101,3 +101,45 @@ test("movedOrder moves one id without touching the others", () => {
   assert.deepEqual(geometry.movedOrder(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
   assert.deepEqual(geometry.movedOrder(["a", "b", "c", "d"], 3, 1), ["a", "d", "b", "c"]);
 });
+
+test("grip stays centered between the neighbours of a magnified pair", () => {
+  const motion = geometry.gripMotion({ shift: -10, scale: 1.5 }, { shift: 10, scale: 1.5 }, 40);
+  assert.equal(motion.shift, 0);
+  assert.equal(motion.scale, 1.5);
+});
+
+test("grip follows the left neighbour edge when only that side grows", () => {
+  const motion = geometry.gripMotion({ shift: -4, scale: 1.4 }, { shift: 0, scale: 1 }, 40);
+  assert.ok(Math.abs(motion.shift - 2) < 1e-9);
+  assert.ok(Math.abs(motion.scale - 1.2) < 1e-9);
+});
+
+test("trailing grip follows the last item edge", () => {
+  const motion = geometry.gripMotion({ shift: 6, scale: 1.3 }, null, 50);
+  assert.equal(motion.shift, 6 + 7.5);
+  assert.equal(motion.scale, 1.3);
+  assert.deepEqual(geometry.gripMotion(null, null, 50), { shift: 0, scale: 1 });
+});
+
+test("grip transform scales across the dock axis only", () => {
+  assert.equal(geometry.gripTransform({ shift: 0, scale: 1 }, false), "");
+  assert.equal(geometry.gripTransform({ shift: 3, scale: 1.25 }, false), "translateX(3.00px) scaleY(1.2500)");
+  assert.equal(geometry.gripTransform({ shift: 3, scale: 1.25 }, true), "translateY(3.00px) scaleX(1.2500)");
+});
+
+test("resize limits keep the dock inside the available length", () => {
+  const limits = geometry.resizeLimits(14, 16, 40, 1900, 32, 128);
+  assert.equal(limits.min, 32);
+  assert.equal(limits.max, 116);
+  assert.ok(40 + 14 * (limits.max + 16) <= 1900);
+  assert.equal(geometry.resizeLimits(4, 16, 40, 1900, 32, 128).max, 128);
+  assert.equal(geometry.resizeLimits(60, 16, 40, 1900, 32, 128).max, 32);
+  assert.equal(geometry.resizeLimits(4, 16, 40, Infinity, 32, 128).max, 128);
+});
+
+test("clamped size stays inside the limits", () => {
+  const limits = { min: 32, max: 100 };
+  assert.equal(geometry.clampSize(10, limits), 32);
+  assert.equal(geometry.clampSize(250, limits), 100);
+  assert.equal(geometry.clampSize(60.4, limits), 60);
+});

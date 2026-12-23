@@ -98,3 +98,11 @@ O dock mudava de largura de uma vez quando um app abria ou fechava (item novo co
 Evidência por captura real (frames a cada 10 ms, 100%): abrir o Paint levou a borda esquerda do vidro de 204 para 180 px em cerca de 26 quadros, sem salto; fechar fez o caminho inverso em cerca de 15 quadros. Em 125% e 150% o dock em repouso aparece inteiro (último ícone, divisor e pontos de app aberto dentro do vidro), centralizado em 960 px e com a mesma margem inferior.
 
 Limite conhecido: a troca de escala do Windows reorganiza os ícones da área de trabalho; a restauração do layout salvo desfaz isso.
+
+## Quarta rodada do QA (23/12/2026): linha divisora do dock
+
+A linha separadora já era uma alça (cursor de redimensionar, arrasto muda o tamanho dos ícones), mas estava mal ajustada: com altura de ícone mais 8 px e alinhada ao centro da faixa inteira do dock, ela ficava cerca de 7 px acima do centro dos ícones; não acompanhava a ampliação; e o arrasto aceitava tamanhos maiores do que cabem na tela, que o dock então encolhia por conta própria.
+
+Agora a linha ocupa a mesma altura dos ícones, alinhada pela base como eles (portanto centralizada), com o traço a 72% dessa altura. Durante a ampliação ela se desloca para o meio entre os dois vizinhos e cresce com a média da escala deles, em qualquer borda. O arrasto aplica o novo tamanho na hora no próprio dock (sem esperar a volta do Rust) e o vidro acompanha a cada passo. Limites: mínimo de 32 px e máximo de 128 px, reduzido para o maior tamanho em que todos os itens ainda cabem na largura do monitor (o rótulo mostra o valor já limitado). Documentação de uso: arraste a linha para cima ou para baixo (dock embaixo) ou para os lados (dock lateral) para redimensionar; botão direito abre o menu do dock.
+
+Evidência por captura real: em 100%, 125% e 150% a linha aparece centralizada nos ícones, move-se com a ampliação e o arrasto chega ao mínimo (32 px) e ao máximo permitido (103 px em 100%, 60 px em 150% com 14 itens) com o dock inteiro dentro da tela e centralizado. Sequência de quadros do arrasto: a borda direita do dock avança de forma contínua (cerca de 20 px a cada 6 quadros), sem saltos.

@@ -67,6 +67,39 @@
     return vertical ? "0 " + shift.toFixed(2) + "px" : shift.toFixed(2) + "px 0";
   }
 
+  function gripMotion(previous, next, iconSize) {
+    const edges = [];
+    const scales = [];
+    if (previous) {
+      edges.push(previous.shift + ((previous.scale - 1) * iconSize) / 2);
+      scales.push(previous.scale);
+    }
+    if (next) {
+      edges.push(next.shift - ((next.scale - 1) * iconSize) / 2);
+      scales.push(next.scale);
+    }
+    if (!edges.length) return { shift: 0, scale: 1 };
+    const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+    return { shift: mean(edges), scale: mean(scales) };
+  }
+
+  function gripTransform(motion, vertical) {
+    if (motion.scale === 1 && Math.abs(motion.shift) < 0.05) return "";
+    const move = vertical ? "translateY(" + motion.shift.toFixed(2) + "px)" : "translateX(" + motion.shift.toFixed(2) + "px)";
+    const grow = vertical ? "scaleX(" + motion.scale.toFixed(4) + ")" : "scaleY(" + motion.scale.toFixed(4) + ")";
+    return move + " " + grow;
+  }
+
+  function resizeLimits(count, gap, chrome, available, minSize, maxSize) {
+    if (!(count > 0) || !isFinite(available) || available <= 0) return { min: minSize, max: maxSize };
+    const fits = Math.floor((available - chrome) / count - gap);
+    return { min: minSize, max: Math.max(minSize, Math.min(maxSize, fits)) };
+  }
+
+  function clampSize(size, limits) {
+    return Math.max(limits.min, Math.min(limits.max, Math.round(size)));
+  }
+
   function dotCenter(slotCenter, shift) {
     return slotCenter + shift;
   }
@@ -75,5 +108,5 @@
     return slotCenter + shift;
   }
 
-  return { layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter };
+  return { layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter, gripMotion, gripTransform, resizeLimits, clampSize };
 });

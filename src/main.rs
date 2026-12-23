@@ -575,6 +575,12 @@ impl App {
             }
             Some("resize") => {
                 let size = value.get("icon_size").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let length = value.get("length").and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v > 0.0);
+                if let Some(length) = length {
+                    let fit = value.get("fit_icon").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(0.0);
+                    self.layout_length = length;
+                    self.layout_icon = fit.clamp(0.0, 256.0);
+                }
                 if config::apply_setting(&mut self.config, "dock.icon_size", &serde_json::json!(size)) {
                     self.relayout_all();
                     self.schedule_save();

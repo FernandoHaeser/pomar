@@ -16,6 +16,8 @@
   const FULL_GAP = 16;
   const FIT_CHROME = 40;
   const MIN_ICON = 16;
+  const MIN_RESIZE = 32;
+  const MAX_RESIZE = 128;
   const SPRING_STIFFNESS = 320;
   const SPRING_DAMPING = 24;
   const root = document.documentElement;
@@ -28,6 +30,9 @@
     settings: { icon_size: 56, max_scale: 1.6, magnify_radius: 140, shelf_height: 84, position: "bottom" },
     vertical: false,
     resizing: false,
+    grip: null,
+    gripAfter: -1,
+    heldSettings: null,
     shift: [],
     pointerAxis: 0,
     items: [],
@@ -104,10 +109,14 @@
     state.current = [];
     state.velocity = [];
     let separatorAdded = false;
+    state.grip = null;
+    state.gripAfter = -1;
     const hasPinned = items.some((i) => i.pinned);
     items.forEach((item, index) => {
       if (!item.pinned && hasPinned && !separatorAdded) {
-        row.appendChild(makeGrip());
+        state.grip = makeGrip();
+        state.gripAfter = state.slots.length - 1;
+        row.appendChild(state.grip);
         separatorAdded = true;
       }
       const slot = document.createElement("div");
@@ -147,7 +156,11 @@
       state.current.push(1);
       state.velocity.push(0);
     });
-    if (!separatorAdded) row.appendChild(makeGrip());
+    if (!separatorAdded) {
+      state.grip = makeGrip();
+      state.gripAfter = state.slots.length - 1;
+      row.appendChild(state.grip);
+    }
     animateRearrangement(before);
     reportLayout();
   }
@@ -326,17 +339,25 @@
     schedule();
     const origin = { x: event.screenX, y: event.screenY, size: state.settings.icon_size };
     const position = state.settings.position;
+    const limits = DockGeometry.resizeLimits(
+      state.items.length + 1,
+      FULL_GAP,
+      FIT_CHROME,
+      state.settings.max_length || Infinity,
+      MIN_RESIZE,
+      MAX_RESIZE
+    );
     let sent = origin.size;
     let pending = 0;
     const apply = () => {
       pending = 0;
       const delta = position === "bottom" ? origin.y - lastY : position === "left" ? lastX - origin.x : origin.x - lastX;
-      const size = Math.max(32, Math.min(112, Math.round(origin.size + delta)));
-      showSize(grip, size);
+      const size = DockGeometry.clampSize(origin.size + delta, limits);
       if (size !== sent) {
         sent = size;
-        send({ type: "resize", icon_size: size });
+        applyLiveSize(size);
       }
+      showSize(grip, size);
     };
     let lastX = origin.x;
     let lastY = origin.y;
@@ -352,11 +373,28 @@
       grip.classList.remove("dragging");
       state.resizing = false;
       label.classList.remove("visible");
+      if (state.heldSettings) {
+        const held = state.heldSettings;
+        state.heldSettings = null;
+        window.pomar.settings(held);
+      }
     };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", finish);
     grip.addEventListener("pointercancel", finish);
     showSize(grip, origin.size);
+  }
+
+  function applyLiveSize(size) {
+    const extra = state.settings.shelf_height - state.settings.icon_size;
+    state.settings.icon_size = size;
+    state.settings.shelf_height = size + extra;
+    applyFit();
+    const box = row.getBoundingClientRect();
+    const length = state.vertical ? box.height : box.width;
+    state.reportedLength = length;
+    state.reportedIcon = state.fit.icon;
+    send({ type: "resize", icon_size: size, length, fit_icon: state.fit.icon });
   }
 
   function showSize(grip, size) {
@@ -435,10 +473,20 @@
       slot.button.style.transform = DockGeometry.iconTransform(shift, scale, state.vertical);
       slot.dot.style.translate = DockGeometry.dotTranslate(shift, scale, state.vertical);
     });
+    placeGrip(icon_size);
     reportExtent(icon_size);
     updateLabel(hovered, icon_size);
     if (moving) schedule();
     else state.lastTime = 0;
+  }
+
+  function placeGrip(iconSize) {
+    if (!state.grip) return;
+    const motion = (index) =>
+      index >= 0 && index < state.slots.length ? { shift: state.shift[index] || 0, scale: state.current[index] } : null;
+    const previous = motion(state.gripAfter);
+    const next = motion(state.gripAfter + 1);
+    state.grip.style.transform = DockGeometry.gripTransform(DockGeometry.gripMotion(previous, next, iconSize), state.vertical);
   }
 
   function reportExtent(iconSize) {
@@ -567,6 +615,10 @@
       if (held) label.classList.remove("visible");
     },
     settings(next) {
+      if (state.resizing) {
+        state.heldSettings = next;
+        return;
+      }
       state.extent = { before: -1, after: -1, rise: -1 };
       applySettings(next);
     },

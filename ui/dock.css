@@ -198,18 +198,20 @@ html[data-edge="right"] .dot {
   position: relative;
   flex: none;
   width: 16px;
-  height: calc(var(--icon) + 8px);
-  align-self: center;
-  margin: 0 -4px 2px;
+  height: var(--icon);
+  align-self: flex-end;
+  margin: 0 -4px;
   cursor: ns-resize;
   touch-action: none;
+  transform-origin: 50% 100%;
+  will-change: transform;
 }
 
 .sep i {
   position: absolute;
   left: 7.5px;
-  top: 8%;
-  bottom: 8%;
+  top: 14%;
+  bottom: 14%;
   width: 1px;
   border-radius: 1px;
   background: var(--separator);
@@ -220,23 +222,33 @@ html[data-edge="right"] .dot {
 .sep.dragging i {
   left: 6.5px;
   width: 3px;
-  top: 2%;
-  bottom: 2%;
+  top: 8%;
+  bottom: 8%;
   background: var(--dot);
 }
 
 html[data-edge="left"] .sep,
 html[data-edge="right"] .sep {
-  width: calc(var(--icon) + 8px);
+  width: var(--icon);
   height: 16px;
   margin: -4px 0;
   cursor: ew-resize;
 }
 
+html[data-edge="left"] .sep {
+  align-self: flex-start;
+  transform-origin: 0 50%;
+}
+
+html[data-edge="right"] .sep {
+  align-self: flex-end;
+  transform-origin: 100% 50%;
+}
+
 html[data-edge="left"] .sep i,
 html[data-edge="right"] .sep i {
-  left: 8%;
-  right: 8%;
+  left: 14%;
+  right: 14%;
   top: 7.5px;
   bottom: auto;
   width: auto;
@@ -247,8 +259,8 @@ html[data-edge="left"] .sep:hover i,
 html[data-edge="right"] .sep:hover i,
 html[data-edge="left"] .sep.dragging i,
 html[data-edge="right"] .sep.dragging i {
-  left: 2%;
-  right: 2%;
+  left: 8%;
+  right: 8%;
   top: 6.5px;
   width: auto;
   height: 3px;
