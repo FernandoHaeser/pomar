@@ -346,6 +346,46 @@ pub trait Desktop {
 }
 
 const POSITION_TOLERANCE: i32 = 2;
+const STABLE_READ_ATTEMPTS: u32 = 6;
+
+fn sorted_names(icons: &IconSnapshot) -> Vec<&str> {
+    let mut names: Vec<&str> = icons.iter().map(|(name, _)| name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+fn stable_reading<T>(
+    mut read: impl FnMut() -> Option<T>,
+    same: impl Fn(&T, &T) -> bool,
+    attempts: u32,
+    pause: std::time::Duration,
+) -> Option<T> {
+    let mut previous = read()?;
+    for _ in 0..attempts {
+        std::thread::sleep(pause);
+        let next = read()?;
+        if same(&previous, &next) {
+            return Some(next);
+        }
+        previous = next;
+    }
+    None
+}
+
+fn stable_capture(pause: std::time::Duration) -> Option<Layout> {
+    stable_reading(
+        capture,
+        |a, b| {
+            let mut left: Vec<&str> = a.icons.iter().map(|i| i.name.as_str()).collect();
+            let mut right: Vec<&str> = b.icons.iter().map(|i| i.name.as_str()).collect();
+            left.sort_unstable();
+            right.sort_unstable();
+            left == right
+        },
+        STABLE_READ_ATTEMPTS,
+        pause,
+    )
+}
 
 fn set_flag_with_retries(desktop: &dyn Desktop, mask: u32, value: u32) -> bool {
     for _ in 0..5 {
@@ -364,8 +404,16 @@ pub fn restore_on(
     attempts: u32,
     pause: std::time::Duration,
 ) -> Restored {
-    let Some(current) = desktop.icons() else { return Restored::Unavailable };
+    let Some(mut current) = desktop.icons() else { return Restored::Unavailable };
     let Some(flags) = desktop.flags() else { return Restored::Unavailable };
+    if targets.iter().any(|t| !current.iter().any(|(name, _)| *name == t.name)) {
+        let Some(stable) =
+            stable_reading(|| desktop.icons(), |a, b| sorted_names(a) == sorted_names(b), STABLE_READ_ATTEMPTS, pause)
+        else {
+            return Restored::Unavailable;
+        };
+        current = stable;
+    }
     let auto = FWF_AUTOARRANGE.0 as u32;
     let snap = FWF_SNAPTOGRID.0 as u32;
     let present: std::collections::HashSet<&str> = current.iter().map(|(name, _)| name.as_str()).collect();
@@ -671,7 +719,7 @@ pub fn begin() -> bool {
             }
             clear();
         }
-        match capture() {
+        match stable_capture(std::time::Duration::from_millis(250)) {
             Some(layout) if layout.icons.is_empty() && expected_icons > 0 => false,
             Some(layout) => write_stored(&Stored {
                 owner_pid: std::process::id(),
@@ -768,7 +816,7 @@ fn refresh_stored_positions() {
     if stored.owner_pid != std::process::id() {
         return;
     }
-    let Some(current) = capture() else { return };
+    let Some(current) = stable_capture(std::time::Duration::from_millis(250)) else { return };
     if current.icons.is_empty() {
         return;
     }
@@ -888,6 +936,7 @@ mod tests {
         set_flags_works: bool,
         flags_readable: bool,
         snap_shifts_by: i32,
+        scripted_listings: RefCell<std::collections::VecDeque<IconSnapshot>>,
     }
 
     impl FakeDesktop {
@@ -900,6 +949,7 @@ mod tests {
                 set_flags_works: true,
                 flags_readable: true,
                 snap_shifts_by: 0,
+                scripted_listings: RefCell::new(Default::default()),
             }
         }
     }
@@ -920,6 +970,9 @@ mod tests {
         }
 
         fn icons(&self) -> Option<IconSnapshot> {
+            if let Some(next) = self.scripted_listings.borrow_mut().pop_front() {
+                return Some(next);
+            }
             self.icons.borrow().clone()
         }
 
@@ -1001,6 +1054,37 @@ mod tests {
         assert_eq!(outcome, Restored::Unavailable);
         assert!(after_restore(&sample_stored(), outcome).is_some());
         assert!(desktop.flag_log.borrow().is_empty());
+    }
+
+    fn named(names: &[&str]) -> IconSnapshot {
+        names.iter().map(|n| (n.to_string(), (5, 5))).collect()
+    }
+
+    #[test]
+    fn a_partial_listing_does_not_consume_the_layout_before_the_enumeration_settles() {
+        let desktop = FakeDesktop::new(0, Some(named(&["a", "b", "c"])), true);
+        desktop.scripted_listings.borrow_mut().extend([named(&["c"]), named(&["a", "c"]), named(&["a", "b", "c"])]);
+        let targets = [target("a", 100, 100), target("b", 200, 200)];
+        let outcome = restore_on(&desktop, &Layout::default(), &targets, 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 2, mismatched: 0 });
+        assert_eq!(desktop.icons.borrow().as_ref().unwrap()[0].1, (100, 100));
+    }
+
+    #[test]
+    fn an_enumeration_that_never_settles_is_unavailable_and_keeps_the_copy() {
+        let desktop = FakeDesktop::new(0, Some(named(&["c"])), true);
+        let shifting: Vec<IconSnapshot> = (0..12).map(|n| named(&vec!["x"; n + 1])).collect();
+        desktop.scripted_listings.borrow_mut().extend(shifting);
+        let outcome = restore_on(&desktop, &Layout::default(), &[target("a", 1, 1)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Unavailable);
+        assert!(after_restore(&sample_stored(), outcome).is_some());
+    }
+
+    #[test]
+    fn a_stable_listing_without_a_saved_name_treats_it_as_removed() {
+        let desktop = FakeDesktop::new(0, Some(named(&["c"])), true);
+        let outcome = restore_on(&desktop, &Layout::default(), &[target("a", 1, 1), target("c", 9, 9)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 0 });
     }
 
     #[test]
