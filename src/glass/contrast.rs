@@ -4,6 +4,7 @@ pub const DARK_TINT: [f32; 3] = [0.07, 0.075, 0.09];
 pub const LIGHT_TINT: [f32; 3] = [0.96, 0.97, 0.985];
 pub const TARGET_RATIO: f32 = 4.7;
 pub const FAINTEST_TEXT_ALPHA: f32 = 0.72;
+#[cfg(test)]
 pub const MIN_TEXT_RATIO: f32 = 4.5;
 pub const MAX_TINT_ALPHA: f32 = 0.9;
 
