@@ -6,7 +6,8 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use wry::http::{Response, header::CONTENT_TYPE};
 use wry::{WebContext, WebView, WebViewBuilder};
@@ -70,7 +71,9 @@ fn build_face(target: &EventLoopWindowTarget<UserEvent>, title: &str, interactiv
         let extra =
             if interactive { WS_EX_TOOLWINDOW.0 as isize } else { (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize };
         let cleared = style & !(WS_EX_APPWINDOW.0 as isize);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleared | extra);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleared | extra | WS_EX_LAYERED.0 as isize);
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+        crate::glass::register_excluded(hwnd);
     }
     window
 }

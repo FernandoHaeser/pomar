@@ -17,8 +17,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowRect, IsWindowVisible, RegisterClassW,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowDisplayAffinity, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow,
+    WINDOW_DISPLAY_AFFINITY, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -158,6 +159,7 @@ impl GlassWindow {
             )
             .map_err(|e| e.to_string())?
         };
+        register_excluded(hwnd);
         let control = Arc::new(Control {
             settings: Mutex::new(settings),
             shape: Mutex::new(shape),
@@ -227,6 +229,7 @@ impl Drop for GlassWindow {
         self.control.stop.store(true, Ordering::Relaxed);
         self.control.wake();
         unsafe {
+            unregister_excluded(self.handle());
             let _ = DestroyWindow(self.handle());
         }
     }
@@ -288,11 +291,37 @@ impl Drop for Surface {
     }
 }
 
+static EXCLUDED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+pub fn register_excluded(hwnd: HWND) {
+    if let Ok(mut list) = EXCLUDED.lock() {
+        list.push(hwnd.0 as isize);
+    }
+}
+
+pub fn unregister_excluded(hwnd: HWND) {
+    if let Ok(mut list) = EXCLUDED.lock() {
+        list.retain(|h| *h != hwnd.0 as isize);
+    }
+}
+
+fn set_affinity_all(list: &[isize], affinity: u32) {
+    for handle in list {
+        unsafe {
+            let _ = SetWindowDisplayAffinity(HWND(*handle as *mut c_void), WINDOW_DISPLAY_AFFINITY(affinity));
+        }
+    }
+}
+
 fn capture(surface: &mut Surface, rect: RECT) -> bool {
-    unsafe {
+    let Ok(list) = EXCLUDED.lock() else { return false };
+    set_affinity_all(&list, 0x11);
+    let ok = unsafe {
         BitBlt(surface.memory, 0, 0, surface.width, surface.height, Some(surface.screen), rect.left, rect.top, SRCCOPY)
             .is_ok()
-    }
+    };
+    set_affinity_all(&list, 0);
+    ok
 }
 
 fn window_rect(hwnd: HWND) -> Option<RECT> {
@@ -408,6 +437,16 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
                 }
                 capture_ms = capture_started.elapsed().as_secs_f32() * 1000.0;
                 hash = render::hash_sampled(surface.pixels());
+                if let Some(dir) = debug().dump_dir.as_ref() {
+                    dump_counter += 1;
+                    if dump_counter % 6 == 1 {
+                        let mut opaque = surface.pixels().to_vec();
+                        for px in opaque.chunks_mut(4) {
+                            px[3] = 255;
+                        }
+                        dump_png(dir, &format!("{name}-backdrop"), width as u32, height as u32, &opaque);
+                    }
+                }
                 let mut image = Rgb::from_bgra(surface.pixels(), width as usize, height as usize);
                 let (vx, vy, vw, vh) = unsafe {
                     (

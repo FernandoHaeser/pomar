@@ -24,14 +24,14 @@ No build corrigido o `ffmpeg signalstats` mediu luma média 56,8 em 332 quadros,
 
 ## Correção
 
-- Nenhuma janela do Pomar usa afinidade de exclusão.
-- O desfoque captura o fundo com `BitBlt` e `SRCCOPY`, sem `CAPTUREBLT`, então as janelas em camadas do vidro não entram na captura e não há retroalimentação.
-
-Consequência conhecida: as janelas de rosto (ícones do dock, texto da barra) agora aparecem no fundo capturado e deixam uma neblina discreta atrás do vidro. Janelas em camadas de outros apps não são desfocadas.
+- Nenhuma janela do Pomar mantém afinidade de exclusão de forma permanente.
+- Em 26300 o `BitBlt` sem `CAPTUREBLT` não omite mais janelas em camadas: o vidro capturava a si mesmo e as faces, gerando retroalimentação (o vidro saturava até virar azul sólido ou um arco-íris com as cores dos ícones do dock).
+- A captura do fundo agora marca vidro e faces com `WDA_EXCLUDEFROMCAPTURE` apenas durante o `BitBlt` (sob um mutex global) e volta a `WDA_NONE` logo depois. Medido: gravação NVIDIA com afinidade permanente não gera arquivo; com a alternância gera (2 de 2 gravações, 7,5 MB).
+- `scripts/glass-color.ps1` compara a cor média do fundo capturado (`--dump-glass` grava `<nome>-backdrop.png`) com a cor média do vidro na tela: fundo cinza neutro 21/21/21 resultou em vidro 62/62/62 (espalhamento entre canais 0,0).
 
 ## Como testar
 
-1. `scripts/pomar-windows.ps1` lista as janelas visíveis do Pomar; a coluna `affinity` deve ser 0 em todas.
+1. `scripts/pomar-windows.ps1` lista as janelas visíveis do Pomar; a coluna `affinity` deve ser 0 em todas (fora do instante da captura).
 2. `pomar.exe --capture-probe --seconds 3` imprime quadros, luma média e quadros pretos (deve ser zero).
 3. `scripts/nvidia-record.ps1` dispara a gravação de 3 s pelo atalho e informa o novo `.mp4`; confirme que não é preto.
 
