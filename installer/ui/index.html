@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Pomar Setup</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="shell">
+    <header id="titlebar">
+      <div id="brand"><img src="symbol.svg" alt="" width="20" height="20"><span>Pomar</span></div>
+      <div id="chrome">
+        <button id="lang" class="chip" aria-label="Language"></button>
+        <button id="minimize" class="round" aria-label="Minimize"><span></span></button>
+        <button id="close" class="round" aria-label="Close"><span></span></button>
+      </div>
+    </header>
+    <main id="stage"></main>
+    <footer id="footer">
+      <div id="dots"></div>
+      <div id="actions"></div>
+    </footer>
+  </div>
+  <script src="strings.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

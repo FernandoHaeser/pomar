@@ -1,0 +1,223 @@
+body {
+  overflow: hidden;
+}
+
+#panel {
+  position: absolute;
+  inset: 0 0 auto 0;
+  padding: 10px;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.965);
+  transform-origin: 50% 0;
+  transition: opacity 0.09s ease-in, transform 0.12s ease-in;
+}
+
+#panel.open {
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.08s ease-out, transform 0.34s cubic-bezier(0.18, 1.18, 0.3, 1);
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.row.enter {
+  animation: row-in 0.26s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  animation-delay: calc(var(--i) * 24ms + 50ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #panel,
+  #panel.open {
+    transform: none;
+    transition: opacity 0.05s linear;
+  }
+
+  .row.enter,
+  #list:not(:empty) ~ #hints {
+    animation: none;
+  }
+}
+
+#field {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 56px;
+  padding: 0 14px 0 16px;
+}
+
+.search-icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  fill: none;
+  stroke: var(--fg-dim);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+#query {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  caret-color: var(--accent);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+#query::placeholder {
+  color: var(--fg-faint);
+}
+
+#list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#list:not(:empty) {
+  margin: 4px 0 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--card-line);
+}
+
+.row {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 14px 0 10px;
+  border-radius: 14px;
+}
+
+.row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 14px;
+  background: transparent;
+  transition: background 0.1s ease;
+}
+
+.row.selected::before {
+  background: var(--hover);
+}
+
+.glyph,
+.glyph-image {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+}
+
+.glyph-image {
+  object-fit: contain;
+}
+
+.glyph {
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--card-line);
+}
+
+.glyph svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.row.calc .title {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+
+.label {
+  flex: none;
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+
+.shortcut {
+  flex: none;
+  min-width: 34px;
+  color: var(--fg-faint);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+#hints {
+  display: none;
+  gap: 18px;
+  justify-content: flex-end;
+  padding: 8px 8px 2px;
+  color: var(--fg-faint);
+  font-size: 11.5px;
+}
+
+#list:not(:empty) ~ #hints {
+  display: flex;
+  animation: row-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1) 0.14s both;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 3px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--card-line);
+  font: inherit;
+  text-align: center;
+}

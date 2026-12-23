@@ -2,8 +2,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, SW_RESTORE, SW_SHOWNORMAL,
-    SetForegroundWindow, ShowWindow,
+    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow,
+    ShowWindow,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -46,4 +46,23 @@ pub fn activate(hwnd: isize) {
             let _ = AttachThreadInput(current_thread, foreground_thread, false);
         }
     }
+}
+
+pub fn reveal(path: &str) {
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| std::path::PathBuf::from("explorer.exe"));
+    let _ = std::process::Command::new(explorer).arg(format!("/select,{path}")).spawn();
+}
+
+pub fn open_directory(path: &str) {
+    if !std::path::Path::new(path).is_dir() {
+        return;
+    }
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| std::path::PathBuf::from("explorer.exe"));
+    let mut target = path.trim_end_matches('\\').to_string();
+    target.push('\\');
+    let _ = std::process::Command::new(explorer).arg(target).spawn();
 }
