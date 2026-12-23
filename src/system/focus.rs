@@ -5,7 +5,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, SC_MAXIMIZE, SC_MINIMIZE,
-    SC_RESTORE, SendMessageW, WM_CLOSE, WM_SYSCOMMAND,
+    SC_RESTORE, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CLOSE, WM_SYSCOMMAND,
 };
 use windows::core::PWSTR;
 
@@ -107,6 +107,8 @@ pub fn display_name_from_path(path: &str) -> String {
     }
 }
 
+const WINDOW_COMMAND_TIMEOUT_MS: u32 = 750;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowCommand {
     Minimize,
@@ -131,7 +133,15 @@ pub fn command(hwnd: isize, command: WindowCommand) {
                 return;
             }
         };
-        let _ = SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(code as usize)), Some(LPARAM(0)));
+        let _ = SendMessageTimeoutW(
+            hwnd,
+            WM_SYSCOMMAND,
+            WPARAM(code as usize),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            WINDOW_COMMAND_TIMEOUT_MS,
+            None,
+        );
     }
 }
 
