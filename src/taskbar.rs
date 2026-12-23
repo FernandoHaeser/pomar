@@ -63,7 +63,34 @@ fn read_saved() -> Option<Saved> {
     serde_json::from_str(&text).ok()
 }
 
+struct RecordLock(windows::Win32::Foundation::HANDLE);
+
+impl Drop for RecordLock {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::System::Threading::ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+fn record_lock() -> Option<RecordLock> {
+    use windows::Win32::Foundation::WAIT_OBJECT_0;
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let handle = CreateMutexW(None, false, w!("Local\\PomarRecordLock")).ok()?;
+        let status = WaitForSingleObject(handle, 5000);
+        if status == WAIT_OBJECT_0 || status.0 == 0x80 {
+            Some(RecordLock(handle))
+        } else {
+            let _ = CloseHandle(handle);
+            None
+        }
+    }
+}
+
 fn write_atomically(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let _lock = record_lock().ok_or_else(|| std::io::Error::other("could not lock the recovery records"))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -83,6 +110,7 @@ fn write_saved(saved: &Saved) -> std::io::Result<()> {
 }
 
 pub fn clear_saved_if_unchanged(path: &std::path::Path, expected: &Saved) -> bool {
+    let Some(_lock) = record_lock() else { return false };
     let current = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Saved>(&text).ok());
     match current {
         Some(now) if now != *expected => false,
@@ -91,6 +119,7 @@ pub fn clear_saved_if_unchanged(path: &std::path::Path, expected: &Saved) -> boo
 }
 
 pub fn remove_guard_if_owned_by(path: &std::path::Path, owner: u32) -> bool {
+    let Some(_lock) = record_lock() else { return false };
     let current = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<WorkGuard>(&text).ok());
     match current {
         Some(now) if now.owner_pid != owner => false,
@@ -99,6 +128,7 @@ pub fn remove_guard_if_owned_by(path: &std::path::Path, owner: u32) -> bool {
 }
 
 fn clear_saved() {
+    let Some(_lock) = record_lock() else { return };
     let _ = std::fs::remove_file(state_path());
 }
 
@@ -1028,6 +1058,28 @@ mod tests {
         let shell = FakeShell::new(false, false, 0);
         *shell.tray_locked.borrow_mut() = true;
         assert!(!restore_shell(&shell, &record(false, false), 3, NO_PAUSE));
+    }
+
+    #[test]
+    fn comparing_and_deleting_the_record_cannot_interleave_with_a_newer_owners_write() {
+        let dir = std::env::temp_dir().join(format!("pomar-record-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("taskbar-state.json");
+        let old = Saved { restore_autohide: false, owner_pid: 10, hidden_by_window: false, original_work: None };
+        let new = Saved { owner_pid: 20, ..old };
+        std::fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+        let lock = record_lock().unwrap();
+        let racing = {
+            let path = path.clone();
+            std::thread::spawn(move || clear_saved_if_unchanged(&path, &old))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::write(&path, serde_json::to_string(&new).unwrap()).unwrap();
+        drop(lock);
+        assert!(!racing.join().unwrap());
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
