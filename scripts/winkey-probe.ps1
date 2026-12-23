@@ -113,10 +113,10 @@ switch ($Scenario) {
     "unfocused" {
         Reset-State
         [WinKeys]::Tap($win, $HoldMs); Start-Sleep -Milliseconds 600; Snapshot "after Win"
-        Start-Process "$env:WINDIR\System32\notepad.exe"; Start-Sleep -Milliseconds 1500; Snapshot "notepad opened (launcher unfocused)"
+        $notepad = Start-Process "$env:WINDIR\System32\notepad.exe" -PassThru; Start-Sleep -Milliseconds 1500; Snapshot "notepad opened (launcher unfocused)"
         [WinKeys]::Tap($win, $HoldMs); Start-Sleep -Milliseconds 700; Snapshot "after Win"
         [WinKeys]::Tap($win, $HoldMs); Start-Sleep -Milliseconds 700; Snapshot "after Win again"
-        Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+        if ($notepad) { Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue }
     }
 }
 Release-All

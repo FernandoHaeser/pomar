@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
-taskkill //f //im pomar.exe >/dev/null 2>&1 || true
-"$(cd "$(dirname "$0")/.." && pwd)/target/release/pomar.exe" --restore-taskbar >/dev/null 2>&1 || true
-powershell -NoProfile -c "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'powershell.exe' -and \$_.CommandLine -match 'backdrop-windo[w]\.ps1' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
-powershell -NoProfile -c "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { \$_.CommandLine -match 'Pomar.WebView2' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+pidfile="$root/shots/run/shot.pids"
+[ -f "$pidfile" ] || exit 0
+while read -r pid; do
+  [ -n "$pid" ] || continue
+  powershell -NoProfile -Command '
+    $p = Get-Process -Id ([int]$args[0]) -ErrorAction SilentlyContinue
+    if ($p) {
+      if ($p.MainWindowHandle -ne 0) { [void]$p.CloseMainWindow(); [void]$p.WaitForExit(3000) }
+      if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+    }' "$pid" >/dev/null 2>&1 || true
+done <"$pidfile"
+"$root/target/release/pomar.exe" --restore-taskbar >/dev/null 2>&1 || true
+rm -f "$pidfile"
 sleep 1
