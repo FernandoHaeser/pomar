@@ -25,6 +25,9 @@ fn third_party_notices_cover_the_core_dependencies() {
     for component in ["windows ", "wry ", "tao ", "serde_json ", "webview2-com ", "png "] {
         assert!(text.contains(component), "missing {component}");
     }
+    assert!(text.contains("Copyright (c) 2021 Bill Avery"));
+    assert!(text.contains("WebView2LoaderStatic"));
+    assert!(text.contains("Copyright (C) Microsoft Corporation"));
     assert!(text.contains("Apache License"));
     assert!(text.contains("MIT"));
 }

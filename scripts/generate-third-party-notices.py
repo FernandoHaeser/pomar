@@ -7,22 +7,7 @@ from pathlib import Path
 TARGET = "x86_64-pc-windows-msvc"
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "THIRD-PARTY-NOTICES.txt"
-MIT_TEXT = """MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-associated documentation files (the "Software"), to deal in the Software without restriction,
-including without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or
-substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+OVERRIDES = ROOT / "scripts" / "license-overrides"
 LICENSE_PREFIXES = ("license", "licence", "copying", "notice", "unlicense")
 
 
@@ -56,11 +41,17 @@ def distributed_packages(data):
 
 def license_files(package):
     directory = Path(package["manifest_path"]).parent
-    found = []
-    for path in sorted(directory.iterdir()):
-        if path.is_file() and path.name.lower().startswith(LICENSE_PREFIXES):
-            found.append(path)
-    return found
+    root_files = [p for p in sorted(directory.iterdir()) if p.is_file() and p.name.lower().startswith(LICENSE_PREFIXES)]
+    if root_files:
+        return root_files
+    nested = [
+        p
+        for p in sorted(directory.rglob("*"))
+        if p.is_file() and p.name.lower().startswith(LICENSE_PREFIXES) and "target" not in p.relative_to(directory).parts
+    ]
+    if nested:
+        return nested
+    return sorted(OVERRIDES.glob(package["name"] + ".*"))
 
 
 def main():
@@ -107,18 +98,14 @@ def main():
         lines.append("")
     missing = [p for p in packages if not license_files(p)]
     if missing:
-        lines += ["-" * 78, "Applies to crates published without a license file (copyright holders are not stated in the crate):"]
-        for package in missing:
-            lines.append(f"  {package['name']} {package['version']} - {package.get('license')} - {package.get('repository')}")
-        lines += [
-            "These crates declare the MIT license. The standard MIT text follows; the copyright",
-            "holders are those of the upstream repository listed above.",
-            "-" * 78,
-            MIT_TEXT,
-            "",
-        ]
+        names = ", ".join(f"{p['name']} {p['version']}" for p in missing)
+        sys.exit(f"no license text found for: {names}; add the upstream text to scripts/license-overrides/")
+    lines += ["=" * 78, "NATIVE COMPONENTS", "=" * 78, ""]
+    lines.append("WebView2LoaderStatic (Microsoft.Web.WebView2 SDK, statically linked through webview2-com-sys)")
+    for path in sorted(OVERRIDES.glob("WebView2LoaderStatic.*")):
+        lines += ["-" * 78, path.name, "-" * 78, path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip(), ""]
     OUTPUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    print(f"{len(packages)} packages, {len(texts)} distinct texts, without files: {[p['name'] for p in missing]}")
+    print(f"{len(packages)} packages, {len(texts)} distinct texts")
 
 
 if __name__ == "__main__":
