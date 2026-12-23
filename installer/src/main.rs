@@ -55,10 +55,19 @@ fn schedule_self_delete(exe: &Path) {
         .spawn();
 }
 
+fn result_file(parent_pid: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("pomar-uninstall-{parent_pid}.result"))
+}
+
 fn relaunch_arguments(dir: &Path, invocation: &Invocation) -> Vec<std::ffi::OsString> {
     let mut arguments: Vec<std::ffi::OsString> = vec!["/uninstall".into(), "/from-temp".into(), dir.into()];
     if invocation.silent {
         arguments.push("/S".into());
+        let parent = std::process::id();
+        arguments.push("/parent".into());
+        arguments.push(parent.to_string().into());
+        arguments.push("/result".into());
+        arguments.push(result_file(parent).into());
     }
     if invocation.options.remove_settings {
         arguments.push("/REMOVESETTINGS".into());
@@ -69,12 +78,35 @@ fn relaunch_arguments(dir: &Path, invocation: &Invocation) -> Vec<std::ffi::OsSt
     arguments
 }
 
-fn relaunch_uninstaller_from_temp(exe: &Path, dir: &Path, invocation: &Invocation) -> Result<(), String> {
+fn relaunch_uninstaller_from_temp(
+    exe: &Path,
+    dir: &Path,
+    invocation: &Invocation,
+) -> Result<std::process::Child, String> {
     let temp = std::env::temp_dir().join(format!("pomar-uninstall-{}.exe", std::process::id()));
     std::fs::copy(exe, &temp).map_err(|e| format!("copy uninstaller: {e}"))?;
     let mut command = Command::new(&temp);
     command.args(relaunch_arguments(dir, invocation));
-    command.spawn().map(|_| ()).map_err(|e| format!("start uninstaller: {e}"))
+    command.spawn().map_err(|e| format!("start uninstaller: {e}"))
+}
+
+fn wait_for_uninstall_result(mut child: std::process::Child, result: &Path) -> i32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    loop {
+        if let Some(code) = std::fs::read_to_string(result).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
+            let _ = std::fs::remove_file(result);
+            return code;
+        }
+        match child.try_wait() {
+            Ok(Some(_)) if !result.exists() => return 3,
+            Err(_) => return 3,
+            _ => {}
+        }
+        if std::time::Instant::now() > deadline {
+            return 3;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn launch_app(dir: &Path) {
@@ -99,15 +131,32 @@ fn silent_install(options: &Options) -> i32 {
     exit_code(&result)
 }
 
-fn silent_uninstall(dir: &Path, options: &Options) -> i32 {
+fn silent_uninstall(dir: &Path, invocation: &Invocation) -> i32 {
     shell::init_com();
+    let waits_for_parent = invocation.parent_pid.is_some();
     let result = install::authorize_uninstall(dir).and_then(|dir| {
-        install::run_uninstall(&dir, options.remove_settings, payload::POMAR_EXE, false, &mut |_, _| {})
+        install::run_uninstall(
+            &dir,
+            invocation.options.remove_settings,
+            payload::POMAR_EXE,
+            waits_for_parent,
+            &mut |_, _| {},
+        )
     });
+    let code = exit_code(&result);
+    if let Some(path) = &invocation.result_path {
+        let _ = std::fs::write(path, code.to_string());
+    }
+    if let Some(parent) = invocation.parent_pid {
+        process::wait_for_parent(parent, std::time::Duration::from_secs(15));
+        if result.is_ok() {
+            let _ = install::remove_installed_files(dir, false);
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         schedule_self_delete(&exe);
     }
-    exit_code(&result)
+    code
 }
 
 fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
@@ -158,6 +207,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
     let default_dir =
         uninstall_dir.clone().or_else(|| invocation.options.dir.clone()).unwrap_or_else(paths::default_install_dir);
     let mut installed_to: Option<PathBuf> = None;
+    let mut busy = false;
     let options = invocation.options.clone();
     let self_exe = std::env::current_exe().unwrap_or_default();
 
@@ -165,6 +215,9 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if busy {
+                    return;
+                }
                 if uninstalling {
                     schedule_self_delete(&self_exe);
                 }
@@ -174,6 +227,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
                 let _ = webview.evaluate_script(&format!("window.setup.progress('{step}', {percent})"));
             }
             Event::UserEvent(AppEvent::Finished(result)) => {
+                busy = false;
                 let payload = match &result {
                     Ok(()) => serde_json::json!({ "ok": true }),
                     Err(error) => serde_json::json!({ "ok": false, "error": error }),
@@ -209,6 +263,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
                             let _ = proxy.send_event(AppEvent::Finished(Err(error)));
                         }
                         Ok(dir) => {
+                            busy = true;
                             installed_to = Some(dir.clone());
                             spawn_install(proxy.clone(), dir, chosen, self_exe.clone());
                         }
@@ -217,6 +272,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
                 Some("uninstall") => {
                     let remove_settings = value.get("removeSettings").and_then(|v| v.as_bool()).unwrap_or(false);
                     if let Some(dir) = uninstall_dir.clone() {
+                        busy = true;
                         spawn_uninstall(proxy.clone(), dir, remove_settings);
                     }
                 }
@@ -226,6 +282,9 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
                     }
                 }
                 Some("close") => {
+                    if busy {
+                        return;
+                    }
                     if uninstalling {
                         schedule_self_delete(&self_exe);
                     }
@@ -287,13 +346,16 @@ fn main() {
             };
             let Some(dir) = dir else { std::process::exit(2) };
             match relaunch_uninstaller_from_temp(&exe, &dir, &invocation) {
-                Ok(()) => {}
+                Ok(child) if invocation.silent => {
+                    std::process::exit(wait_for_uninstall_result(child, &result_file(std::process::id())))
+                }
+                Ok(_) => {}
                 Err(_) => std::process::exit(3),
             }
         }
         Mode::Uninstall { from_temp: Some(dir) } => {
             if invocation.silent {
-                std::process::exit(silent_uninstall(&dir, &invocation.options));
+                std::process::exit(silent_uninstall(&dir, &invocation));
             }
             gui(invocation, Some(dir));
         }

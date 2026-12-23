@@ -87,6 +87,10 @@ pub fn wait_for_exit(pids: &[u32], timeout: Duration) -> bool {
     true
 }
 
+pub fn wait_for_parent(pid: u32, timeout: Duration) -> bool {
+    wait_for_exit(&[pid], timeout)
+}
+
 pub fn stop_installed(exe: &Path) -> Result<(), String> {
     let pids = pids_running_image(exe);
     if pids.is_empty() {
