@@ -366,6 +366,9 @@ pub fn restore_on(
     let moves: Vec<(String, i32, i32)> =
         targets.iter().filter(|t| present.contains(t.name.as_str())).map(|t| (t.name.clone(), t.x, t.y)).collect();
     let failed = |count: usize| Restored::Applied { expected: count.max(1), mismatched: count.max(1) };
+    if current.is_empty() && !targets.is_empty() {
+        return Restored::Unavailable;
+    }
     if saved.auto_arrange {
         if flags & auto == 0 && !set_flag_with_retries(desktop, auto, auto) {
             return failed(moves.len());
@@ -376,6 +379,10 @@ pub fn restore_on(
         return failed(moves.len());
     }
     if moves.is_empty() {
+        let wanted = if saved.snap_to_grid { snap } else { 0 };
+        if flags & snap != wanted && !set_flag_with_retries(desktop, snap, wanted) {
+            return failed(0);
+        }
         return Restored::Applied { expected: 0, mismatched: 0 };
     }
     if flags & snap != 0 && !set_flag_with_retries(desktop, snap, 0) {
@@ -634,6 +641,7 @@ pub fn process_alive(pid: u32) -> bool {
 pub fn begin() -> bool {
     on_sta_thread(|| {
         let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut expected_icons = 0usize;
         if let Some(stale) = read_stored()
             && !process_alive(stale.owner_pid)
         {
@@ -642,6 +650,7 @@ pub fn begin() -> bool {
                 return false;
             }
             wait_for_work_area(stale.work_area, 1500);
+            expected_icons = stale.layout.icons.len();
             let outcome = restore_outcome(&stale.layout);
             if let Some(kept) = after_restore(&stale, outcome) {
                 crate::log::write("desktop icons could not be restored yet; the saved copy was kept");
@@ -651,6 +660,7 @@ pub fn begin() -> bool {
             clear();
         }
         match capture() {
+            Some(layout) if layout.icons.is_empty() && expected_icons > 0 => false,
             Some(layout) => write_stored(&Stored {
                 owner_pid: std::process::id(),
                 work_area: work_area(),
@@ -754,9 +764,23 @@ fn refresh_stored_positions() {
     let _ = write_stored(&stored);
 }
 
+static KEEPER_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static KEEPER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+pub fn stop_keeper() {
+    KEEPER_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    let handle = KEEPER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    if let Some(handle) = handle
+        && handle.thread().id() != std::thread::current().id()
+    {
+        let _ = handle.join();
+    }
+}
+
 pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     use std::sync::atomic::Ordering;
-    std::thread::spawn(move || {
+    KEEPER_STOP.store(false, Ordering::Relaxed);
+    let handle = std::thread::spawn(move || {
         let mut handled = work_area();
         let mut previous = handled;
         let mut stable_since = std::time::Instant::now();
@@ -764,7 +788,7 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         let mut shell = crate::taskbar::tray_handle();
         let mut restore_failures = 0u32;
         let mut last_restore_failed = false;
-        loop {
+        while !KEEPER_STOP.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(200));
             let current_shell = crate::taskbar::tray_handle();
             if current_shell != 0 && current_shell != shell {
@@ -798,16 +822,21 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 refresh_stored_positions();
             }
             if keeper_step(previous, current, stable_ms, handled) == KeeperStep::Restore {
-                let Some(stored) = read_stored().filter(|stored| stored.owner_pid == std::process::id()) else {
-                    handled = current;
-                    continue;
-                };
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 }
                 let outcome = {
                     let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    restore_outcome(&stored.layout)
+                    let stored = read_stored().filter(|stored| stored.owner_pid == std::process::id());
+                    match stored {
+                        Some(stored) if enabled.load(Ordering::Relaxed) && !KEEPER_STOP.load(Ordering::Relaxed) => {
+                            restore_outcome(&stored.layout)
+                        }
+                        _ => {
+                            handled = current;
+                            continue;
+                        }
+                    }
                 };
                 if outcome.confirmed() {
                     handled = current;
@@ -827,6 +856,7 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
             }
         }
     });
+    *KEEPER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
 }
 
 #[cfg(test)]
@@ -938,6 +968,39 @@ mod tests {
         let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
         assert!(outcome.confirmed());
         assert_eq!(*desktop.flags.borrow() & AUTO, 0);
+    }
+
+    #[test]
+    fn an_empty_listing_with_a_non_empty_saved_layout_is_unavailable_not_zero_targets() {
+        let desktop = FakeDesktop::new(0, Some(Vec::new()), true);
+        let outcome = restore_on(&desktop, &Layout::default(), &[target("a", 1, 1)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Unavailable);
+        assert!(after_restore(&sample_stored(), outcome).is_some());
+        assert!(desktop.flag_log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_genuinely_empty_saved_layout_still_succeeds_on_an_empty_desktop() {
+        let desktop = FakeDesktop::new(0, Some(Vec::new()), true);
+        assert!(restore_on(&desktop, &Layout::default(), &[], 2, NO_PAUSE).confirmed());
+    }
+
+    #[test]
+    fn snap_to_grid_is_restored_even_when_no_icon_needs_to_move() {
+        let desktop = FakeDesktop::new(0, Some(vec![("a".into(), (5, 5))]), true);
+        let layout = Layout { snap_to_grid: true, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("gone", 1, 1)], 2, NO_PAUSE);
+        assert!(outcome.confirmed());
+        assert_eq!(*desktop.flags.borrow() & SNAP, SNAP);
+    }
+
+    #[test]
+    fn snap_to_grid_left_off_by_an_interrupted_attempt_is_turned_back_on() {
+        let desktop = FakeDesktop::new(0, Some(vec![("a".into(), (100, 100))]), true);
+        let layout = Layout { snap_to_grid: true, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert!(outcome.confirmed());
+        assert_eq!(*desktop.flags.borrow() & SNAP, SNAP);
     }
 
     #[test]

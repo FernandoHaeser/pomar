@@ -480,6 +480,7 @@ impl App {
         self.dock.release();
         self.bar.release();
         self.icons_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
+        desktop_icons::stop_keeper();
         taskbar::finish();
         desktop_icons::finish();
         tray::remove();
