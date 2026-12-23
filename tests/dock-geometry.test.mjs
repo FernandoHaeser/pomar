@@ -51,3 +51,24 @@ test("glassGrowth is zero while icons keep their margin and grows past it", () =
   assert.deepEqual(geometry.glassGrowth(0, 400, 14, 386, 10), { before: 0, after: 0 });
   assert.deepEqual(geometry.glassGrowth(0, 400, -9, 412, 10), { before: 19, after: 22 });
 });
+
+test("fitIconSize keeps the size while items fit and shrinks proportionally past the limit", () => {
+  assert.deepEqual(geometry.fitIconSize(5, 56, 16, 40, 1800, 16), { icon: 56, gap: 16 });
+  const fit = geometry.fitIconSize(30, 56, 16, 40, 1700, 16);
+  assert.ok(fit.icon < 56 && fit.icon >= 16);
+  assert.ok(40 + 30 * (fit.icon + fit.gap) <= 1700);
+  assert.ok(Math.abs(fit.gap / fit.icon - 16 / 56) < 0.05);
+});
+
+test("fitIconSize never goes below the minimum and ignores missing limits", () => {
+  assert.equal(geometry.fitIconSize(200, 56, 16, 40, 500, 16).icon, 16);
+  assert.deepEqual(geometry.fitIconSize(30, 56, 16, 40, Infinity, 16), { icon: 56, gap: 16 });
+  assert.deepEqual(geometry.fitIconSize(0, 56, 16, 40, 500, 16), { icon: 56, gap: 16 });
+});
+
+test("fitIconSize on a narrow monitor still fits every item when the minimum allows", () => {
+  for (const count of [3, 8, 15, 30, 45]) {
+    const fit = geometry.fitIconSize(count, 56, 16, 40, 900, 16);
+    assert.ok(fit.icon === 16 || 40 + count * (fit.icon + fit.gap) <= 900, "count " + count);
+  }
+});

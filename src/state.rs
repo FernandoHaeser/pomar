@@ -103,6 +103,7 @@ pub struct SettingsView {
     pub shelf_height: u32,
     pub headroom: u32,
     pub side_margin: u32,
+    pub max_length: f64,
     pub position: String,
 }
 
@@ -171,7 +172,7 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     }
 }
 
-pub fn settings_view(dock: &DockSettings) -> SettingsView {
+pub fn settings_view(dock: &DockSettings, max_length: f64) -> SettingsView {
     SettingsView {
         position: dock.position.clone(),
         icon_size: dock.icon_size,
@@ -180,6 +181,7 @@ pub fn settings_view(dock: &DockSettings) -> SettingsView {
         shelf_height: dock.shelf_height(),
         headroom: dock.headroom(),
         side_margin: dock.side_margin(),
+        max_length,
     }
 }
 

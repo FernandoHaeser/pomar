@@ -10,6 +10,19 @@ use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
 pub const DOCK_GLASS_PAD: f64 = 28.0;
 pub const DOCK_RADIUS_RATIO: f64 = 0.36;
+pub const DOCK_END_MARGIN: f64 = 12.0;
+
+pub fn max_length_css(work_length_px: i32, scale: f64, side_margin_css: u32) -> f64 {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    (work_length_px as f64 / scale - 2.0 * (DOCK_END_MARGIN + side_margin_css as f64)).max(120.0)
+}
+
+pub fn work_length(work: windows::Win32::Foundation::RECT, edge: Edge) -> i32 {
+    match edge {
+        Edge::Left | Edge::Right => work.bottom - work.top,
+        _ => work.right - work.left,
+    }
+}
 
 pub fn edge_for(settings: &DockSettings) -> Edge {
     match settings.position.as_str() {
@@ -159,5 +172,35 @@ impl Dock {
 
     pub fn release(&mut self) {
         self.appbar.release();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn max_length_leaves_room_for_margins_and_magnification() {
+        assert_eq!(max_length_css(1920, 1.0, 37), 1920.0 - 2.0 * (12.0 + 37.0));
+    }
+
+    #[test]
+    fn max_length_follows_dpi_scale() {
+        let css = max_length_css(2880, 1.5, 37);
+        assert_eq!(css, 2880.0 / 1.5 - 98.0);
+    }
+
+    #[test]
+    fn narrow_monitor_never_drops_below_a_usable_minimum() {
+        assert_eq!(max_length_css(100, 1.0, 40), 120.0);
+    }
+
+    #[test]
+    fn work_length_uses_the_axis_of_the_edge() {
+        let work = RECT { left: 48, top: 0, right: 1920, bottom: 1080 };
+        assert_eq!(work_length(work, Edge::Bottom), 1872);
+        assert_eq!(work_length(work, Edge::Left), 1080);
+        assert_eq!(work_length(work, Edge::Right), 1080);
     }
 }

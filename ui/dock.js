@@ -13,6 +13,9 @@
     );
 
   const EXTENT_MARGIN = 10;
+  const FULL_GAP = 16;
+  const FIT_CHROME = 40;
+  const MIN_ICON = 16;
   const SPRING_STIFFNESS = 320;
   const SPRING_DAMPING = 24;
   const root = document.documentElement;
@@ -36,7 +39,9 @@
     active: false,
     frame: 0,
     reportedLength: 0,
+    reportedIcon: 0,
     extent: { before: 0, after: 0 },
+    fit: { icon: 56, gap: 16 },
     velocity: [],
     lastTime: 0,
   };
@@ -51,11 +56,24 @@
     state.settings = settings;
     state.vertical = settings.position === "left" || settings.position === "right";
     root.dataset.edge = settings.position;
-    root.style.setProperty("--icon", settings.icon_size + "px");
-    root.style.setProperty("--shelf-h", settings.shelf_height + "px");
+    applyFit();
     state.reportedLength = 0;
     reportLayout();
     schedule();
+  }
+
+  function applyFit() {
+    const { icon_size, shelf_height, max_length } = state.settings;
+    const count = state.items.length + 1;
+    const fit = DockGeometry.fitIconSize(count, icon_size, FULL_GAP, FIT_CHROME, max_length || Infinity, MIN_ICON);
+    state.fit = fit;
+    root.style.setProperty("--icon", fit.icon + "px");
+    root.style.setProperty("--gap", fit.gap + "px");
+    root.style.setProperty("--shelf-h", shelf_height - icon_size + fit.icon + "px");
+  }
+
+  function shelfHeight() {
+    return state.settings.shelf_height - state.settings.icon_size + state.fit.icon;
   }
 
   function buildKey(items) {
@@ -72,6 +90,7 @@
       return;
     }
     state.key = key;
+    applyFit();
     row.textContent = "";
     state.slots = [];
     state.current = [];
@@ -179,7 +198,7 @@
     const rect = grip.getBoundingClientRect();
     label.textContent = size + " px";
     label.style.left = label.style.right = label.style.top = label.style.bottom = "auto";
-    const offset = state.settings.shelf_height + 10;
+    const offset = shelfHeight() + 10;
     if (state.vertical) {
       label.style.top = rect.top + rect.height / 2 + "px";
       if (state.settings.position === "left") label.style.left = offset + "px";
@@ -194,9 +213,10 @@
   function reportLayout() {
     const box = row.getBoundingClientRect();
     const length = state.vertical ? box.height : box.width;
-    if (length > 0 && Math.abs(length - state.reportedLength) > 0.5) {
+    if (length > 0 && (Math.abs(length - state.reportedLength) > 0.5 || state.fit.icon !== state.reportedIcon)) {
+      state.reportedIcon = state.fit.icon;
       state.reportedLength = length;
-      send({ type: "layout", length });
+      send({ type: "layout", length, icon_size: state.fit.icon });
     }
   }
 
@@ -220,7 +240,8 @@
     state.frame = 0;
     const dt = Math.min(0.032, state.lastTime ? (now - state.lastTime) / 1000 : 0.016);
     state.lastTime = now;
-    const { max_scale, magnify_radius, icon_size } = state.settings;
+    const { max_scale, magnify_radius } = state.settings;
+    const icon_size = state.fit.icon;
     let moving = false;
     let hovered = -1;
     const extras = [];
@@ -283,7 +304,7 @@
     const lift = iconSize * (state.current[index] - 1);
     const shift = state.shift[index] || 0;
     label.textContent = state.items[slot.index].name;
-    const offset = state.settings.shelf_height + lift + 8;
+    const offset = shelfHeight() + lift + 8;
     label.style.left = label.style.right = label.style.top = label.style.bottom = "auto";
     if (state.vertical) {
       label.style.top = rect.top + rect.height / 2 + shift + "px";
@@ -301,8 +322,8 @@
   }
 
   function inActiveZone(x, y) {
-    const { icon_size, max_scale, shelf_height, position } = state.settings;
-    const reach = shelf_height + icon_size * (max_scale - 1) + 6;
+    const { max_scale, position } = state.settings;
+    const reach = shelfHeight() + state.fit.icon * (max_scale - 1) + 6;
     if (position === "left") return x <= reach;
     if (position === "right") return x >= window.innerWidth - reach;
     return y >= window.innerHeight - reach;

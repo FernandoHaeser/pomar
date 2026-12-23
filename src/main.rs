@@ -119,6 +119,7 @@ struct App {
     launcher_hidden_at: Option<std::time::Instant>,
     icons_enabled: Arc<std::sync::atomic::AtomicBool>,
     layout_length: f64,
+    layout_icon: f64,
     system_json: String,
     foreground: Option<isize>,
     bar_dark: bool,
@@ -144,7 +145,11 @@ impl App {
     }
 
     fn push_dock_settings(&self) {
-        let view = state::settings_view(&self.config.dock);
+        let monitor = placement::primary_monitor();
+        let edge = dock::edge_for(&self.config.dock);
+        let max_length =
+            dock::max_length_css(dock::work_length(monitor.work, edge), self.scale(), self.config.dock.side_margin());
+        let view = state::settings_view(&self.config.dock, max_length);
         if let Ok(json) = serde_json::to_string(&view) {
             self.eval_dock(&format!("window.pomar && window.pomar.settings({json})"));
         }
@@ -154,6 +159,9 @@ impl App {
         let scale = self.scale();
         let mut dock = self.config.dock.clone();
         dock.reserve_work_area &= self.config.desktop.reserve_area;
+        if self.layout_icon > 0.0 && (self.layout_icon as u32) < dock.icon_size {
+            dock.icon_size = (self.layout_icon.round() as u32).max(16);
+        }
         self.dock.relayout(&dock, &self.config.glass, self.layout_length, scale);
     }
 
@@ -440,10 +448,14 @@ impl App {
                 if let Some(length) = value.get("length").and_then(|v| v.as_f64())
                     && length.is_finite()
                     && length > 0.0
-                    && (length - self.layout_length).abs() > 0.5
                 {
-                    self.layout_length = length;
-                    self.relayout_dock();
+                    let icon = value.get("icon_size").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let icon = if icon.is_finite() { icon.clamp(0.0, 256.0) } else { 0.0 };
+                    if (length - self.layout_length).abs() > 0.5 || (icon - self.layout_icon).abs() > 0.5 {
+                        self.layout_length = length;
+                        self.layout_icon = icon;
+                        self.relayout_dock();
+                    }
                 }
             }
             Some("extent") => {
@@ -980,6 +992,7 @@ fn main() {
         launcher_dark: true,
         launcher_hidden_at: None,
         layout_length: 0.0,
+        layout_icon: 0.0,
         system_json: String::new(),
         foreground: None,
         bar_dark: true,

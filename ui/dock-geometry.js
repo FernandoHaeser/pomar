@@ -15,6 +15,15 @@
     });
   }
 
+  function fitIconSize(count, iconSize, gap, chrome, available, minSize) {
+    if (!(count > 0) || !isFinite(available) || available <= 0) return { icon: iconSize, gap };
+    const natural = chrome + count * (iconSize + gap);
+    if (natural <= available) return { icon: iconSize, gap };
+    const factor = Math.max(0, available - chrome) / (count * (iconSize + gap));
+    const icon = Math.max(minSize, Math.floor(iconSize * factor * 2) / 2);
+    return { icon, gap: Math.max(2, (gap * icon) / iconSize) };
+  }
+
   function glassGrowth(rowStart, rowEnd, firstEdge, lastEdge, minMargin) {
     const before = Math.max(0, rowStart + minMargin - firstEdge);
     const after = Math.max(0, lastEdge + minMargin - rowEnd);
@@ -40,5 +49,5 @@
     return slotCenter + shift;
   }
 
-  return { layoutShifts, glassGrowth, iconTransform, dotTranslate, dotCenter, iconCenter };
+  return { layoutShifts, fitIconSize, glassGrowth, iconTransform, dotTranslate, dotCenter, iconCenter };
 });
