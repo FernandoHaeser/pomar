@@ -8,6 +8,7 @@ mod bar;
 mod builtin_icons;
 mod capture_probe;
 mod config;
+mod config_schema;
 mod desktop_icons;
 mod dock;
 mod exit_name;

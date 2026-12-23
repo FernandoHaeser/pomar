@@ -90,21 +90,12 @@ pub fn write_files(dir: &Path, payload: &Payload, self_exe: &Path) -> Result<(),
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
-const ARRAY_KEYS: [&str; 4] = ["apps", "pinned_order", "unpinned", "open_order"];
-const OBJECT_KEYS: [&str; 5] = ["dock", "glass", "bar", "launcher", "desktop"];
-const BOOL_KEYS: [&str; 3] = ["hide_windows_taskbar", "show_running_unpinned", "show_pomar_item"];
+#[allow(dead_code)]
+#[path = "../../src/config_schema.rs"]
+mod config_schema;
 
 fn config_shape_is_valid(value: &serde_json::Value) -> bool {
-    let Some(object) = value.as_object() else { return false };
-    let typed = |keys: &[&str], check: fn(&serde_json::Value) -> bool| {
-        keys.iter().all(|key| object.get(*key).is_none_or(check))
-    };
-    typed(&ARRAY_KEYS, serde_json::Value::is_array)
-        && typed(&OBJECT_KEYS, serde_json::Value::is_object)
-        && typed(&BOOL_KEYS, serde_json::Value::is_boolean)
-        && object.get("language").is_none_or(serde_json::Value::is_string)
-        && object.get("pinned_folder").is_none_or(|v| v.is_string() || v.is_null())
-        && object.get("schema_version").is_none_or(serde_json::Value::is_u64)
+    value.is_object() && serde_json::from_value::<config_schema::Config>(value.clone()).is_ok()
 }
 
 fn read_existing_config(path: &Path) -> Result<Option<(serde_json::Value, String)>, ()> {
@@ -553,6 +544,33 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
         assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_installer_uses_the_same_full_schema_as_the_app() {
+        for bad in [r#"{"apps":[{}]}"#, r#"{"dock":{"icon_size":"x"}}"#, r#"{"language":5}"#, r#"{"unpinned":[1]}"#] {
+            let root = temp_dir("config-schema");
+            let config = root.join("config.json");
+            let backup = root.join("config.json.bak");
+            std::fs::write(&backup, r#"{"language":"pt"}"#).unwrap();
+            std::fs::write(&config, bad).unwrap();
+            assert_eq!(merge_hide_taskbar(&config, false), Ok(false), "{bad}");
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), bad);
+            assert_eq!(std::fs::read_to_string(&backup).unwrap(), r#"{"language":"pt"}"#);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn a_valid_config_is_merged_and_the_previous_text_becomes_the_backup() {
+        let root = temp_dir("config-valid");
+        let config = root.join("config.json");
+        let original = r#"{"apps":[{"name":"x","path":"C:\\x.exe"}],"dock":{"icon_size":60}}"#;
+        std::fs::write(&config, original).unwrap();
+        assert_eq!(merge_hide_taskbar(&config, false), Ok(true));
+        assert_eq!(std::fs::read_to_string(root.join("config.json.bak")).unwrap(), original);
+        assert!(std::fs::read_to_string(&config).unwrap().contains("\"hide_windows_taskbar\": false"));
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -1617,6 +1617,7 @@ name = "pomar-installer"
 version = "0.0.1-rc.1"
 dependencies = [
  "embed-resource",
+ "serde",
  "serde_json",
  "tao",
  "windows",
