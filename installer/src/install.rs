@@ -35,7 +35,7 @@ pub struct Payload<'a> {
 
 pub fn stop_running(dir: &Path, payload_exe: &[u8]) -> Result<(), String> {
     process::stop_installed(&dir.join(EXE_NAME))?;
-    process::restore_with_embedded(payload_exe)
+    process::restore_with_embedded(payload_exe).map(|_| ())
 }
 
 static WRITE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -336,10 +336,7 @@ fn install_steps(
     Ok(())
 }
 
-const LOCAL_DATA_FILES: [&str; 8] = [
-    "taskbar-state.json",
-    "desktop-icons.json",
-    "work-guard.json",
+const LOCAL_DATA_FILES: [&str; 5] = [
     "pomar.log",
     "winsearch.ps1",
     "launcher-usage.json",
@@ -461,8 +458,9 @@ pub fn run_uninstall(
         return Err("not_installed".into());
     }
     report(Step::Stop, 10);
-    stop_running(dir, payload_exe)?;
-    process::ensure_no_other_owner()?;
+    process::stop_installed(&dir.join(EXE_NAME))?;
+    let ownership = process::claim_ownership()?;
+    process::restore_exclusively(payload_exe, &ownership)?;
 
     report(Step::Files, 35);
     remove_installed_files(dir, keep_uninstaller)?;
@@ -493,6 +491,7 @@ pub fn run_uninstall(
     }
 
     report(Step::Done, 100);
+    drop(ownership);
     Ok(())
 }
 
@@ -793,7 +792,10 @@ mod tests {
         }
         assert!(root.join("WebView2").exists());
         assert!(remove_local_data_with(&root, false));
-        assert!(!root.join("taskbar-state.json").exists());
+        assert!(!root.join("pomar.log").exists());
+        for name in ["taskbar-state.json", "work-guard.json", "desktop-icons.json"] {
+            assert!(root.join(name).exists(), "{name} is a pending recovery record");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -170,14 +170,44 @@ fn any_exists(files: &[PathBuf]) -> bool {
     files.iter().any(|p| p.exists())
 }
 
-pub fn ensure_no_other_owner() -> Result<(), String> {
-    if live_owner()? { Err("other_instance_running".into()) } else { Ok(()) }
+pub struct OwnerGuard(windows::Win32::Foundation::HANDLE);
+
+impl Drop for OwnerGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
 }
 
-pub fn restore_with_embedded(payload: &[u8]) -> Result<(), String> {
-    if live_owner()? {
-        return Ok(());
+pub fn claim_ownership() -> Result<OwnerGuard, String> {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let handle = CreateMutexW(None, true, &HSTRING::from("Local\\PomarSingleInstance"))
+            .map_err(|_| "process_check_failed".to_string())?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            return Err("other_instance_running".into());
+        }
+        Ok(OwnerGuard(handle))
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Recovery {
+    Done,
+    Skipped,
+}
+
+pub fn restore_with_embedded(payload: &[u8]) -> Result<Recovery, String> {
+    if live_owner()? {
+        return Ok(Recovery::Skipped);
+    }
+    restore_files_with_embedded(payload, &recovery_files()).map(|_| Recovery::Done)
+}
+
+pub fn restore_exclusively(payload: &[u8], _guard: &OwnerGuard) -> Result<(), String> {
     restore_files_with_embedded(payload, &recovery_files())
 }
 
@@ -197,7 +227,7 @@ pub fn restore_files_with_embedded(payload: &[u8], files: &[PathBuf]) -> Result<
     let mut file = write.map_err(|_| "recovery_failed".to_string())?;
     std::io::Write::write_all(&mut file, payload).map_err(|_| "recovery_failed".to_string())?;
     drop(file);
-    let child = Command::new(&temp).arg("--restore-taskbar").creation_flags(CREATE_NO_WINDOW).spawn();
+    let child = Command::new(&temp).args(["--restore-taskbar", "--force"]).creation_flags(CREATE_NO_WINDOW).spawn();
     let outcome = match child {
         Ok(mut child) => {
             let started = Instant::now();
@@ -260,10 +290,23 @@ mod tests {
         assert_eq!(before, Ok(false));
         let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from("Local\\PomarSingleInstance")) }.unwrap();
         assert_eq!(live_owner(), Ok(true));
-        assert_eq!(restore_with_embedded(b""), Ok(()));
+        assert_eq!(restore_with_embedded(b""), Ok(Recovery::Skipped));
+        assert_eq!(claim_ownership().err(), Some("other_instance_running".to_string()));
         unsafe {
             let _ = CloseHandle(mutex);
         }
+        assert_eq!(live_owner(), Ok(false));
+    }
+
+    #[test]
+    fn claimed_ownership_blocks_other_instances_until_released() {
+        if live_owner() != Ok(false) {
+            return;
+        }
+        let guard = claim_ownership().unwrap();
+        assert_eq!(live_owner(), Ok(true));
+        assert_eq!(claim_ownership().err(), Some("other_instance_running".to_string()));
+        drop(guard);
         assert_eq!(live_owner(), Ok(false));
     }
 
