@@ -51,3 +51,9 @@ test("network item is visible on wired-only machines and hidden with nothing", (
   assert.equal(routes.networkVisible(offline, { available: false }), false);
   assert.equal(routes.networkVisible(offline, { available: true }), true);
 });
+
+test("control center tile shows the wired icon with ethernet and the wifi glyph otherwise", () => {
+  assert.equal(routes.tileIcon(ethernet, { available: true, on: true }), "ethernet");
+  assert.equal(routes.tileIcon(noInternet, { available: true, on: true }), "ethernet-alert");
+  assert.equal(routes.tileIcon(offline, { available: true, on: false }), "wifi");
+});

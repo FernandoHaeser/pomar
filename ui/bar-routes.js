@@ -37,9 +37,15 @@
     return "network-off";
   }
 
+  function tileIcon(network, wifi) {
+    const primary = network && network.primary;
+    if (primary && primary.kind === "ethernet") return networkIcon(network, wifi);
+    return "wifi";
+  }
+
   function networkVisible(network, wifi) {
     return !!(wifi.available || (network && (network.primary || network.vpn)));
   }
 
-  return { ROUTES, routeFor, itemsOpening, networkView, networkIcon, networkVisible };
+  return { ROUTES, routeFor, itemsOpening, networkView, networkIcon, tileIcon, networkVisible };
 });

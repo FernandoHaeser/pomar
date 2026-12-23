@@ -264,9 +264,16 @@
     holder.innerHTML = message ? '<div class="error">' + esc(message) + "</div>" : "";
   }
 
-  function patchTile(key, on, subtitle, disabled, title) {
+  function patchTile(key, on, subtitle, disabled, title, icon) {
     const node = panel.querySelector('[data-tile="' + key + '"]');
     if (!node) return;
+    if (icon) {
+      const orb = node.querySelector(".orb");
+      if (orb && orb.dataset.icon !== icon) {
+        orb.dataset.icon = icon;
+        orb.innerHTML = Icons.svg(icon);
+      }
+    }
     const heading = node.querySelector("b");
     if (heading && title) heading.textContent = title;
     node.classList.toggle("on", !!on);
@@ -363,9 +370,9 @@
       const net = s.network;
       const wired = net && net.primary && net.primary.kind === "ethernet";
       if (wired) {
-        patchTile("wifi", true, net.state === "no_internet" ? "Ethernet, no internet" : "Ethernet", false, "Network");
+        patchTile("wifi", true, net.state === "no_internet" ? "Ethernet, no internet" : "Ethernet", false, "Network", BarRoutes.tileIcon(net, s.wifi));
       } else {
-        patchTile("wifi", wifiOn, !s.wifi.available ? "Unavailable" : wifiOn ? s.wifi.ssid || "Not connected" : "Off", !s.wifi.available, "Wi-Fi");
+        patchTile("wifi", wifiOn, !s.wifi.available ? "Unavailable" : wifiOn ? s.wifi.ssid || "Not connected" : "Off", !s.wifi.available, "Wi-Fi", "wifi");
       }
       const btOn = effective("bluetooth", s.bluetooth.on);
       patchTile("bluetooth", btOn, !s.bluetooth.available ? "Unavailable" : btOn ? "On" : "Off", !s.bluetooth.available);
