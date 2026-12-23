@@ -226,10 +226,9 @@ pub fn refuse_other_destination(dir: &Path, registered: Option<&Path>) -> Result
 fn location_is_confirmed_gone(known: &Path) -> bool {
     match std::fs::symlink_metadata(known) {
         Ok(_) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => known
-            .ancestors()
-            .last()
-            .is_some_and(|root| root.as_os_str().len() > 0 && std::fs::metadata(root).is_ok()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            known.ancestors().last().is_some_and(|root| !root.as_os_str().is_empty() && std::fs::metadata(root).is_ok())
+        }
         Err(_) => false,
     }
 }
@@ -240,7 +239,8 @@ fn shortcut_is_replaceable(link: &Path, exe: &Path, registered_exe: Option<&Path
     }
     match shell::shortcut_target(link) {
         Some(target) => {
-            paths::same_location(&target, exe) || registered_exe.is_some_and(|known| paths::same_location(&target, known))
+            paths::same_location(&target, exe)
+                || registered_exe.is_some_and(|known| paths::same_location(&target, known))
         }
         None => false,
     }
@@ -354,13 +354,8 @@ fn install_steps(
     Ok(())
 }
 
-const LOCAL_DATA_FILES: [&str; 5] = [
-    "pomar.log",
-    "winsearch.ps1",
-    "launcher-usage.json",
-    "airplane.json",
-    "airplane.json.tmp",
-];
+const LOCAL_DATA_FILES: [&str; 5] =
+    ["pomar.log", "winsearch.ps1", "launcher-usage.json", "airplane.json", "airplane.json.tmp"];
 const LOCAL_DATA_DIRS: [&str; 1] = ["WebView2"];
 const SETTINGS_FILES: [&str; 3] = ["config.json", "config.json.tmp", "config.json.bak"];
 
@@ -617,10 +612,7 @@ mod tests {
         let Some(drive) = missing_drive else { return };
         let known = drive.join("Pomar");
         let target = std::env::temp_dir().join("pomar-unavailable-target");
-        assert_eq!(
-            refuse_other_destination(&target, Some(&known)),
-            Err("installed_elsewhere_unavailable".to_string())
-        );
+        assert_eq!(refuse_other_destination(&target, Some(&known)), Err("installed_elsewhere_unavailable".to_string()));
     }
 
     #[test]
