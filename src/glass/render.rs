@@ -221,7 +221,7 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
         _ => 0.0,
     };
     let dispersion = if style.quality == Quality::High { 0.07 } else { 0.0 };
-    let (tint, tint_alpha) = if style.dark { ([0.07, 0.075, 0.09], 0.17) } else { ([0.98, 0.985, 1.0], 0.20) };
+    let (tint, tint_alpha) = if style.dark { ([0.07, 0.075, 0.09], 0.22) } else { ([0.96, 0.97, 0.985], 0.14) };
     let tint_alpha = (tint_alpha * style.tint_strength).min(0.85);
     let flat = style.quality == Quality::Flat;
     let light_dir = (-0.62f32, -0.78f32);
@@ -247,9 +247,9 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
                     out[o..o + 4].copy_from_slice(&[0, 0, 0, 0]);
                     continue;
                 }
-                let mut color = saturate(blurred.sample(px * inv_scale, py * inv_scale), 1.12);
+                let mut color = saturate(blurred.sample(px * inv_scale, py * inv_scale), 1.06);
                 let (veil_tint, veil_alpha) =
-                    if style.dark { ([0.06, 0.07, 0.09], 0.14) } else { ([1.0, 1.0, 1.0], 0.18) };
+                    if style.dark { ([0.06, 0.07, 0.09], 0.14) } else { ([0.97, 0.975, 0.99], 0.10) };
                 let veil_alpha = (veil_alpha * style.tint_strength).min(0.85);
                 for c in 0..3 {
                     color[c] = color[c] * (1.0 - veil_alpha) + veil_tint[c] * veil_alpha;
@@ -291,8 +291,8 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
             };
             if !flat {
                 let boost = match style.quality {
-                    Quality::High | Quality::Balanced => 1.0 + 0.28 * style.intensity,
-                    _ => 1.12,
+                    Quality::High | Quality::Balanced => 1.0 + 0.14 * style.intensity,
+                    _ => 1.06,
                 };
                 color = saturate(color, boost);
             }
@@ -301,14 +301,14 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
                 color[c] = color[c] * (1.0 - alpha_tint) + tint[c] * alpha_tint;
             }
 
-            let glow = edge_t * edge_t * 0.085 * style.intensity;
-            let top_gloss = (1.0 - (py - pad) / (panel_h * 0.55)).clamp(0.0, 1.0) * 0.07 * style.intensity;
+            let glow = edge_t * edge_t * 0.03 * style.intensity;
+            let top_gloss = (1.0 - (py - pad) / (panel_h * 0.55)).clamp(0.0, 1.0) * 0.02 * style.intensity;
             let facing = (nx * light_dir.0 + ny * light_dir.1).max(0.0);
             let backing = (-(nx * light_dir.0 + ny * light_dir.1)).max(0.0);
             let rim_width = 1.4;
             let rim = (1.0 - depth / rim_width).clamp(0.0, 1.0);
-            let specular = rim * (0.20 + 0.60 * facing + 0.22 * backing) * style.intensity.min(1.4);
-            let lift = glow + top_gloss + specular + 0.05 * style.tint_strength.min(1.0);
+            let specular = rim * (0.10 + 0.34 * facing + 0.10 * backing) * style.intensity.min(1.4);
+            let lift = glow + top_gloss + specular + 0.01 * style.tint_strength.min(1.0);
             for value in color.iter_mut() {
                 *value = (*value + lift * (1.0 - *value * 0.35)).clamp(0.0, 1.0);
             }
@@ -415,6 +415,25 @@ mod tests {
         assert!(out[corner] < 40);
         let below_panel = ((60 - 4) * 120 + 60) * 4;
         assert!(out[below_panel + 3] > 0 && out[below_panel + 3] < 255);
+    }
+
+    fn center_luminance(backdrop: f32, dark: bool, veil: bool) -> f32 {
+        let image = Rgb::filled(200, 120, [backdrop; 3]);
+        let mut out = vec![0u8; 200 * 120 * 4];
+        let mut s = style(Quality::High);
+        s.dark = dark;
+        s.veil = veil;
+        render(&image, 1.0, (200, 120), &s, &mut out);
+        let i = (60 * 200 + 100) * 4;
+        luminance([out[i + 2] as f32 / 255.0, out[i + 1] as f32 / 255.0, out[i] as f32 / 255.0])
+    }
+
+    #[test]
+    fn glass_interior_stays_close_to_the_backdrop_brightness() {
+        assert!(center_luminance(0.2, true, false) - 0.2 < 0.06);
+        assert!(center_luminance(0.5, false, false) - 0.5 < 0.09);
+        assert!(center_luminance(0.5, false, true) - 0.5 < 0.09);
+        assert!(center_luminance(0.85, false, false) < 0.9);
     }
 
     #[test]
