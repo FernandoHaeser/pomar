@@ -51,18 +51,42 @@ pub fn write_files(dir: &Path, payload: &Payload, self_exe: &Path) -> Result<(),
     Ok(())
 }
 
-pub fn merge_hide_taskbar(config_path: &Path, hide: bool) -> Result<(), String> {
-    let mut root: serde_json::Value = std::fs::read_to_string(config_path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .filter(|value: &serde_json::Value| value.is_object())
-        .unwrap_or_else(|| serde_json::json!({}));
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+fn read_existing_config(path: &Path) -> Result<Option<serde_json::Value>, ()> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    let mut text = String::new();
+    file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text).map_err(|_| ())?;
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(());
+    }
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
+    if value.is_object() { Ok(Some(value)) } else { Err(()) }
+}
+
+pub fn merge_hide_taskbar(config_path: &Path, hide: bool) -> Result<bool, String> {
+    let Ok(existing) = read_existing_config(config_path) else { return Ok(false) };
+    let mut root = existing.unwrap_or_else(|| serde_json::json!({}));
     root.as_object_mut().expect("object").insert("hide_windows_taskbar".into(), hide.into());
     if let Some(parent) = config_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    std::fs::write(config_path, text).map_err(|e| e.to_string())
+    let temporary = config_path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&temporary, text).map_err(|e| e.to_string())?;
+    if config_path.exists() {
+        let _ = std::fs::copy(config_path, config_path.with_extension("json.bak"));
+    }
+    std::fs::rename(&temporary, config_path).map_err(|e| {
+        let _ = std::fs::remove_file(&temporary);
+        e.to_string()
+    })?;
+    Ok(true)
 }
 
 pub fn register_uninstaller(dir: &Path, version: &str, estimated_kb: u32) -> bool {
@@ -279,14 +303,37 @@ mod tests {
         let root = temp_dir("config");
         let config = root.join("config.json");
         std::fs::write(&config, r#"{"dock":{"icon_size":70},"apps":[]}"#).unwrap();
-        merge_hide_taskbar(&config, false).unwrap();
+        assert_eq!(merge_hide_taskbar(&config, false), Ok(true));
         let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
         assert_eq!(saved["hide_windows_taskbar"], false);
         assert_eq!(saved["dock"]["icon_size"], 70);
         let fresh = root.join("new").join("config.json");
-        merge_hide_taskbar(&fresh, true).unwrap();
+        assert_eq!(merge_hide_taskbar(&fresh, true), Ok(true));
         let created: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fresh).unwrap()).unwrap();
         assert_eq!(created["hide_windows_taskbar"], true);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_invalid_config_is_left_untouched_by_the_installer() {
+        let root = temp_dir("config-invalid");
+        let config = root.join("config.json");
+        std::fs::write(&config, r#"{"dock": {"icon_size": 70"#).unwrap();
+        assert_eq!(merge_hide_taskbar(&config, false), Ok(false));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), r#"{"dock": {"icon_size": 70"#);
+        let leftovers = std::fs::read_dir(&root).unwrap().filter_map(|e| e.ok()).count();
+        assert_eq!(leftovers, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_oversized_config_is_left_untouched_by_the_installer() {
+        let root = temp_dir("config-huge");
+        let config = root.join("config.json");
+        let body = format!("{{}}{}", " ".repeat(MAX_CONFIG_BYTES as usize + 5));
+        std::fs::write(&config, &body).unwrap();
+        assert_eq!(merge_hide_taskbar(&config, false), Ok(false));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), body);
         let _ = std::fs::remove_dir_all(root);
     }
 

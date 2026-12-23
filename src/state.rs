@@ -146,10 +146,7 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     let own_pid = std::process::id();
-    let mut config = config::load(&config_path).unwrap_or_else(|e| {
-        crate::log::write(&e);
-        Config::default()
-    });
+    let mut config = config::load_or_recover(&config_path).0;
     let mut pinned = resolve_pinned(&config);
     let mut config_time = modified(&config_path);
     let mut icon_cache: HashMap<String, Option<String>> = HashMap::new();

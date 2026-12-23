@@ -83,6 +83,18 @@ fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
     }
 }
 
+fn warn_invalid_config(path: &std::path::Path) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
+    use windows::core::HSTRING;
+    let text = format!(
+        "The settings file could not be read and was left untouched:\n{}\n\nPomar is using the last valid copy or the defaults, and will not change the file until it is fixed.",
+        path.display()
+    );
+    std::thread::spawn(move || unsafe {
+        MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Pomar"), MB_OK | MB_ICONWARNING);
+    });
+}
+
 fn eval_json_arg(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
 }
@@ -700,7 +712,13 @@ impl App {
     }
 
     fn pin_dropped(&mut self, paths: &[std::path::PathBuf]) {
-        let mut pins = config::load_pins(&self.config_path);
+        let mut pins = match config::load_pins(&self.config_path) {
+            Ok(pins) => pins,
+            Err(e) => {
+                log::write(&format!("could not pin the dropped items: {e}"));
+                return;
+            }
+        };
         let mut added = false;
         for path in paths.iter().take(16) {
             if let Some(entry) = apps::entry_from_dropped(path) {
@@ -726,7 +744,13 @@ impl App {
         if apps::is_pomar_item(&target.launch_path) {
             return;
         }
-        let mut pins = config::load_pins(&self.config_path);
+        let mut pins = match config::load_pins(&self.config_path) {
+            Ok(pins) => pins,
+            Err(e) => {
+                log::write(&format!("could not change the pinned apps: {e}"));
+                return;
+            }
+        };
         let changed = if pin {
             let entry = config::AppEntry {
                 name: Some(target.name.clone()),
@@ -1191,7 +1215,11 @@ fn main() {
     if let Err(e) = config::ensure_default(&config_path) {
         log::write(&format!("could not create default config: {e}"));
     }
-    let initial = config::load(&config_path).unwrap_or_default();
+    let (initial, config_problem) = config::load_or_recover(&config_path);
+    if let Some(problem) = config_problem {
+        log::write(&format!("invalid config: {problem}"));
+        warn_invalid_config(&config_path);
+    }
     taskbar::install_panic_restore();
     taskbar::restore_if_stuck();
     let hide_taskbar = initial.hide_windows_taskbar && !cli_has("--keep-taskbar");

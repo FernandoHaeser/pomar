@@ -292,23 +292,75 @@ pub fn config_path(cli_path: Option<String>) -> PathBuf {
     PathBuf::from(base).join("Pomar").join("config.json")
 }
 
+pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+fn read_limited(path: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("read {}: {e}", path.display())),
+    };
+    let mut text = String::new();
+    file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(format!("{} is larger than {} bytes", path.display(), MAX_CONFIG_BYTES));
+    }
+    Ok(Some(text))
+}
+
+fn read_root(path: &Path) -> Result<serde_json::Value, String> {
+    let Some(text) = read_limited(path)? else { return Ok(serde_json::json!({})) };
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    if value.is_object() { Ok(value) } else { Err(format!("{} is not a JSON object", path.display())) }
+}
+
+fn invalid(message: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message)
+}
+
+fn write_root(path: &Path, root: &serde_json::Value) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let text = serde_json::to_string_pretty(root).map_err(std::io::Error::other)?;
+    let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let mut file = std::fs::File::create(&temporary)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    if path.exists() {
+        let _ = std::fs::copy(path, path.with_extension("json.bak"));
+    }
+    std::fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
 pub fn ensure_default(path: &Path) -> std::io::Result<()> {
     if path.exists() {
         return Ok(());
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let json = serde_json::to_value(Config::default()).expect("default config serializes");
+    write_root(path, &json)
+}
+
+pub fn load_or_recover(path: &Path) -> (Config, Option<String>) {
+    match load(path) {
+        Ok(config) => (config, None),
+        Err(problem) => {
+            let backup = path.with_extension("json.bak");
+            if let Ok(config) = load_without_migration(&backup) {
+                return (config, Some(format!("{problem}; using the last valid copy")));
+            }
+            let config = Config { hide_windows_taskbar: false, ..Config::default() };
+            (config, Some(format!("{problem}; using defaults without hiding the Windows taskbar")))
+        }
     }
-    let json = serde_json::to_string_pretty(&Config::default()).expect("default config serializes");
-    std::fs::write(path, json)
 }
 
 pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
-    let mut root: serde_json::Value = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .filter(|value: &serde_json::Value| value.is_object())
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut root = read_root(path).map_err(invalid)?;
     let object = root.as_object_mut().expect("object");
     object.insert("dock".into(), serde_json::to_value(&config.dock).expect("dock serializes"));
     object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
@@ -321,65 +373,46 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("pinned_order".into(), serde_json::to_value(&config.pinned_order).expect("order serializes"));
     object.insert("language".into(), config.language.clone().into());
     object.insert("schema_version".into(), config.schema_version.into());
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, serde_json::to_string_pretty(&root).expect("config serializes"))?;
-    std::fs::rename(temporary, path)
+    write_root(path, &root)
 }
 
 pub fn save_open_order(path: &Path, order: &[String]) -> std::io::Result<()> {
-    let mut root: serde_json::Value = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .filter(|value: &serde_json::Value| value.is_object())
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut root = read_root(path).map_err(invalid)?;
     root.as_object_mut()
         .expect("object")
         .insert("open_order".into(), serde_json::to_value(order).expect("order serializes"));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, serde_json::to_string_pretty(&root).expect("config serializes"))?;
-    std::fs::rename(temporary, path)
+    write_root(path, &root)
 }
 
-pub fn load_pins(path: &Path) -> crate::pins::PinList {
-    let root: serde_json::Value = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .filter(|value: &serde_json::Value| value.is_object())
-        .unwrap_or_else(|| serde_json::json!({}));
+pub fn load_pins(path: &Path) -> Result<crate::pins::PinList, String> {
+    let root = read_root(path)?;
     let field = |name: &str| root.get(name).cloned().unwrap_or(serde_json::Value::Null);
     let apps = match field("apps") {
         serde_json::Value::Null => Config::default().apps,
         value => serde_json::from_value(value).unwrap_or_default(),
     };
-    crate::pins::PinList {
+    let mut list = crate::pins::PinList {
         apps,
         order: serde_json::from_value(field("pinned_order")).unwrap_or_default(),
         unpinned: serde_json::from_value(field("unpinned")).unwrap_or_default(),
-    }
+    };
+    clamp_lists(&mut list.apps, &mut list.order, &mut list.unpinned);
+    Ok(list)
+}
+
+fn clamp_lists(apps: &mut Vec<AppEntry>, order: &mut Vec<String>, unpinned: &mut Vec<String>) {
+    apps.truncate(crate::pins::MAX_PINS);
+    order.truncate(crate::apps::MAX_ORDER_ENTRIES);
+    unpinned.truncate(crate::pins::MAX_HIDDEN);
 }
 
 pub fn save_pins(path: &Path, pins: &crate::pins::PinList) -> std::io::Result<()> {
-    let mut root: serde_json::Value = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .filter(|value: &serde_json::Value| value.is_object())
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut root = read_root(path).map_err(invalid)?;
     let object = root.as_object_mut().expect("object");
     object.insert("apps".into(), serde_json::to_value(&pins.apps).expect("apps serialize"));
     object.insert("pinned_order".into(), serde_json::to_value(&pins.order).expect("order serializes"));
     object.insert("unpinned".into(), serde_json::to_value(&pins.unpinned).expect("unpinned serializes"));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, serde_json::to_string_pretty(&root).expect("config serializes"))?;
-    std::fs::rename(temporary, path)
+    write_root(path, &root)
 }
 
 pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) -> bool {
@@ -439,9 +472,19 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
     .is_some()
 }
 
-pub fn load(path: &Path) -> Result<Config, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+fn load_without_migration(path: &Path) -> Result<Config, String> {
+    let text = read_limited(path)?.ok_or_else(|| format!("{} does not exist", path.display()))?;
     let mut config: Config = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    clamp_lists(&mut config.apps, &mut config.pinned_order, &mut config.unpinned);
+    config.open_order.truncate(crate::apps::MAX_ORDER_ENTRIES);
+    Ok(config)
+}
+
+pub fn load(path: &Path) -> Result<Config, String> {
+    let text = read_limited(path)?.ok_or_else(|| format!("read {}: file not found", path.display()))?;
+    let mut config: Config = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    clamp_lists(&mut config.apps, &mut config.pinned_order, &mut config.unpinned);
+    config.open_order.truncate(crate::apps::MAX_ORDER_ENTRIES);
     config.dock = config.dock.sanitized();
     config.glass = config.glass.sanitized();
     config.bar = config.bar.sanitized();
@@ -565,7 +608,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
         std::fs::write(&path, r#"{"custom":1,"apps":[{"path":"a.exe"}]}"#).unwrap();
-        let mut pins = load_pins(&path);
+        let mut pins = load_pins(&path).unwrap();
         assert_eq!(pins.apps.len(), 1);
         crate::pins::pin(
             &mut pins,
@@ -573,7 +616,7 @@ mod tests {
         );
         pins.unpinned.push("c.exe".into());
         save_pins(&path, &pins).unwrap();
-        let again = load_pins(&path);
+        let again = load_pins(&path).unwrap();
         assert_eq!(again, pins);
         let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["custom"], 1);
@@ -603,7 +646,101 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
         std::fs::write(&path, "{}").unwrap();
-        assert_eq!(load_pins(&path).apps, Config::default().apps);
+        assert_eq!(load_pins(&path).unwrap().apps, Config::default().apps);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn scratch(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pomar-cfg-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        (dir, path)
+    }
+
+    #[test]
+    fn invalid_json_is_never_overwritten_by_any_writer() {
+        let (dir, path) = scratch("invalid");
+        let broken = r#"{"dock": {"icon_size": 70"#;
+        std::fs::write(&path, broken).unwrap();
+        assert!(save_sections(&path, &Config::default()).is_err());
+        assert!(save_pins(&path, &crate::pins::PinList::default()).is_err());
+        assert!(save_open_order(&path, &["a".to_string()]).is_err());
+        assert!(load_pins(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_non_object_root_is_rejected_as_invalid() {
+        let (dir, path) = scratch("array");
+        std::fs::write(&path, "[1,2]").unwrap();
+        assert!(save_open_order(&path, &[]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[1,2]");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_missing_file_is_created_by_the_first_write() {
+        let (dir, path) = scratch("missing");
+        save_open_order(&path, &["a".to_string()]).unwrap();
+        assert_eq!(load(&path).unwrap().open_order, ["a"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_files_are_refused_without_being_parsed() {
+        let (dir, path) = scratch("huge");
+        let filler = " ".repeat(MAX_CONFIG_BYTES as usize + 10);
+        std::fs::write(&path, format!("{{}}{filler}")).unwrap();
+        assert!(load(&path).unwrap_err().contains("larger than"));
+        assert!(save_open_order(&path, &[]).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_lists_are_truncated_on_load() {
+        let (dir, path) = scratch("lists");
+        let apps: Vec<serde_json::Value> = (0..400).map(|i| serde_json::json!({"path": format!("a{i}.exe")})).collect();
+        let order: Vec<String> = (0..1000).map(|i| format!("k{i}")).collect();
+        std::fs::write(&path, serde_json::json!({"apps": apps, "pinned_order": order}).to_string()).unwrap();
+        let config = load(&path).unwrap();
+        assert_eq!(config.apps.len(), crate::pins::MAX_PINS);
+        assert_eq!(config.pinned_order.len(), crate::apps::MAX_ORDER_ENTRIES);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recovery_uses_the_last_valid_copy_or_safe_defaults() {
+        let (dir, path) = scratch("recover");
+        let mut good = Config::default();
+        good.dock.icon_size = 77;
+        save_sections(&path, &good).unwrap();
+        good.dock.icon_size = 78;
+        save_sections(&path, &good).unwrap();
+        std::fs::write(&path, "{ broken").unwrap();
+        let (recovered, warning) = load_or_recover(&path);
+        assert_eq!(recovered.dock.icon_size, 77);
+        assert!(warning.is_some());
+        let _ = std::fs::remove_file(path.with_extension("json.bak"));
+        let (fallback, warning) = load_or_recover(&path);
+        assert!(!fallback.hide_windows_taskbar);
+        assert!(warning.is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ broken");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn writes_are_atomic_and_leave_no_temporary_files() {
+        let (dir, path) = scratch("atomic");
+        save_open_order(&path, &["a".to_string()]).unwrap();
+        save_open_order(&path, &["b".to_string()]).unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
