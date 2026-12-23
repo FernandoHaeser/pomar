@@ -191,6 +191,8 @@ pub struct AppEntry {
     pub path: String,
     #[serde(default)]
     pub args: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aumid: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -207,6 +209,8 @@ pub struct Config {
     pub show_running_unpinned: bool,
     pub show_pomar_item: bool,
     pub pinned_order: Vec<String>,
+    pub unpinned: Vec<String>,
+    pub language: String,
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
 }
@@ -238,13 +242,15 @@ impl Default for Config {
             show_running_unpinned: true,
             show_pomar_item: true,
             pinned_order: Vec::new(),
+            unpinned: Vec::new(),
+            language: "auto".into(),
             schema_version: SCHEMA_VERSION,
         }
     }
 }
 
 fn entry(name: &str, path: &str) -> AppEntry {
-    AppEntry { name: Some(name.into()), path: path.into(), args: None }
+    AppEntry { name: Some(name.into()), path: path.into(), args: None, aumid: None }
 }
 
 pub fn expand_env(text: &str) -> String {
@@ -311,7 +317,44 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
     object.insert("show_pomar_item".into(), config.show_pomar_item.into());
     object.insert("pinned_order".into(), serde_json::to_value(&config.pinned_order).expect("order serializes"));
+    object.insert("language".into(), config.language.clone().into());
     object.insert("schema_version".into(), config.schema_version.into());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_string_pretty(&root).expect("config serializes"))?;
+    std::fs::rename(temporary, path)
+}
+
+pub fn load_pins(path: &Path) -> crate::pins::PinList {
+    let root: serde_json::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .filter(|value: &serde_json::Value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let field = |name: &str| root.get(name).cloned().unwrap_or(serde_json::Value::Null);
+    let apps = match field("apps") {
+        serde_json::Value::Null => Config::default().apps,
+        value => serde_json::from_value(value).unwrap_or_default(),
+    };
+    crate::pins::PinList {
+        apps,
+        order: serde_json::from_value(field("pinned_order")).unwrap_or_default(),
+        unpinned: serde_json::from_value(field("unpinned")).unwrap_or_default(),
+    }
+}
+
+pub fn save_pins(path: &Path, pins: &crate::pins::PinList) -> std::io::Result<()> {
+    let mut root: serde_json::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .filter(|value: &serde_json::Value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let object = root.as_object_mut().expect("object");
+    object.insert("apps".into(), serde_json::to_value(&pins.apps).expect("apps serialize"));
+    object.insert("pinned_order".into(), serde_json::to_value(&pins.order).expect("order serializes"));
+    object.insert("unpinned".into(), serde_json::to_value(&pins.unpinned).expect("unpinned serializes"));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -495,6 +538,39 @@ mod tests {
         assert!(!apply_setting(&mut config, "dock.icon_size", &serde_json::json!("big")));
         assert!(!apply_setting(&mut config, "nope.key", &serde_json::json!(1)));
         assert!(!apply_setting(&mut config, "dock.__proto__", &serde_json::json!(1)));
+    }
+
+    #[test]
+    fn pins_round_trip_through_the_file_and_keep_other_keys() {
+        let dir = std::env::temp_dir().join(format!("pomar-pins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"custom":1,"apps":[{"path":"a.exe"}]}"#).unwrap();
+        let mut pins = load_pins(&path);
+        assert_eq!(pins.apps.len(), 1);
+        crate::pins::pin(
+            &mut pins,
+            AppEntry { name: Some("B".into()), path: "b.exe".into(), args: None, aumid: Some("V.B!App".into()) },
+        );
+        pins.unpinned.push("c.exe".into());
+        save_pins(&path, &pins).unwrap();
+        let again = load_pins(&path);
+        assert_eq!(again, pins);
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["custom"], 1);
+        assert_eq!(raw["apps"][1]["aumid"], "V.B!App");
+        assert!(raw["apps"][0].get("aumid").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_apps_key_loads_the_default_pins() {
+        let dir = std::env::temp_dir().join(format!("pomar-pins-default-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(load_pins(&path).apps, Config::default().apps);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

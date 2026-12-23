@@ -27,6 +27,60 @@ impl MenuItem {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    English,
+    Portuguese,
+}
+
+const PRIMARY_LANGUAGE_PORTUGUESE: u16 = 0x16;
+
+pub fn language_from_lang_id(lang_id: u16) -> Language {
+    if lang_id & 0x3ff == PRIMARY_LANGUAGE_PORTUGUESE { Language::Portuguese } else { Language::English }
+}
+
+pub fn resolve_language(setting: &str) -> Language {
+    match setting.to_lowercase().as_str() {
+        "pt" | "pt-br" | "pt-pt" => Language::Portuguese,
+        "en" | "en-us" | "en-gb" => Language::English,
+        _ => system_language(),
+    }
+}
+
+pub fn system_language() -> Language {
+    language_from_lang_id(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
+}
+
+struct ItemLabels {
+    open: &'static str,
+    keep: &'static str,
+    remove: &'static str,
+    reload: &'static str,
+    folder: &'static str,
+    quit: &'static str,
+}
+
+fn item_labels(language: Language) -> ItemLabels {
+    match language {
+        Language::English => ItemLabels {
+            open: "Open",
+            keep: "Keep in Dock",
+            remove: "Remove from Dock",
+            reload: "Reload config",
+            folder: "Open config folder",
+            quit: "Quit Pomar",
+        },
+        Language::Portuguese => ItemLabels {
+            open: "Abrir",
+            keep: "Manter no dock",
+            remove: "Remover do dock",
+            reload: "Recarregar configuração",
+            folder: "Abrir pasta de configuração",
+            quit: "Sair do Pomar",
+        },
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuKind {
     Item(Option<String>),
@@ -37,6 +91,8 @@ pub enum MenuKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuChoice {
     Open,
+    Pin,
+    Unpin,
     Reload,
     OpenConfigFolder,
     Quit,
@@ -54,16 +110,22 @@ pub struct DockMenuState {
     pub position: String,
 }
 
-pub fn item_menu(on_item: bool) -> Vec<MenuItem> {
+pub fn item_menu(on_item: bool, pinned: Option<bool>, language: Language) -> Vec<MenuItem> {
+    let labels = item_labels(language);
     let mut items = Vec::new();
     if on_item {
-        items.push(MenuItem::action("open", "Open"));
+        items.push(MenuItem::action("open", labels.open));
+        match pinned {
+            Some(true) => items.push(MenuItem::action("unpin", labels.remove)),
+            Some(false) => items.push(MenuItem::action("pin", labels.keep)),
+            None => {}
+        }
         items.push(MenuItem::separator());
     }
-    items.push(MenuItem::action("reload", "Reload config"));
-    items.push(MenuItem::action("folder", "Open config folder"));
+    items.push(MenuItem::action("reload", labels.reload));
+    items.push(MenuItem::action("folder", labels.folder));
     items.push(MenuItem::separator());
-    items.push(MenuItem::action("quit", "Quit Pomar"));
+    items.push(MenuItem::action("quit", labels.quit));
     items
 }
 
@@ -95,6 +157,8 @@ pub fn tray_menu(dock_visible: bool, autostart: bool) -> Vec<MenuItem> {
 pub fn choice_for_id(id: &str) -> Option<MenuChoice> {
     match id {
         "open" => Some(MenuChoice::Open),
+        "pin" => Some(MenuChoice::Pin),
+        "unpin" => Some(MenuChoice::Unpin),
         "reload" => Some(MenuChoice::Reload),
         "folder" => Some(MenuChoice::OpenConfigFolder),
         "quit" => Some(MenuChoice::Quit),
@@ -121,7 +185,13 @@ mod tests {
     #[test]
     fn every_actionable_entry_maps_to_a_choice() {
         let dock = dock_menu(&DockMenuState { auto_hide: false, magnification: true, position: "bottom".into() });
-        for items in [item_menu(true), item_menu(false), dock, tray_menu(true, false)] {
+        let item_menus = [
+            item_menu(true, Some(true), Language::English),
+            item_menu(true, Some(false), Language::Portuguese),
+            item_menu(true, None, Language::English),
+            item_menu(false, None, Language::English),
+        ];
+        for items in item_menus.into_iter().chain([dock, tray_menu(true, false)]) {
             for id in actionable_ids(&items) {
                 assert!(choice_for_id(id).is_some(), "{id}");
             }
@@ -131,8 +201,47 @@ mod tests {
 
     #[test]
     fn item_menu_only_offers_open_on_an_item() {
-        assert!(actionable_ids(&item_menu(true)).contains(&"open"));
-        assert!(!actionable_ids(&item_menu(false)).contains(&"open"));
+        assert!(actionable_ids(&item_menu(true, None, Language::English)).contains(&"open"));
+        assert!(!actionable_ids(&item_menu(false, None, Language::English)).contains(&"open"));
+    }
+
+    #[test]
+    fn pin_entry_alternates_with_the_pinned_state() {
+        let ids = |pinned| {
+            actionable_ids(&item_menu(true, pinned, Language::English))
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        assert!(ids(Some(false)).contains(&"pin".to_string()) && !ids(Some(false)).contains(&"unpin".to_string()));
+        assert!(ids(Some(true)).contains(&"unpin".to_string()) && !ids(Some(true)).contains(&"pin".to_string()));
+        assert!(!ids(None).contains(&"pin".to_string()) && !ids(None).contains(&"unpin".to_string()));
+        assert!(!actionable_ids(&item_menu(false, Some(true), Language::English)).contains(&"unpin"));
+    }
+
+    #[test]
+    fn pin_labels_follow_the_language() {
+        let label = |language, id: &str| {
+            item_menu(true, Some(id == "unpin"), language).into_iter().find(|i| i.id == id).unwrap().label
+        };
+        assert_eq!(label(Language::English, "pin"), "Keep in Dock");
+        assert_eq!(label(Language::English, "unpin"), "Remove from Dock");
+        assert_eq!(label(Language::Portuguese, "pin"), "Manter no dock");
+        assert_eq!(label(Language::Portuguese, "unpin"), "Remover do dock");
+    }
+
+    #[test]
+    fn explicit_language_setting_overrides_the_system() {
+        assert_eq!(resolve_language("pt-BR"), Language::Portuguese);
+        assert_eq!(resolve_language("EN"), Language::English);
+    }
+
+    #[test]
+    fn portuguese_ui_languages_select_portuguese() {
+        assert_eq!(language_from_lang_id(0x0416), Language::Portuguese);
+        assert_eq!(language_from_lang_id(0x0816), Language::Portuguese);
+        assert_eq!(language_from_lang_id(0x0409), Language::English);
+        assert_eq!(language_from_lang_id(0), Language::English);
     }
 
     #[test]

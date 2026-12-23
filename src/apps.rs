@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::MAX_PATH;
 use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
-use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
+use windows::Win32::UI::Shell::{IShellItem, IShellLinkW, SHCreateItemFromParsingName, SLGP_RAWPATH, ShellLink};
 use windows::core::{HSTRING, Interface};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,6 +12,18 @@ pub struct PinnedApp {
     pub launch_path: String,
     pub args: Option<String>,
     pub exe_key: String,
+    pub aumid: Option<String>,
+}
+
+pub fn shell_knows(path: &str) -> bool {
+    unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None).is_ok() }
+}
+
+pub fn window_matches(app: &PinnedApp, aumid: Option<&str>, exe_key: &str) -> bool {
+    match (&app.aumid, aumid) {
+        (Some(pinned), Some(running)) if pinned.eq_ignore_ascii_case(running) => true,
+        _ => same_app(&app.exe_key, exe_key),
+    }
 }
 
 pub const POMAR_ITEM: &str = "pomar:settings";
@@ -38,7 +50,9 @@ pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
     if let Some(folder) = &config.pinned_folder {
         let folder = PathBuf::from(expand_env(folder));
         for path in sorted_entries(&folder) {
-            if let Some(app) = from_file(&path) {
+            if let Some(app) = from_file(&path)
+                && !crate::pins::is_hidden(&config.unpinned, &app.exe_key)
+            {
                 push_unique(&mut pinned, app);
             }
         }
@@ -46,25 +60,34 @@ pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
 
     for entry in &config.apps {
         let path = expand_env(&entry.path);
-        if !is_pomar_item(&path) && !Path::new(&path).exists() {
+        let aumid = entry.aumid.clone().filter(|a| !a.is_empty());
+        if !crate::pins::target_exists(&path, aumid.as_deref(), shell_knows) {
             crate::log::write(&format!("skip missing app: {path}"));
             continue;
         }
         let name = entry.name.clone().unwrap_or_else(|| file_stem(Path::new(&path)));
+        let exe_key = match &aumid {
+            Some(aumid) => crate::pins::aumid_key(aumid),
+            None => normalize(&path),
+        };
+        if crate::pins::is_hidden(&config.unpinned, &exe_key) {
+            continue;
+        }
         push_unique(
             &mut pinned,
-            PinnedApp {
-                name,
-                exe_key: normalize(&path),
-                launch_path: path,
-                args: entry.args.clone().filter(|a| !a.is_empty()),
-            },
+            PinnedApp { name, exe_key, launch_path: path, args: entry.args.clone().filter(|a| !a.is_empty()), aumid },
         );
     }
     if config.show_pomar_item {
         push_unique(
             &mut pinned,
-            PinnedApp { name: "Pomar".into(), exe_key: POMAR_ITEM.into(), launch_path: POMAR_ITEM.into(), args: None },
+            PinnedApp {
+                name: "Pomar".into(),
+                exe_key: POMAR_ITEM.into(),
+                launch_path: POMAR_ITEM.into(),
+                args: None,
+                aumid: None,
+            },
         );
     }
     apply_order(&mut pinned, &config.pinned_order);
@@ -130,7 +153,7 @@ fn from_file(path: &Path) -> Option<PinnedApp> {
     } else {
         normalize(&launch_path)
     };
-    Some(PinnedApp { name: file_stem(path), launch_path, args: None, exe_key })
+    Some(PinnedApp { name: file_stem(path), launch_path, args: None, exe_key, aumid: None })
 }
 
 fn file_stem(path: &Path) -> String {
@@ -157,7 +180,7 @@ pub fn link_target(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     fn app(key: &str) -> PinnedApp {
-        PinnedApp { name: key.into(), launch_path: key.into(), args: None, exe_key: key.into() }
+        PinnedApp { name: key.into(), launch_path: key.into(), args: None, exe_key: key.into(), aumid: None }
     }
 
     fn keys(list: &[PinnedApp]) -> Vec<&str> {
@@ -209,8 +232,28 @@ mod tests {
     }
 
     #[test]
+    fn running_window_matches_by_aumid_before_path() {
+        let app = PinnedApp {
+            name: "Calc".into(),
+            launch_path: "shell:AppsFolder\\X".into(),
+            args: None,
+            exe_key: "aumid:x!app".into(),
+            aumid: Some("X!App".into()),
+        };
+        assert!(window_matches(&app, Some("x!APP"), "c:\\windowsapps\\v9\\calc.exe"));
+        assert!(!window_matches(&app, Some("other"), "c:\\windowsapps\\v9\\calc.exe"));
+        assert!(!window_matches(&app, None, "c:\\windowsapps\\v9\\calc.exe"));
+    }
+
+    #[test]
     fn duplicates_are_dropped() {
-        let app = |p: &str| PinnedApp { name: "x".into(), launch_path: p.into(), args: None, exe_key: normalize(p) };
+        let app = |p: &str| PinnedApp {
+            name: "x".into(),
+            launch_path: p.into(),
+            args: None,
+            exe_key: normalize(p),
+            aumid: None,
+        };
         let mut list = Vec::new();
         push_unique(&mut list, app("C:\\a.exe"));
         push_unique(&mut list, app("c:\\A.exe"));

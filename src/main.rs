@@ -19,6 +19,7 @@ mod launcher_window;
 mod log;
 mod menu;
 mod menu_window;
+mod pins;
 mod placement;
 mod popover;
 mod running;
@@ -569,7 +570,7 @@ impl App {
                     }
                     match target.hwnd {
                         Some(hwnd) if launch::window_alive(hwnd) => launch::activate(hwnd),
-                        _ => launch::open(&target.launch_path, target.args.as_deref()),
+                        _ => launch::open(&target.launch_target(), target.args.as_deref()),
                     }
                 }
             }
@@ -584,6 +585,11 @@ impl App {
                 if config::apply_setting(&mut self.config, "dock.icon_size", &serde_json::json!(size)) {
                     self.relayout_all();
                     self.schedule_save();
+                }
+            }
+            Some("unpin") => {
+                if let Some(id) = value.get("id").and_then(|v| v.as_str()) {
+                    self.change_pin(id, false);
                 }
             }
             Some("contextmenu") => {
@@ -603,7 +609,15 @@ impl App {
 
     fn open_menu(&mut self, kind: menu::MenuKind, anchor: (i32, i32), target: &EventLoopWindowTarget<UserEvent>) {
         let items = match &kind {
-            menu::MenuKind::Item(id) => menu::item_menu(id.is_some()),
+            menu::MenuKind::Item(id) => {
+                let known = id.as_ref().and_then(|id| self.shared.targets.lock().unwrap().get(id).cloned());
+                let pinnable = known.as_ref().filter(|found| !apps::is_pomar_item(&found.launch_path));
+                menu::item_menu(
+                    id.is_some(),
+                    pinnable.map(|found| found.pinned),
+                    menu::resolve_language(&self.config.language),
+                )
+            }
             menu::MenuKind::Dock => menu::dock_menu(&menu::DockMenuState {
                 auto_hide: self.config.dock.auto_hide,
                 magnification: self.config.dock.magnify,
@@ -667,6 +681,38 @@ impl App {
         }
     }
 
+    fn change_pin(&mut self, id: &str, pin: bool) {
+        let target = self.shared.targets.lock().unwrap().get(id).cloned();
+        let Some(target) = target else { return };
+        if apps::is_pomar_item(&target.launch_path) {
+            return;
+        }
+        let mut pins = config::load_pins(&self.config_path);
+        let changed = if pin {
+            let entry = config::AppEntry {
+                name: Some(target.name.clone()),
+                path: target.launch_path.clone(),
+                args: target.args.clone(),
+                aumid: target.aumid.clone(),
+            };
+            pins::pin(&mut pins, entry) == pins::PinOutcome::Added
+        } else {
+            pins::unpin(&mut pins, id);
+            true
+        };
+        if !changed {
+            return;
+        }
+        if let Err(e) = config::save_pins(&self.config_path, &pins) {
+            log::write(&format!("could not save pinned apps: {e}"));
+            return;
+        }
+        self.config.apps = pins.apps;
+        self.config.pinned_order = pins.order;
+        self.config.unpinned = pins.unpinned;
+        self.shared.reload.store(true, Ordering::Relaxed);
+    }
+
     fn run_menu_choice(
         &mut self,
         choice: menu::MenuChoice,
@@ -682,9 +728,15 @@ impl App {
                         if apps::is_pomar_item(&found.launch_path) {
                             self.open_settings(target);
                         } else {
-                            launch::open(&found.launch_path, found.args.as_deref());
+                            launch::open(&found.launch_target(), found.args.as_deref());
                         }
                     }
+                }
+                false
+            }
+            menu::MenuChoice::Pin | menu::MenuChoice::Unpin => {
+                if let menu::MenuKind::Item(Some(id)) = &kind {
+                    self.change_pin(id, matches!(choice, menu::MenuChoice::Pin));
                 }
                 false
             }

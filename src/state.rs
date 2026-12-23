@@ -1,4 +1,4 @@
-use crate::apps::{PinnedApp, resolve_pinned, same_app};
+use crate::apps::{PinnedApp, resolve_pinned, window_matches};
 use crate::config::{self, BarSettings, Config, DesktopSettings, DockSettings, GlassSettings, LauncherSettings};
 use crate::icons::icon_data_uri;
 use crate::running;
@@ -78,6 +78,18 @@ pub struct Target {
     pub launch_path: String,
     pub args: Option<String>,
     pub hwnd: Option<isize>,
+    pub name: String,
+    pub aumid: Option<String>,
+    pub pinned: bool,
+}
+
+impl Target {
+    pub fn launch_target(&self) -> String {
+        match &self.aumid {
+            Some(aumid) => crate::pins::app_folder_path(aumid),
+            None => self.launch_path.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -172,7 +184,10 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
                 return;
             }
         }
-        std::thread::sleep(Duration::from_millis(700));
+        let waited = std::time::Instant::now();
+        while waited.elapsed() < Duration::from_millis(700) && !shared.reload.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(40));
+        }
     }
 }
 
@@ -201,6 +216,10 @@ fn cached_icon(cache: &mut HashMap<String, Option<String>>, path: &str) -> Optio
     icon
 }
 
+fn item_icon(cache: &mut HashMap<String, Option<String>>, aumid: Option<&str>, path: &str) -> Option<String> {
+    aumid.and_then(|id| cached_icon(cache, &crate::pins::app_folder_path(id))).or_else(|| cached_icon(cache, path))
+}
+
 fn build_items(
     config: &Config,
     pinned: &[PinnedApp],
@@ -212,24 +231,31 @@ fn build_items(
     let mut targets = HashMap::new();
 
     for app in pinned {
-        let window = windows.iter().find(|w| same_app(&app.exe_key, &w.exe_key));
+        let window = windows.iter().find(|w| window_matches(app, w.aumid.as_deref(), &w.exe_key));
         items.push(ItemView {
             id: app.exe_key.clone(),
             name: app.name.clone(),
-            icon: cached_icon(icon_cache, &app.launch_path),
+            icon: item_icon(icon_cache, app.aumid.as_deref(), &app.launch_path),
             running: window.is_some(),
             pinned: true,
         });
         targets.insert(
             app.exe_key.clone(),
-            Target { launch_path: app.launch_path.clone(), args: app.args.clone(), hwnd: window.map(|w| w.hwnd) },
+            Target {
+                launch_path: app.launch_path.clone(),
+                args: app.args.clone(),
+                hwnd: window.map(|w| w.hwnd),
+                name: app.name.clone(),
+                aumid: app.aumid.clone(),
+                pinned: true,
+            },
         );
     }
 
     if config.show_running_unpinned {
         let mut unpinned: Vec<&running::RunningWindow> = Vec::new();
         for window in windows {
-            let is_pinned = pinned.iter().any(|p| same_app(&p.exe_key, &window.exe_key));
+            let is_pinned = pinned.iter().any(|p| window_matches(p, window.aumid.as_deref(), &window.exe_key));
             let seen = unpinned.iter().any(|u| u.exe_key == window.exe_key);
             if !is_pinned && !seen {
                 unpinned.push(window);
@@ -247,18 +273,32 @@ fn build_items(
             };
             items.push(ItemView {
                 id: window.exe_key.clone(),
-                name: display_name(&window.exe_path),
-                icon: cached_icon(icon_cache, &window.exe_path),
+                name: unpinned_name(window),
+                icon: item_icon(icon_cache, window.aumid.as_deref(), &window.exe_path),
                 running: true,
                 pinned: false,
             });
             targets.insert(
                 window.exe_key.clone(),
-                Target { launch_path: window.exe_path.clone(), args: None, hwnd: Some(window.hwnd) },
+                Target {
+                    launch_path: window.exe_path.clone(),
+                    args: None,
+                    hwnd: Some(window.hwnd),
+                    name: unpinned_name(window),
+                    aumid: window.aumid.clone(),
+                    pinned: false,
+                },
             );
         }
     }
     (items, targets)
+}
+
+fn unpinned_name(window: &running::RunningWindow) -> String {
+    if window.exe_key.starts_with(crate::pins::AUMID_PREFIX) && !window.title.is_empty() {
+        return window.title.clone();
+    }
+    display_name(&window.exe_path)
 }
 
 fn display_name(exe_path: &str) -> String {
