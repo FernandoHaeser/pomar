@@ -34,6 +34,12 @@ pub struct Layout {
     pub origin: [i32; 2],
 }
 
+pub fn layout_from_text(text: &str) -> Option<Layout> {
+    serde_json::from_str::<Layout>(text)
+        .ok()
+        .or_else(|| serde_json::from_str::<Stored>(text).ok().map(|stored| stored.layout))
+}
+
 struct View {
     view: IFolderView2,
     folder: IShellFolder,
@@ -951,6 +957,18 @@ mod tests {
         assert!(desktop.flag_log.borrow().is_empty());
         let kept = after_restore(&sample_stored(), outcome);
         assert_eq!(kept.map(|s| s.failed_restores), Some(1));
+    }
+
+    #[test]
+    fn restore_icons_input_accepts_both_the_bare_layout_and_the_stored_envelope() {
+        let layout = Layout { icons: vec![target("a", 3, 4)], spacing_x: 75, spacing_y: 80, ..Default::default() };
+        let bare = serde_json::to_string(&layout).unwrap();
+        let stored = Stored { layout: layout.clone(), ..sample_stored() };
+        let envelope = serde_json::to_string(&stored).unwrap();
+        assert_eq!(layout_from_text(&bare), Some(layout.clone()));
+        assert_eq!(layout_from_text(&envelope), Some(layout));
+        assert_eq!(layout_from_text("{}"), None);
+        assert_eq!(layout_from_text("not json"), None);
     }
 
     fn sample_stored() -> Stored {

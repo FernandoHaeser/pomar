@@ -1199,7 +1199,7 @@ fn main() {
         return;
     }
     if let Some(path) = cli_flag_value("--restore-icons") {
-        let saved = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let saved = std::fs::read_to_string(path).ok().and_then(|t| desktop_icons::layout_from_text(&t));
         let moved = saved.map(|layout| desktop_icons::restore(&layout)).unwrap_or(0);
         println!("moved={moved}");
         return;
