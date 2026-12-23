@@ -439,6 +439,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     let mut windows_dark = crate::system::theme::is_dark();
     let mut windows_theme_checked = Instant::now();
     let mut adaptive: Option<(bool, f32)> = None;
+    let mut adaptive_settled = true;
     let mut auto_quality: Option<Quality> = None;
     let mut ema_ms = 0.0f32;
     let mut ema_samples = 0u32;
@@ -455,7 +456,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         let boosted = now_ms() < control.boost_until_ms.load(Ordering::Relaxed);
         let interval = if boosted {
             16
-        } else if stable_captures >= CALM_AFTER_STABLE_CAPTURES {
+        } else if stable_captures >= CALM_AFTER_STABLE_CAPTURES && adaptive_settled {
             CALM_INTERVAL_MS
         } else {
             ACTIVE_INTERVAL_MS
@@ -613,6 +614,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         }
         if hash != 0
             && !theme_changed
+            && adaptive_settled
             && hash == last_hash
             && !rect_changed
             && generation == last_generation
@@ -664,6 +666,12 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         let adaptive_alpha =
             contrast::smooth(adaptive.filter(|(was_dark, _)| *was_dark == dark).map(|(_, a)| a), wanted, 0.35);
         adaptive = Some((dark, adaptive_alpha));
+        adaptive_settled = (adaptive_alpha - wanted).abs() < 0.002;
+        let required = contrast::required_alpha(worst, dark);
+        let fade = if target_opacity > 0.5 { (shown_opacity / target_opacity).min(1.0) } else { 0.0 };
+        let user_fraction = if target_opacity > 0.5 { target_opacity / 255.0 } else { 0.0 };
+        let blend_opacity = (contrast::legible_opacity(user_fraction, required, adaptive_alpha) * 255.0 * fade)
+            .max(shown_opacity.min(target_opacity));
         let style = Style {
             frost: settings.frost,
             min_tint_alpha: adaptive_alpha,
@@ -688,7 +696,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
-                SourceConstantAlpha: shown_opacity.round() as u8,
+                SourceConstantAlpha: blend_opacity.round().clamp(0.0, 255.0) as u8,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
             let _ = UpdateLayeredWindow(

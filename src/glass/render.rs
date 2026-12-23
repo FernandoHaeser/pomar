@@ -6,6 +6,8 @@ pub enum Quality {
     Flat,
 }
 
+pub const VEIL_FADE_START: f32 = 0.78;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
     pub quality: Quality,
@@ -269,8 +271,8 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
                     color[c] = color[c] * (1.0 - veil_alpha) + veil_tint[c] * veil_alpha;
                 }
                 let t = ((py - pad) / panel_h.max(1.0)).clamp(0.0, 1.0);
-                let fade =
-                    1.0 - ((t - 0.5) / 0.5).clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * ((t - 0.5) / 0.5).clamp(0.0, 1.0));
+                let ramp = ((t - VEIL_FADE_START) / (1.0 - VEIL_FADE_START)).clamp(0.0, 1.0);
+                let fade = 1.0 - ramp.powi(2) * (3.0 - 2.0 * ramp);
                 let alpha = coverage * fade;
                 out[o] = (color[2] * alpha * 255.0).round() as u8;
                 out[o + 1] = (color[1] * alpha * 255.0).round() as u8;
@@ -450,6 +452,22 @@ mod tests {
         assert!(center_luminance(0.5, false, false) - 0.5 < 0.09);
         assert!(center_luminance(0.5, false, true) - 0.5 < 0.09);
         assert!(center_luminance(0.85, false, false) < 0.9);
+    }
+
+    #[test]
+    fn veil_stays_opaque_through_the_band_where_bar_text_sits() {
+        let image = Rgb::filled(200, 60, [0.5; 3]);
+        let mut out = vec![0u8; 200 * 60 * 4];
+        let mut s = style(Quality::Simple);
+        s.veil = true;
+        s.radius = 0.0;
+        s.pad = 8;
+        render(&image, 1.0, (200, 60), &s, &mut out);
+        let panel_h = 60.0 - 16.0;
+        let alpha_at = |t: f32| out[((8.0 + panel_h * t) as usize * 200 + 100) * 4 + 3];
+        let top = alpha_at(0.05);
+        assert!(alpha_at(0.72) >= top - 2);
+        assert!(alpha_at(0.98) < top / 2);
     }
 
     #[test]

@@ -61,6 +61,31 @@ pub fn min_tint_alpha(worst_backdrop: [f32; 3], dark: bool, base_alpha: f32) -> 
     high
 }
 
+pub fn required_alpha(worst_backdrop: [f32; 3], dark: bool) -> f32 {
+    let (tint, text) = if dark { (DARK_TINT, TEXT_ON_DARK) } else { (LIGHT_TINT, TEXT_ON_LIGHT) };
+    if text_ratio(worst_backdrop, text) >= TARGET_RATIO {
+        return 0.0;
+    }
+    if text_ratio(mix(worst_backdrop, tint, MAX_TINT_ALPHA), text) < TARGET_RATIO {
+        return MAX_TINT_ALPHA;
+    }
+    let (mut low, mut high) = (0.0f32, MAX_TINT_ALPHA);
+    for _ in 0..20 {
+        let middle = (low + high) / 2.0;
+        if text_ratio(mix(worst_backdrop, tint, middle), text) >= TARGET_RATIO {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+pub fn legible_opacity(user_opacity: f32, required_alpha: f32, applied_alpha: f32) -> f32 {
+    let needed = (required_alpha / applied_alpha.max(0.01)).min(1.0);
+    user_opacity.clamp(0.0, 1.0).max(needed)
+}
+
 pub fn smooth(previous: Option<f32>, target: f32, rate: f32) -> f32 {
     match previous {
         None => target,
@@ -194,5 +219,31 @@ mod tests {
                 assert!(ratio >= MIN_TEXT_RATIO, "level {level} alpha {token_alpha}: {ratio}");
             }
         }
+    }
+
+    #[test]
+    fn translucent_windows_are_raised_until_the_tint_reaches_the_required_strength() {
+        let backdrops = [[1.0; 3], [0.0; 3], [0.27, 0.67, 0.24], [0.94, 0.86, 0.24], [0.5; 3]];
+        for backdrop in backdrops {
+            for dark in [true, false] {
+                let base = if dark { 0.14 } else { 0.10 };
+                let applied = min_tint_alpha(backdrop, dark, base);
+                let required = required_alpha(backdrop, dark);
+                let opacity = legible_opacity(0.55, required, applied);
+                assert!((0.55..=1.0).contains(&opacity));
+                let tint = if dark { DARK_TINT } else { LIGHT_TINT };
+                let text = if dark { TEXT_ON_DARK } else { TEXT_ON_LIGHT };
+                let glass = mix(backdrop, mix(backdrop, tint, applied), opacity);
+                if required < MAX_TINT_ALPHA {
+                    assert!(text_ratio(glass, text) >= MIN_TEXT_RATIO - 0.05, "{backdrop:?} dark={dark}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn user_opacity_is_kept_when_the_backdrop_is_already_legible() {
+        assert_eq!(required_alpha([0.1; 3], true), 0.0);
+        assert_eq!(legible_opacity(0.55, 0.0, 0.14), 0.55);
     }
 }
