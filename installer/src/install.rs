@@ -957,6 +957,7 @@ mod tests {
         let environment = test_environment(&root, "twice");
         let (dir, _scope) = seed_install(&root, &environment);
         assert_eq!(uninstall_in(&environment, &dir, false, b"", false, &mut |_, _| {}), Ok(()));
+        assert!(environment.roaming_config.as_ref().unwrap().join("config.json").exists());
         assert_eq!(
             uninstall_in(&environment, &dir, false, b"", false, &mut |_, _| {}),
             Err("not_installed".to_string())

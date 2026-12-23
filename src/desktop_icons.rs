@@ -386,9 +386,12 @@ fn half_cells(desktop: &dyn Desktop) -> (i32, i32) {
     }
 }
 
-pub fn positions_hold(desktop: &dyn Desktop, saved: &Layout, targets: &[IconPosition]) -> bool {
+pub fn positions_hold(desktop: &dyn Desktop, saved: &Layout, targets: &[IconPosition], confirmed: &[String]) -> bool {
     let Some(now) = desktop.icons() else { return false };
     let positions: HashMap<&str, (i32, i32)> = now.iter().map(|(n, p)| (n.as_str(), *p)).collect();
+    if confirmed.iter().any(|name| !positions.contains_key(name.as_str())) {
+        return false;
+    }
     let (tolerance_x, tolerance_y) =
         if saved.snap_to_grid { half_cells(desktop) } else { (POSITION_TOLERANCE, POSITION_TOLERANCE) };
     targets.iter().filter(|t| positions.contains_key(t.name.as_str())).all(|t| {
@@ -583,7 +586,11 @@ impl Desktop for ComDesktop {
 }
 
 pub fn restore_outcome(saved: &Layout) -> Restored {
-    let Some(view) = open_view() else { return Restored::Unavailable };
+    restore_confirming(saved).0
+}
+
+pub fn restore_confirming(saved: &Layout) -> (Restored, Vec<String>) {
+    let Some(view) = open_view() else { return (Restored::Unavailable, Vec::new()) };
     let mut spacing = POINT::default();
     let needs_spacing = saved.spacing_x > 0
         && unsafe { view.view.GetSpacing(&mut spacing) }.is_ok()
@@ -596,6 +603,12 @@ pub fn restore_outcome(saved: &Layout) -> Restored {
     let targets = shifted(saved, work);
     let desktop = ComDesktop { view };
     let mut outcome = restore_on(&desktop, saved, &targets, 3, std::time::Duration::from_millis(300));
+    let confirmed: Vec<String> = if outcome.confirmed() {
+        let listed = desktop.icons().unwrap_or_default();
+        targets.iter().filter(|t| listed.iter().any(|(name, _)| *name == t.name)).map(|t| t.name.clone()).collect()
+    } else {
+        Vec::new()
+    };
     let mut after = POINT::default();
     if needs_spacing
         && unsafe { desktop.view.view.GetSpacing(&mut after) }.is_ok()
@@ -603,17 +616,17 @@ pub fn restore_outcome(saved: &Layout) -> Restored {
     {
         set_spacing(saved.spacing_x, saved.spacing_y);
         std::thread::sleep(std::time::Duration::from_millis(300));
-        if !positions_hold(&desktop, saved, &targets) {
+        if !positions_hold(&desktop, saved, &targets, &confirmed) {
             outcome = downgraded(outcome);
         }
     }
-    outcome
+    (outcome, confirmed)
 }
 
-pub fn recheck_after_area_change(saved: &Layout) -> bool {
+pub fn recheck_after_area_change(saved: &Layout, confirmed: &[String]) -> bool {
     let Some(view) = open_view() else { return false };
     let targets = shifted(saved, icon_area());
-    positions_hold(&ComDesktop { view }, saved, &targets)
+    positions_hold(&ComDesktop { view }, saved, &targets, confirmed)
 }
 
 pub fn restore(saved: &Layout) -> usize {
@@ -826,9 +839,9 @@ pub fn restore_stored(owner: Option<u32>) -> usize {
     if read_stored().is_none_or(|now| now.owner_pid != stored.owner_pid) {
         return 0;
     }
-    let mut outcome = restore_outcome(&stored.layout);
+    let (mut outcome, confirmed) = restore_confirming(&stored.layout);
     set_list_area(icon_area());
-    if outcome.confirmed() && !recheck_after_area_change(&stored.layout) {
+    if outcome.confirmed() && !recheck_after_area_change(&stored.layout, &confirmed) {
         outcome = downgraded(outcome);
     }
     if read_stored().is_none_or(|now| now.owner_pid != stored.owner_pid) {
@@ -887,10 +900,11 @@ pub fn should_refresh(stable_ms: u64, since_refresh_ms: u64, current: [i32; 4], 
 }
 
 pub fn merge_positions(stored: &mut Layout, current: Layout) {
+    let (dx, dy) = (current.origin[0] - stored.origin[0], current.origin[1] - stored.origin[1]);
     let mut merged = current.icons;
     for icon in std::mem::take(&mut stored.icons) {
         if !merged.iter().any(|known| known.name == icon.name) {
-            merged.push(icon);
+            merged.push(IconPosition { name: icon.name, x: icon.x + dx, y: icon.y + dy });
         }
     }
     stored.icons = merged;
@@ -1298,8 +1312,8 @@ mod tests {
     fn positions_that_drift_after_the_verification_are_caught_by_the_final_recheck() {
         let desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (1425, 100))]), true);
         let layout = Layout { snap_to_grid: true, spacing_x: 77, spacing_y: 82, ..Default::default() };
-        assert!(!positions_hold(&desktop, &layout, &[target("a", 1386, 100)]));
-        assert!(positions_hold(&desktop, &layout, &[target("a", 1420, 100)]));
+        assert!(!positions_hold(&desktop, &layout, &[target("a", 1386, 100)], &[]));
+        assert!(positions_hold(&desktop, &layout, &[target("a", 1420, 100)], &[]));
         assert_eq!(
             downgraded(Restored::Applied { expected: 1, mismatched: 0 }),
             Restored::Applied { expected: 1, mismatched: 1 }
@@ -1335,10 +1349,51 @@ mod tests {
         merge_positions(&mut stored, current);
         let by_name: std::collections::HashMap<&str, (i32, i32)> =
             stored.icons.iter().map(|i| (i.name.as_str(), (i.x, i.y))).collect();
-        assert_eq!(by_name["a"], (1, 1));
+        assert_eq!(by_name["a"], (5, 6));
         assert_eq!(by_name["b"], (20, 20));
         assert_eq!(by_name["c"], (3, 3));
         assert_eq!(stored.origin, [4, 5]);
+    }
+
+    #[test]
+    fn a_kept_icon_survives_a_top_reservation_and_returns_to_its_original_place() {
+        let mut stored = Layout { icons: vec![target("a", 10, 100)], origin: [0, 0], ..Default::default() };
+        let during = Layout { icons: vec![target("b", 50, 150)], origin: [0, 30], ..Default::default() };
+        merge_positions(&mut stored, during);
+        let back =
+            Layout { icons: vec![target("a", 10, 130), target("b", 50, 150)], origin: [0, 30], ..Default::default() };
+        merge_positions(&mut stored, back);
+        assert_eq!(stored.origin, [0, 30]);
+        let restored = shifted(&stored, [0, 0, 0, 0]);
+        let a = restored.iter().find(|i| i.name == "a").unwrap();
+        let b = restored.iter().find(|i| i.name == "b").unwrap();
+        assert_eq!((a.x, a.y), (10, 100));
+        assert_eq!((b.x, b.y), (50, 120));
+        let kept = Layout { icons: vec![target("a", 10, 100)], origin: [0, 0], ..Default::default() };
+        let mut moved = kept.clone();
+        merge_positions(
+            &mut moved,
+            Layout { icons: vec![target("b", 50, 150)], origin: [0, 30], ..Default::default() },
+        );
+        let a_after = moved.icons.iter().find(|i| i.name == "a").unwrap();
+        assert_eq!(shifted(&moved, [0, 0, 0, 0]).iter().find(|i| i.name == "a").unwrap().y, 100);
+        assert_eq!(a_after.y, 130);
+    }
+
+    #[test]
+    fn the_final_check_requires_every_confirmed_icon_to_reappear_in_place() {
+        let layout = Layout::default();
+        let targets = [target("a", 100, 100), target("b", 200, 200)];
+        let confirmed = vec!["a".to_string(), "b".to_string()];
+        let desktop = FakeDesktop::new(0, Some(vec![("a".into(), (100, 100)), ("b".into(), (200, 200))]), true);
+        assert!(positions_hold(&desktop, &layout, &targets, &confirmed));
+        desktop.scripted_listings.borrow_mut().push_back(Vec::new());
+        assert!(!positions_hold(&desktop, &layout, &targets, &confirmed));
+        desktop.scripted_listings.borrow_mut().push_back(named(&["c"]));
+        assert!(!positions_hold(&desktop, &layout, &targets, &confirmed));
+        desktop.scripted_listings.borrow_mut().push_back(vec![("a".into(), (140, 100)), ("b".into(), (200, 240))]);
+        assert!(!positions_hold(&desktop, &layout, &targets, &confirmed));
+        assert!(positions_hold(&desktop, &layout, &targets, &confirmed));
     }
 
     #[test]
