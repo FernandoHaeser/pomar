@@ -204,6 +204,31 @@ struct Created {
     desktop: bool,
 }
 
+pub fn refuse_other_destination(dir: &Path, registered: Option<&Path>) -> Result<(), String> {
+    let Some(known) = registered else { return Ok(()) };
+    if paths::same_location(known, dir) {
+        return Ok(());
+    }
+    let regular = |name: &str| {
+        let file = known.join(name);
+        file.is_file() && !paths::is_reparse_point(&file)
+    };
+    if regular(EXE_NAME) || regular(UNINSTALLER_NAME) {
+        return Err("already_installed_elsewhere".into());
+    }
+    Ok(())
+}
+
+fn shortcut_is_replaceable(link: &Path, exe: &Path) -> bool {
+    if !link.exists() {
+        return true;
+    }
+    match shell::shortcut_target(link) {
+        Some(target) => paths::same_location(&target, exe) || !target.exists(),
+        None => false,
+    }
+}
+
 fn remove_run_value_for(dir: &Path) -> bool {
     let exe = dir.join(EXE_NAME).to_string_lossy().to_string();
     if registry::get_string(registry::RUN_KEY, paths::APP_NAME).is_some_and(|value| value.contains(&exe)) {
@@ -238,6 +263,8 @@ pub fn run_install(
     report: &mut dyn FnMut(Step, u8),
 ) -> Result<(), String> {
     let _lock = process::setup_lock()?;
+    paths::validate_install_target(dir, installed_dir().as_deref(), &paths::reserved_dirs()).map_err(String::from)?;
+    refuse_other_destination(dir, installed_dir().as_deref())?;
     let fresh = folder_is_new(dir);
     let expected_key = paths::canonical_key(dir);
     let mut created = Created::default();
@@ -272,12 +299,15 @@ fn install_steps(
 
     report(Step::Shortcuts, 50);
     let exe = dir.join(EXE_NAME);
-    if let Some(link) = paths::start_menu_shortcut() {
+    if let Some(link) = paths::start_menu_shortcut()
+        && shortcut_is_replaceable(&link, &exe)
+    {
         shell::create_shortcut(&link, &exe, dir, "Pomar")?;
         created.start_menu = true;
     }
     if options.desktop_shortcut
         && let Some(link) = paths::desktop_shortcut()
+        && shortcut_is_replaceable(&link, &exe)
     {
         shell::create_shortcut(&link, &exe, dir, "Pomar")?;
         created.desktop = true;
@@ -544,6 +574,42 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
         assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn installing_somewhere_else_is_refused_while_another_install_is_registered() {
+        let root = temp_dir("other-destination");
+        let first = root.join("A");
+        let second = root.join("B");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::write(first.join(EXE_NAME), b"x").unwrap();
+        assert_eq!(refuse_other_destination(&second, Some(&first)), Err("already_installed_elsewhere".to_string()));
+        assert_eq!(refuse_other_destination(&first, Some(&first)), Ok(()));
+        assert_eq!(refuse_other_destination(&second, None), Ok(()));
+        std::fs::remove_file(first.join(EXE_NAME)).unwrap();
+        assert_eq!(refuse_other_destination(&second, Some(&first)), Ok(()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_our_own_or_stale_shortcuts_may_be_replaced() {
+        shell::init_com();
+        let root = temp_dir("shortcut-ownership");
+        let ours = root.join("A").join(EXE_NAME);
+        let foreign_target = root.join("other.exe");
+        std::fs::create_dir_all(ours.parent().unwrap()).unwrap();
+        std::fs::write(&ours, b"x").unwrap();
+        std::fs::write(&foreign_target, b"y").unwrap();
+        let link = root.join("Pomar.lnk");
+        assert!(shortcut_is_replaceable(&link, &ours));
+        shell::create_shortcut(&link, &foreign_target, &root, "x").unwrap();
+        assert!(!shortcut_is_replaceable(&link, &ours));
+        shell::create_shortcut(&link, &ours, &root, "x").unwrap();
+        assert!(shortcut_is_replaceable(&link, &ours));
+        std::fs::remove_file(&ours).unwrap();
+        shell::create_shortcut(&link, &ours, &root, "x").unwrap();
+        assert!(shortcut_is_replaceable(&link, &root.join("B").join(EXE_NAME)));
         let _ = std::fs::remove_dir_all(root);
     }
 
