@@ -57,14 +57,20 @@ fn open_view() -> Option<View> {
 }
 
 impl View {
-    fn items(&self) -> Vec<(*mut ITEMIDLIST, String)> {
+    fn items(&self) -> Result<Vec<(*mut ITEMIDLIST, String)>, ()> {
         let mut found = Vec::new();
         unsafe {
-            let Ok(list) = self.view.Items::<IEnumIDList>(SVGIO_ALLVIEW) else { return found };
+            let Ok(list) = self.view.Items::<IEnumIDList>(SVGIO_ALLVIEW) else { return Err(()) };
             loop {
                 let mut pidl = [std::ptr::null_mut::<ITEMIDLIST>()];
                 let mut fetched = 0u32;
-                if list.Next(&mut pidl, Some(&mut fetched)).is_err() || fetched == 0 {
+                if list.Next(&mut pidl, Some(&mut fetched)).is_err() {
+                    for (leftover, _) in found.drain(..) {
+                        CoTaskMemFree(Some(leftover as *const _));
+                    }
+                    return Err(());
+                }
+                if fetched == 0 {
                     break;
                 }
                 let item = pidl[0];
@@ -84,7 +90,7 @@ impl View {
                 }
             }
         }
-        found
+        Ok(found)
     }
 }
 
@@ -103,7 +109,7 @@ pub fn capture() -> Option<Layout> {
             layout.auto_arrange = flags & FWF_AUTOARRANGE.0 as u32 != 0;
             layout.snap_to_grid = flags & FWF_SNAPTOGRID.0 as u32 != 0;
         }
-        for (pidl, name) in view.items() {
+        for (pidl, name) in view.items().ok()? {
             if let Ok(point) = view.view.GetItemPosition(pidl) {
                 layout.icons.push(IconPosition { name, x: point.x, y: point.y });
             }
@@ -301,65 +307,192 @@ fn set_spacing(x: i32, y: i32) {
     }
 }
 
-pub fn restore(saved: &Layout) -> usize {
-    let Some(view) = open_view() else { return 0 };
-    unsafe {
-        let mut spacing = POINT::default();
-        if saved.spacing_x > 0
-            && view.view.GetSpacing(&mut spacing).is_ok()
-            && (spacing.x, spacing.y) != (saved.spacing_x, saved.spacing_y)
-        {
-            set_spacing(saved.spacing_x, saved.spacing_y);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restored {
+    Unavailable,
+    Applied { expected: usize, mismatched: usize },
+}
+
+impl Restored {
+    pub fn confirmed(self) -> bool {
+        matches!(self, Restored::Applied { mismatched: 0, .. })
+    }
+
+    pub fn moved(self) -> usize {
+        match self {
+            Restored::Applied { expected, mismatched } => expected - mismatched,
+            Restored::Unavailable => 0,
         }
+    }
+}
+
+pub type IconSnapshot = Vec<(String, (i32, i32))>;
+
+pub trait Desktop {
+    fn flags(&self) -> Option<u32>;
+    fn set_flags(&self, mask: u32, value: u32) -> bool;
+    fn icons(&self) -> Option<IconSnapshot>;
+    fn position(&self, moves: &[(String, i32, i32)]) -> bool;
+}
+
+const POSITION_TOLERANCE: i32 = 2;
+
+fn set_flag_with_retries(desktop: &dyn Desktop, mask: u32, value: u32) -> bool {
+    for _ in 0..5 {
+        if desktop.set_flags(mask, value) && desktop.flags().is_some_and(|now| now & mask == value & mask) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+pub fn restore_on(
+    desktop: &dyn Desktop,
+    saved: &Layout,
+    targets: &[IconPosition],
+    attempts: u32,
+    pause: std::time::Duration,
+) -> Restored {
+    let Some(current) = desktop.icons() else { return Restored::Unavailable };
+    let Some(flags) = desktop.flags() else { return Restored::Unavailable };
+    let auto = FWF_AUTOARRANGE.0 as u32;
+    let snap = FWF_SNAPTOGRID.0 as u32;
+    if flags & auto != 0 {
+        if saved.auto_arrange {
+            return Restored::Applied { expected: 0, mismatched: 0 };
+        }
+        set_flag_with_retries(desktop, auto, 0);
+    }
+    let present: std::collections::HashSet<&str> = current.iter().map(|(name, _)| name.as_str()).collect();
+    let moves: Vec<(String, i32, i32)> =
+        targets.iter().filter(|t| present.contains(t.name.as_str())).map(|t| (t.name.clone(), t.x, t.y)).collect();
+    if moves.is_empty() {
+        return Restored::Applied { expected: 0, mismatched: 0 };
+    }
+    if !saved.auto_arrange {
+        desktop.set_flags(auto, auto);
+        std::thread::sleep(pause);
+        set_flag_with_retries(desktop, auto, 0);
+    }
+    if flags & snap != 0 {
+        desktop.set_flags(snap, 0);
+    }
+    let mismatched_after = |desktop: &dyn Desktop| -> Option<usize> {
+        let after = desktop.icons()?;
+        let positions: HashMap<&str, (i32, i32)> = after.iter().map(|(n, p)| (n.as_str(), *p)).collect();
+        Some(
+            moves
+                .iter()
+                .filter(|(name, x, y)| {
+                    positions.get(name.as_str()).is_none_or(|(px, py)| {
+                        (px - x).abs() > POSITION_TOLERANCE || (py - y).abs() > POSITION_TOLERANCE
+                    })
+                })
+                .count(),
+        )
+    };
+    let mut mismatched = moves.len();
+    for attempt in 0..attempts {
+        if desktop.position(&moves) {
+            std::thread::sleep(pause);
+            mismatched = mismatched_after(desktop).unwrap_or(moves.len());
+        }
+        if mismatched == 0 {
+            break;
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(pause);
+        }
+    }
+    if saved.snap_to_grid {
+        desktop.set_flags(snap, snap);
+        desktop.position(&moves);
+    }
+    Restored::Applied { expected: moves.len(), mismatched }
+}
+
+struct ComDesktop {
+    view: View,
+}
+
+impl Desktop for ComDesktop {
+    fn flags(&self) -> Option<u32> {
+        unsafe { self.view.view.GetCurrentFolderFlags().ok() }
+    }
+
+    fn set_flags(&self, mask: u32, value: u32) -> bool {
+        unsafe { self.view.view.SetCurrentFolderFlags(mask, value).is_ok() }
+    }
+
+    fn icons(&self) -> Option<IconSnapshot> {
+        let items = self.view.items().ok()?;
+        let mut found = Vec::new();
+        for (pidl, name) in items {
+            unsafe {
+                if let Ok(point) = self.view.view.GetItemPosition(pidl) {
+                    found.push((name, (point.x, point.y)));
+                }
+                CoTaskMemFree(Some(pidl as *const _));
+            }
+        }
+        Some(found)
+    }
+
+    fn position(&self, moves: &[(String, i32, i32)]) -> bool {
+        let Ok(items) = self.view.items() else { return false };
+        let mut pidls: Vec<*const ITEMIDLIST> = Vec::new();
+        let mut points: Vec<POINT> = Vec::new();
+        for (pidl, name) in &items {
+            if let Some((_, x, y)) = moves.iter().find(|(n, _, _)| n == name) {
+                pidls.push(*pidl as *const ITEMIDLIST);
+                points.push(POINT { x: *x, y: *y });
+            }
+        }
+        let placed = unsafe {
+            self.view
+                .view
+                .SelectAndPositionItems(
+                    pidls.len() as u32,
+                    pidls.as_ptr(),
+                    Some(points.as_ptr()),
+                    SVSI_POSITIONITEM.0 as u32,
+                )
+                .is_ok()
+        };
+        for (pidl, _) in items {
+            unsafe { CoTaskMemFree(Some(pidl as *const _)) };
+        }
+        placed
+    }
+}
+
+pub fn restore_outcome(saved: &Layout) -> Restored {
+    let Some(view) = open_view() else { return Restored::Unavailable };
+    let mut spacing = POINT::default();
+    let needs_spacing = saved.spacing_x > 0
+        && unsafe { view.view.GetSpacing(&mut spacing) }.is_ok()
+        && (spacing.x, spacing.y) != (saved.spacing_x, saved.spacing_y);
+    if needs_spacing {
+        set_spacing(saved.spacing_x, saved.spacing_y);
     }
     let work = icon_area();
     set_list_area(list_area_for(work, saved.spacing_x));
-    let targets: HashMap<String, (i32, i32)> = shifted(saved, work).into_iter().map(|i| (i.name, (i.x, i.y))).collect();
-    let items = view.items();
-    let mut pidls: Vec<*const ITEMIDLIST> = Vec::new();
-    let mut points: Vec<POINT> = Vec::new();
-    for (pidl, name) in &items {
-        if let Some((x, y)) = targets.get(name.as_str()) {
-            pidls.push(*pidl as *const ITEMIDLIST);
-            points.push(POINT { x: *x, y: *y });
-        }
+    let targets = shifted(saved, work);
+    let desktop = ComDesktop { view };
+    let outcome = restore_on(&desktop, saved, &targets, 3, std::time::Duration::from_millis(300));
+    let mut after = POINT::default();
+    if needs_spacing
+        && unsafe { desktop.view.view.GetSpacing(&mut after) }.is_ok()
+        && (after.x, after.y) != (saved.spacing_x, saved.spacing_y)
+    {
+        set_spacing(saved.spacing_x, saved.spacing_y);
     }
-    let moved = pidls.len();
-    if moved > 0 {
-        unsafe {
-            let flags = view.view.GetCurrentFolderFlags().unwrap_or(0);
-            let snap = FWF_SNAPTOGRID.0 as u32;
-            let auto = FWF_AUTOARRANGE.0 as u32;
-            if flags & auto == 0 {
-                let _ = view.view.SetCurrentFolderFlags(auto, auto);
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                let _ = view.view.SetCurrentFolderFlags(auto, 0);
-            }
-            if flags & snap != 0 {
-                let _ = view.view.SetCurrentFolderFlags(snap, 0);
-            }
-            let _ = view.view.SelectAndPositionItems(
-                moved as u32,
-                pidls.as_ptr(),
-                Some(points.as_ptr()),
-                SVSI_POSITIONITEM.0 as u32,
-            );
-            if flags & snap != 0 {
-                let _ = view.view.SetCurrentFolderFlags(snap, snap);
-            }
-            let mut spacing = POINT::default();
-            if saved.spacing_x > 0
-                && view.view.GetSpacing(&mut spacing).is_ok()
-                && (spacing.x, spacing.y) != (saved.spacing_x, saved.spacing_y)
-            {
-                set_spacing(saved.spacing_x, saved.spacing_y);
-            }
-        }
-    }
-    for (pidl, _) in items {
-        unsafe { CoTaskMemFree(Some(pidl as *const _)) };
-    }
-    moved
+    outcome
+}
+
+pub fn restore(saved: &Layout) -> usize {
+    restore_outcome(saved).moved()
 }
 
 #[cfg(test)]
@@ -382,6 +515,21 @@ pub struct Stored {
     pub owner_pid: u32,
     pub work_area: [i32; 4],
     pub layout: Layout,
+    #[serde(default)]
+    pub failed_restores: u32,
+}
+
+const MAX_FAILED_RESTORES: u32 = 5;
+
+pub fn after_restore(stored: &Stored, outcome: Restored) -> Option<Stored> {
+    if outcome.confirmed() {
+        return None;
+    }
+    let failed = stored.failed_restores + 1;
+    if failed >= MAX_FAILED_RESTORES {
+        return None;
+    }
+    Some(Stored { failed_restores: failed, ..stored.clone() })
 }
 
 pub fn icon_area() -> [i32; 4] {
@@ -419,8 +567,10 @@ fn write_stored(stored: &Stored) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(text) = serde_json::to_string(stored) {
-        let _ = std::fs::write(path, text);
+    let Ok(text) = serde_json::to_string(stored) else { return };
+    let temporary = path.with_extension("json.tmp");
+    if std::fs::write(&temporary, text).is_ok() && std::fs::rename(&temporary, &path).is_err() {
+        let _ = std::fs::remove_file(&temporary);
     }
 }
 
@@ -459,11 +609,24 @@ pub fn begin() -> bool {
             && !process_alive(stale.owner_pid)
         {
             wait_for_work_area(stale.work_area, 1500);
-            restore(&stale.layout);
+            let outcome = restore_outcome(&stale.layout);
+            match after_restore(&stale, outcome) {
+                Some(kept) => {
+                    crate::log::write("desktop icons could not be restored yet; the saved copy was kept");
+                    write_stored(&kept);
+                    return false;
+                }
+                None => clear(),
+            }
         }
         match capture() {
             Some(layout) => {
-                write_stored(&Stored { owner_pid: std::process::id(), work_area: work_area(), layout });
+                write_stored(&Stored {
+                    owner_pid: std::process::id(),
+                    work_area: work_area(),
+                    layout,
+                    failed_restores: 0,
+                });
                 true
             }
             None => false,
@@ -488,10 +651,16 @@ pub fn restore_stored(owner: Option<u32>) -> usize {
     }
     wait_for_work_area(stored.work_area, 3000);
     std::thread::sleep(std::time::Duration::from_millis(350));
-    let moved = restore(&stored.layout);
+    let outcome = restore_outcome(&stored.layout);
     set_list_area(icon_area());
-    clear();
-    moved
+    match after_restore(&stored, outcome) {
+        Some(kept) => {
+            crate::log::write("desktop icons could not be restored yet; the saved copy was kept");
+            write_stored(&kept);
+        }
+        None => clear(),
+    }
+    outcome.moved()
 }
 
 pub fn discard() {
@@ -610,6 +779,142 @@ mod tests {
     const NORMAL: [i32; 4] = [48, 0, 1920, 1080];
     const RESERVED: [i32; 4] = [48, 28, 1920, 1080];
 
+    use std::cell::RefCell;
+
+    struct FakeDesktop {
+        flags: RefCell<u32>,
+        icons: RefCell<Option<IconSnapshot>>,
+        position_works: bool,
+        flag_log: RefCell<Vec<(u32, u32)>>,
+    }
+
+    impl FakeDesktop {
+        fn new(flags: u32, icons: Option<IconSnapshot>, position_works: bool) -> FakeDesktop {
+            FakeDesktop {
+                flags: RefCell::new(flags),
+                icons: RefCell::new(icons),
+                position_works,
+                flag_log: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Desktop for FakeDesktop {
+        fn flags(&self) -> Option<u32> {
+            Some(*self.flags.borrow())
+        }
+
+        fn set_flags(&self, mask: u32, value: u32) -> bool {
+            self.flag_log.borrow_mut().push((mask, value));
+            let mut flags = self.flags.borrow_mut();
+            *flags = (*flags & !mask) | (value & mask);
+            true
+        }
+
+        fn icons(&self) -> Option<IconSnapshot> {
+            self.icons.borrow().clone()
+        }
+
+        fn position(&self, moves: &[(String, i32, i32)]) -> bool {
+            if !self.position_works {
+                return false;
+            }
+            let mut icons = self.icons.borrow_mut();
+            if let Some(list) = icons.as_mut() {
+                for (name, x, y) in moves {
+                    if let Some(entry) = list.iter_mut().find(|(n, _)| n == name) {
+                        entry.1 = (*x, *y);
+                    }
+                }
+            }
+            true
+        }
+    }
+
+    fn target(name: &str, x: i32, y: i32) -> IconPosition {
+        IconPosition { name: name.into(), x, y }
+    }
+
+    const SNAP: u32 = FWF_SNAPTOGRID.0 as u32;
+    const AUTO: u32 = FWF_AUTOARRANGE.0 as u32;
+    const NO_PAUSE: std::time::Duration = std::time::Duration::from_millis(0);
+
+    #[test]
+    fn unavailable_explorer_is_not_treated_as_an_empty_desktop() {
+        let desktop = FakeDesktop::new(0, None, true);
+        let outcome = restore_on(&desktop, &Layout::default(), &[target("a", 1, 1)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Unavailable);
+        assert!(desktop.flag_log.borrow().is_empty());
+        let kept = after_restore(&sample_stored(), outcome);
+        assert_eq!(kept.map(|s| s.failed_restores), Some(1));
+    }
+
+    fn sample_stored() -> Stored {
+        Stored { owner_pid: 1, work_area: [0; 4], layout: Layout::default(), failed_restores: 0 }
+    }
+
+    #[test]
+    fn auto_arrange_is_always_switched_back_off_after_the_brief_toggle() {
+        let desktop = FakeDesktop::new(0, Some(vec![("a".into(), (5, 5))]), true);
+        let layout = Layout { auto_arrange: false, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert!(outcome.confirmed());
+        assert_eq!(*desktop.flags.borrow() & AUTO, 0);
+        let log = desktop.flag_log.borrow();
+        assert_eq!(log.iter().filter(|(mask, value)| *mask == AUTO && *value == AUTO).count(), 1);
+        assert_eq!(log.iter().filter(|(mask, value)| *mask == AUTO && *value == 0).count(), 1);
+    }
+
+    #[test]
+    fn auto_arrange_left_on_by_an_interrupted_restore_is_turned_off() {
+        let desktop = FakeDesktop::new(AUTO, Some(vec![("a".into(), (5, 5))]), true);
+        let layout = Layout { auto_arrange: false, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert!(outcome.confirmed());
+        assert_eq!(*desktop.flags.borrow() & AUTO, 0);
+    }
+
+    #[test]
+    fn a_desktop_that_really_auto_arranges_is_left_alone() {
+        let desktop = FakeDesktop::new(AUTO, Some(vec![("a".into(), (5, 5))]), true);
+        let layout = Layout { auto_arrange: true, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert!(outcome.confirmed());
+        assert!(desktop.flag_log.borrow().is_empty());
+    }
+
+    #[test]
+    fn snap_to_grid_is_switched_back_on_even_when_positioning_fails() {
+        let desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5))]), false);
+        let layout = Layout { snap_to_grid: true, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 1 });
+        assert!(!outcome.confirmed());
+        assert_eq!(*desktop.flags.borrow() & SNAP, SNAP);
+    }
+
+    #[test]
+    fn only_icons_still_on_the_desktop_are_moved_and_positions_are_verified() {
+        let desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5)), ("b".into(), (9, 9))]), true);
+        let layout = Layout { snap_to_grid: true, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100), target("gone", 1, 1)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 0 });
+        assert_eq!(desktop.icons.borrow().as_ref().unwrap()[0].1, (100, 100));
+        assert_eq!(desktop.icons.borrow().as_ref().unwrap()[1].1, (9, 9));
+        assert_eq!(*desktop.flags.borrow() & SNAP, SNAP);
+    }
+
+    #[test]
+    fn the_saved_copy_is_dropped_only_after_confirmation_or_too_many_failures() {
+        let stored = sample_stored();
+        assert!(after_restore(&stored, Restored::Applied { expected: 2, mismatched: 0 }).is_none());
+        let unconfirmed = Restored::Applied { expected: 2, mismatched: 1 };
+        let kept = after_restore(&stored, unconfirmed).unwrap();
+        assert_eq!(kept.failed_restores, 1);
+        let exhausted = Stored { failed_restores: MAX_FAILED_RESTORES - 1, ..stored };
+        assert!(after_restore(&exhausted, unconfirmed).is_none());
+    }
+
     #[test]
     fn keeper_waits_until_work_area_settles() {
         assert_eq!(keeper_step(NORMAL, RESERVED, 0, NORMAL), KeeperStep::Wait);
@@ -711,6 +1016,7 @@ mod tests {
                 snap_to_grid: true,
                 origin: [48, 0],
             },
+            failed_restores: 2,
         };
         let text = serde_json::to_string(&stored).unwrap();
         assert_eq!(serde_json::from_str::<Stored>(&text).unwrap(), stored);
