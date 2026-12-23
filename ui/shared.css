@@ -1,8 +1,8 @@
 :root {
   --font: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --fg: #f5f6f8;
-  --fg-dim: rgba(245, 246, 248, 0.66);
-  --fg-faint: rgba(245, 246, 248, 0.38);
+  --fg-dim: rgba(245, 246, 248, 0.86);
+  --fg-faint: rgba(245, 246, 248, 0.74);
   --card: rgba(255, 255, 255, 0.09);
   --card-hover: rgba(255, 255, 255, 0.15);
   --card-line: rgba(255, 255, 255, 0.13);
@@ -16,8 +16,8 @@
 
 html[data-mode="light"] {
   --fg: #16181d;
-  --fg-dim: rgba(22, 24, 29, 0.66);
-  --fg-faint: rgba(22, 24, 29, 0.4);
+  --fg-dim: rgba(22, 24, 29, 0.86);
+  --fg-faint: rgba(22, 24, 29, 0.74);
   --card: rgba(255, 255, 255, 0.36);
   --card-hover: rgba(255, 255, 255, 0.44);
   --card-line: rgba(20, 24, 32, 0.12);

@@ -559,7 +559,7 @@ html[data-mode="light"] .slider .fill {
 .cal-grid .dow {
   text-align: center;
   font-size: 11px;
-  opacity: 0.55;
+  color: var(--fg-dim);
   padding-bottom: 4px;
 }
 
@@ -580,7 +580,7 @@ html[data-mode="light"] .slider .fill {
 
 #panel > .label {
   font-size: 11px;
-  opacity: 0.6;
+  color: var(--fg-dim);
   padding: 8px 10px 2px;
 }
 
@@ -600,7 +600,7 @@ html[data-mode="light"] .slider .fill {
 }
 
 .kv span {
-  opacity: 0.6;
+  color: var(--fg-dim);
 }
 
 .kv b {

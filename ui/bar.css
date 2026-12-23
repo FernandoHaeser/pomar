@@ -73,7 +73,7 @@
 }
 
 .icon-item.dim {
-  opacity: 0.5;
+  opacity: 0.74;
 }
 
 .clock {
@@ -82,7 +82,7 @@
 }
 
 .clock span:first-child {
-  opacity: 0.92;
+  color: var(--fg);
 }
 
 .hidden {

@@ -2,7 +2,9 @@ pub const TEXT_ON_DARK: [f32; 3] = [0.961, 0.965, 0.973];
 pub const TEXT_ON_LIGHT: [f32; 3] = [0.086, 0.094, 0.114];
 pub const DARK_TINT: [f32; 3] = [0.07, 0.075, 0.09];
 pub const LIGHT_TINT: [f32; 3] = [0.96, 0.97, 0.985];
-pub const TARGET_RATIO: f32 = 5.5;
+pub const TARGET_RATIO: f32 = 4.7;
+pub const FAINTEST_TEXT_ALPHA: f32 = 0.72;
+pub const MIN_TEXT_RATIO: f32 = 4.5;
 pub const MAX_TINT_ALPHA: f32 = 0.9;
 
 fn linear(channel: f32) -> f32 {
@@ -29,19 +31,27 @@ pub fn mix(base: [f32; 3], over: [f32; 3], alpha: f32) -> [f32; 3] {
     ]
 }
 
+pub fn faintest_text(glass: [f32; 3], text: [f32; 3]) -> [f32; 3] {
+    mix(glass, text, FAINTEST_TEXT_ALPHA)
+}
+
+pub fn text_ratio(glass: [f32; 3], text: [f32; 3]) -> f32 {
+    contrast_ratio(glass, faintest_text(glass, text))
+}
+
 pub fn min_tint_alpha(worst_backdrop: [f32; 3], dark: bool, base_alpha: f32) -> f32 {
     let (tint, text) = if dark { (DARK_TINT, TEXT_ON_DARK) } else { (LIGHT_TINT, TEXT_ON_LIGHT) };
     let base = base_alpha.clamp(0.0, MAX_TINT_ALPHA);
-    if contrast_ratio(mix(worst_backdrop, tint, base), text) >= TARGET_RATIO {
+    if text_ratio(mix(worst_backdrop, tint, base), text) >= TARGET_RATIO {
         return base;
     }
-    if contrast_ratio(mix(worst_backdrop, tint, MAX_TINT_ALPHA), text) < TARGET_RATIO {
+    if text_ratio(mix(worst_backdrop, tint, MAX_TINT_ALPHA), text) < TARGET_RATIO {
         return MAX_TINT_ALPHA;
     }
     let (mut low, mut high) = (base, MAX_TINT_ALPHA);
     for _ in 0..20 {
         let middle = (low + high) / 2.0;
-        if contrast_ratio(mix(worst_backdrop, tint, middle), text) >= TARGET_RATIO {
+        if text_ratio(mix(worst_backdrop, tint, middle), text) >= TARGET_RATIO {
             high = middle;
         } else {
             low = middle;
@@ -77,7 +87,7 @@ mod tests {
             let alpha = min_tint_alpha(backdrop, true, 0.22);
             assert!((0.22..=MAX_TINT_ALPHA).contains(&alpha));
             let result = mix(backdrop, DARK_TINT, alpha);
-            assert!(contrast_ratio(result, TEXT_ON_DARK) >= 4.5, "level {level}");
+            assert!(text_ratio(result, TEXT_ON_DARK) >= MIN_TEXT_RATIO, "level {level}");
         }
     }
 
@@ -88,7 +98,7 @@ mod tests {
             let backdrop = [level; 3];
             let alpha = min_tint_alpha(backdrop, false, 0.14);
             let result = mix(backdrop, LIGHT_TINT, alpha);
-            assert!(contrast_ratio(result, TEXT_ON_LIGHT) >= 4.5, "level {level}");
+            assert!(text_ratio(result, TEXT_ON_LIGHT) >= MIN_TEXT_RATIO, "level {level}");
         }
     }
 
@@ -96,9 +106,9 @@ mod tests {
     fn colored_backdrops_are_covered_too() {
         for backdrop in [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [0.9, 0.5, 0.1]] {
             let dark = min_tint_alpha(backdrop, true, 0.22);
-            assert!(contrast_ratio(mix(backdrop, DARK_TINT, dark), TEXT_ON_DARK) >= 4.5);
+            assert!(text_ratio(mix(backdrop, DARK_TINT, dark), TEXT_ON_DARK) >= MIN_TEXT_RATIO);
             let light = min_tint_alpha(backdrop, false, 0.14);
-            assert!(contrast_ratio(mix(backdrop, LIGHT_TINT, light), TEXT_ON_LIGHT) >= 4.5);
+            assert!(text_ratio(mix(backdrop, LIGHT_TINT, light), TEXT_ON_LIGHT) >= MIN_TEXT_RATIO);
         }
     }
 
@@ -116,5 +126,72 @@ mod tests {
         }
         assert_eq!(value, Some(0.8));
         assert_eq!(smooth(None, 0.5, 0.25), 0.5);
+    }
+
+    fn css_alpha(css: &str, name: &str, scope_after: &str) -> f32 {
+        let start = css.find(scope_after).expect("scope");
+        let line = css[start..].lines().find(|l| l.trim_start().starts_with(name)).expect("token");
+        let inner = line.split("rgba(").nth(1).expect("rgba").split(')').next().unwrap();
+        inner.split(',').nth(3).unwrap().trim().parse().unwrap()
+    }
+
+    #[test]
+    fn stylesheet_text_tokens_are_not_fainter_than_the_guaranteed_alpha() {
+        let css = include_str!("../../ui/shared.css");
+        for (scope, _dark) in [(":root {", true), ("html[data-mode=\"light\"] {", false)] {
+            for token in ["--fg-dim", "--fg-faint"] {
+                let alpha = css_alpha(css, token, scope);
+                assert!(alpha >= FAINTEST_TEXT_ALPHA, "{scope} {token} {alpha}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_stylesheet_text_color_reaches_the_minimum_ratio_on_light_dark_and_coloured_backdrops() {
+        let css = include_str!("../../ui/shared.css");
+        let backdrops: Vec<[f32; 3]> = (0..=10)
+            .map(|i| [i as f32 / 10.0; 3])
+            .chain([[0.2, 0.6, 0.15], [0.8, 0.2, 0.2], [0.1, 0.2, 0.8], [0.95, 0.9, 0.3], [0.3, 0.8, 0.8]])
+            .collect();
+        for (scope, dark, base, text) in
+            [(":root {", true, 0.22, TEXT_ON_DARK), ("html[data-mode=\"light\"] {", false, 0.14, TEXT_ON_LIGHT)]
+        {
+            for token in ["--fg-dim", "--fg-faint"] {
+                let alpha = css_alpha(css, token, scope);
+                let tint = if dark { DARK_TINT } else { LIGHT_TINT };
+                for backdrop in &backdrops {
+                    let tint_alpha = min_tint_alpha(*backdrop, dark, base);
+                    let glass = mix(*backdrop, tint, tint_alpha);
+                    let ratio = contrast_ratio(glass, mix(glass, text, alpha));
+                    assert!(ratio >= MIN_TEXT_RATIO, "{token} on {backdrop:?} dark={dark}: {ratio}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn installer_text_reaches_the_minimum_ratio_over_its_dark_scrim() {
+        let css = include_str!("../../installer/ui/style.css");
+        let scrim = css
+            .lines()
+            .find(|l| l.contains("--scrim:"))
+            .and_then(|l| l.split("rgba(").nth(1))
+            .and_then(|l| l.split(')').next())
+            .map(|inner| inner.split(',').map(|v| v.trim().parse::<f32>().unwrap()).collect::<Vec<_>>())
+            .expect("scrim token");
+        let colour = [scrim[0] / 255.0, scrim[1] / 255.0, scrim[2] / 255.0];
+        let alpha = scrim[3];
+        let faint = css_alpha(css, "--fg-faint", ":root {");
+        let dim = css_alpha(css, "--fg-dim", ":root {");
+        assert!(faint >= FAINTEST_TEXT_ALPHA && dim >= faint);
+        let text = [246.0 / 255.0, 248.0 / 255.0, 244.0 / 255.0];
+        for level in 0..=10 {
+            let backdrop = [level as f32 / 10.0; 3];
+            let glass = mix(backdrop, colour, alpha);
+            for token_alpha in [faint, dim, 1.0] {
+                let ratio = contrast_ratio(glass, mix(glass, text, token_alpha));
+                assert!(ratio >= MIN_TEXT_RATIO, "level {level} alpha {token_alpha}: {ratio}");
+            }
+        }
     }
 }
