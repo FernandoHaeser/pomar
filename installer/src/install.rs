@@ -110,6 +110,7 @@ fn read_existing_config(path: &Path) -> Result<Option<(serde_json::Value, String
     if text.len() as u64 > MAX_CONFIG_BYTES {
         return Err(());
     }
+    serde_json::from_str::<config_schema::Config>(&text).map_err(|_| ())?;
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
     if config_shape_is_valid(&value) { Ok(Some((value, text))) } else { Err(()) }
 }
@@ -614,7 +615,13 @@ mod tests {
 
     #[test]
     fn the_installer_uses_the_same_full_schema_as_the_app() {
-        for bad in [r#"{"apps":[{}]}"#, r#"{"dock":{"icon_size":"x"}}"#, r#"{"language":5}"#, r#"{"unpinned":[1]}"#] {
+        for bad in [
+            r#"{"apps":[{}]}"#,
+            r#"{"dock":{"icon_size":"x"}}"#,
+            r#"{"language":5}"#,
+            r#"{"unpinned":[1]}"#,
+            r#"{"apps":[{"name":"X","path":"X.exe"}],"apps":[]}"#,
+        ] {
             let root = temp_dir("config-schema");
             let config = root.join("config.json");
             let backup = root.join("config.json.bak");
