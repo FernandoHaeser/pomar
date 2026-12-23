@@ -446,6 +446,14 @@ impl App {
                     self.relayout_dock();
                 }
             }
+            Some("extent") => {
+                let before = value.get("before").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let after = value.get("after").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if before.is_finite() && after.is_finite() {
+                    let scale = self.scale();
+                    self.dock.set_extent(before.clamp(0.0, 200.0), after.clamp(0.0, 200.0), scale);
+                }
+            }
             Some("activate") => {
                 let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
                 let target = id.and_then(|id| self.shared.targets.lock().unwrap().get(&id).cloned());

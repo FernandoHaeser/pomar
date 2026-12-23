@@ -12,6 +12,7 @@
         "</svg>"
     );
 
+  const EXTENT_MARGIN = 10;
   const SPRING_STIFFNESS = 320;
   const SPRING_DAMPING = 24;
   const root = document.documentElement;
@@ -35,6 +36,7 @@
     active: false,
     frame: 0,
     reportedLength: 0,
+    extent: { before: 0, after: 0 },
     velocity: [],
     lastTime: 0,
   };
@@ -247,9 +249,28 @@
       slot.button.style.transform = DockGeometry.iconTransform(shift, scale, state.vertical);
       slot.dot.style.translate = DockGeometry.dotTranslate(shift, scale, state.vertical);
     });
+    reportExtent(icon_size);
     updateLabel(hovered, icon_size);
     if (moving) schedule();
     else state.lastTime = 0;
+  }
+
+  function reportExtent(iconSize) {
+    if (!state.slots.length) return;
+    const box = row.getBoundingClientRect();
+    const rowStart = state.vertical ? box.top : box.left;
+    const rowEnd = state.vertical ? box.bottom : box.right;
+    const edgeOf = (i, sign) => {
+      const rect = state.slots[i].element.getBoundingClientRect();
+      const center = (state.vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2) + state.shift[i];
+      return center + (sign * iconSize * state.current[i]) / 2;
+    };
+    const last = state.slots.length - 1;
+    const growth = DockGeometry.glassGrowth(rowStart, rowEnd, edgeOf(0, -1), edgeOf(last, 1), EXTENT_MARGIN);
+    if (growth.before !== state.extent.before || growth.after !== state.extent.after) {
+      state.extent = growth;
+      send({ type: "extent", before: growth.before, after: growth.after });
+    }
   }
 
   function updateLabel(index, iconSize) {
@@ -313,9 +334,11 @@
       root.dataset.mode = mode;
     },
     settings(next) {
+      state.extent = { before: -1, after: -1 };
       applySettings(next);
     },
     update(payload) {
+      state.extent = { before: -1, after: -1 };
       render(payload.items);
       reportLayout();
     },

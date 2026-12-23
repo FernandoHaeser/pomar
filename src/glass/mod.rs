@@ -212,6 +212,11 @@ impl GlassWindow {
         self.control.wake();
     }
 
+    pub fn clear_target(&self) {
+        *self.control.target.lock().unwrap() = None;
+        self.control.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn begin_reveal(&self) {
         self.control.reveal.store(true, Ordering::Relaxed);
         self.control.wake();

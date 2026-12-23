@@ -29,6 +29,7 @@ pub struct Dock {
     pub hold: Arc<AtomicBool>,
     pub visible: bool,
     edge: Edge,
+    extent: (i32, i32),
 }
 
 impl Dock {
@@ -44,6 +45,7 @@ impl Dock {
             hold: Arc::new(AtomicBool::new(false)),
             visible: true,
             edge: Edge::Bottom,
+            extent: (0, 0),
         }
     }
 
@@ -121,8 +123,28 @@ impl Dock {
             self.autohide = None;
             self.offset.store(0, Ordering::Relaxed);
         }
+        self.extent = (0, 0);
+        self.shelf.clear_target();
         placement::apply(self.face, self.shelf.hwnd, &computed, edge, self.offset.load(Ordering::Relaxed));
         self.shelf.nudge();
+    }
+
+    pub fn set_extent(&mut self, before_css: f64, after_css: f64, scale: f64) {
+        let before = (before_css * scale).round() as i32;
+        let after = (after_css * scale).round() as i32;
+        if before == self.extent.0 && after == self.extent.1 {
+            return;
+        }
+        self.extent = (before, after);
+        let geometry = *self.geometry.lock().unwrap();
+        let offset = self.offset.load(Ordering::Relaxed);
+        if before <= 0 && after <= 0 {
+            self.shelf.clear_target();
+            placement::apply(self.face, self.shelf.hwnd, &geometry, self.edge, offset);
+            self.shelf.nudge();
+        } else {
+            self.shelf.set_target(placement::grown_glass_rect(&geometry, self.edge, before, after, offset));
+        }
     }
 
     pub fn hide(&mut self) {

@@ -128,6 +128,30 @@ pub fn compute_top(monitor: &MonitorAreas, top_edge: i32, height: i32, pad: i32)
     Geometry { shelf: rect, face: rect, monitor: monitor.full, pad }
 }
 
+pub fn grown_glass_rect(geometry: &Geometry, edge: Edge, before: i32, after: i32, offset: i32) -> RECT {
+    let pad = geometry.pad;
+    let mut rect = RECT {
+        left: geometry.shelf.left - pad,
+        top: geometry.shelf.top - pad,
+        right: geometry.shelf.right + pad,
+        bottom: geometry.shelf.bottom + pad,
+    };
+    let before = before.max(0);
+    let after = after.max(0);
+    if matches!(edge, Edge::Left | Edge::Right) {
+        rect.top -= before;
+        rect.bottom += after;
+        rect.left += offset;
+        rect.right += offset;
+    } else {
+        rect.left -= before;
+        rect.right += after;
+        rect.top += offset;
+        rect.bottom += offset;
+    }
+    rect
+}
+
 pub fn apply(face: isize, shelf: isize, geometry: &Geometry, edge: Edge, offset: i32) {
     let (offset_x, offset_y) = if matches!(edge, Edge::Left | Edge::Right) { (offset, 0) } else { (0, offset) };
     let face_hwnd = HWND(face as *mut c_void);
@@ -189,6 +213,31 @@ mod tests {
         assert_eq!((geo.shelf.left, geo.shelf.right), (0, 1920));
         assert_eq!(geo.shelf_height(), 30);
         assert_eq!(geo.face.bottom + geo.hidden_offset_top(), 1);
+    }
+
+    #[test]
+    fn grown_glass_rect_extends_only_along_the_main_axis() {
+        let geo = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
+        let natural = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 0);
+        assert_eq!((natural.left, natural.right), (geo.shelf.left - 24, geo.shelf.right + 24));
+        let grown = grown_glass_rect(&geo, Edge::Bottom, 12, 18, 0);
+        assert_eq!(grown.left, natural.left - 12);
+        assert_eq!(grown.right, natural.right + 18);
+        assert_eq!((grown.top, grown.bottom), (natural.top, natural.bottom));
+        let side = compute_dock(&monitor(), &layout(Edge::Left, 12));
+        let grown_side = grown_glass_rect(&side, Edge::Left, 5, 7, 0);
+        let natural_side = grown_glass_rect(&side, Edge::Left, 0, 0, 0);
+        assert_eq!(grown_side.top, natural_side.top - 5);
+        assert_eq!(grown_side.bottom, natural_side.bottom + 7);
+        assert_eq!((grown_side.left, grown_side.right), (natural_side.left, natural_side.right));
+    }
+
+    #[test]
+    fn grown_glass_rect_follows_the_autohide_offset() {
+        let geo = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
+        let shifted = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 40);
+        let natural = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 0);
+        assert_eq!(shifted.top, natural.top + 40);
     }
 
     fn layout(edge: Edge, edge_position: i32) -> DockLayout {

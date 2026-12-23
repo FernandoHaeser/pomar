@@ -15,6 +15,12 @@
     });
   }
 
+  function glassGrowth(rowStart, rowEnd, firstEdge, lastEdge, minMargin) {
+    const before = Math.max(0, rowStart + minMargin - firstEdge);
+    const after = Math.max(0, lastEdge + minMargin - rowEnd);
+    return { before: Math.round(before * 2) / 2, after: Math.round(after * 2) / 2 };
+  }
+
   function iconTransform(shift, scale, vertical) {
     if (scale === 1 && Math.abs(shift) < 0.05) return "";
     const move = vertical ? "translateY(" + shift.toFixed(2) + "px)" : "translateX(" + shift.toFixed(2) + "px)";
@@ -34,5 +40,5 @@
     return slotCenter + shift;
   }
 
-  return { layoutShifts, iconTransform, dotTranslate, dotCenter, iconCenter };
+  return { layoutShifts, glassGrowth, iconTransform, dotTranslate, dotCenter, iconCenter };
 });

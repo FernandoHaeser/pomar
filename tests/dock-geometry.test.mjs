@@ -46,3 +46,8 @@ test("shifts are symmetric around the row center and bounded by the side margin"
   shifts.forEach((shift) => assert.ok(Math.abs(shift) <= 22 + 1e-9));
   assert.deepEqual(geometry.layoutShifts([0, 0, 0], 24), [0, 0, 0]);
 });
+
+test("glassGrowth is zero while icons keep their margin and grows past it", () => {
+  assert.deepEqual(geometry.glassGrowth(0, 400, 14, 386, 10), { before: 0, after: 0 });
+  assert.deepEqual(geometry.glassGrowth(0, 400, -9, 412, 10), { before: 19, after: 22 });
+});
