@@ -154,6 +154,7 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     let mut last_json = String::new();
     *shared.open_order.lock().unwrap() = crate::apps::sanitize_order(config.open_order.clone());
     let mut persisted_order = config.open_order.clone();
+    let mut failed_save: Option<(Vec<String>, std::time::Instant)> = None;
 
     loop {
         let changed = modified(&config_path) != config_time;
@@ -181,13 +182,17 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
             crate::open_order::reconcile(&mut guard, &present);
             guard.clone()
         };
-        if order != persisted_order {
+        if order != persisted_order && should_retry_save(&order, &failed_save, std::time::Instant::now()) {
             match config::save_open_order(&config_path, &order) {
                 Ok(()) => {
                     persisted_order = order.clone();
+                    failed_save = None;
                     config_time = modified(&config_path);
                 }
-                Err(e) => crate::log::write(&format!("could not save open apps order: {e}")),
+                Err(e) => {
+                    crate::log::write(&format!("could not save open apps order: {e}"));
+                    failed_save = Some((order.clone(), std::time::Instant::now()));
+                }
             }
         }
         let (items, targets) = build_items(&config, &pinned, &windows, &mut icon_cache, &order);
@@ -338,5 +343,33 @@ fn display_name(exe_path: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => stem,
+    }
+}
+const SAVE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn should_retry_save(
+    order: &[String],
+    failed: &Option<(Vec<String>, std::time::Instant)>,
+    now: std::time::Instant,
+) -> bool {
+    match failed {
+        Some((previous, at)) if previous.as_slice() == order => now.duration_since(*at) >= SAVE_RETRY_AFTER,
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_order_save_is_not_retried_every_cycle() {
+        let now = std::time::Instant::now();
+        let order = vec!["a".to_string()];
+        assert!(should_retry_save(&order, &None, now));
+        let failed = Some((order.clone(), now));
+        assert!(!should_retry_save(&order, &failed, now + std::time::Duration::from_secs(1)));
+        assert!(should_retry_save(&order, &failed, now + SAVE_RETRY_AFTER));
+        assert!(should_retry_save(&["b".to_string()], &failed, now));
     }
 }
