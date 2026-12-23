@@ -197,7 +197,11 @@ impl App {
         let edge = dock::edge_for(&self.config.dock);
         let max_length =
             dock::max_length_css(dock::work_length(monitor.work, edge), self.scale(), self.config.dock.side_margin());
-        let view = state::settings_view(&self.config.dock, max_length);
+        let language = match menu::resolve_language(&self.config.language) {
+            menu::Language::Portuguese => "pt",
+            menu::Language::English => "en",
+        };
+        let view = state::settings_view(&self.config.dock, max_length, language);
         if let Ok(json) = serde_json::to_string(&view) {
             self.eval_dock(&format!("window.pomar && window.pomar.settings({json})"));
         }

@@ -100,6 +100,24 @@
     return Math.max(limits.min, Math.min(limits.max, Math.round(size)));
   }
 
+  function outwardSign(position) {
+    return position === "left" ? 1 : -1;
+  }
+
+  function removalDistance(iconSize) {
+    return Math.max(40, Math.round(iconSize * 1.1));
+  }
+
+  function isRemoval(position, crossOffset, iconSize) {
+    return outwardSign(position) * crossOffset >= removalDistance(iconSize);
+  }
+
+  function outwardShift(position, crossOffset, iconSize) {
+    const outward = outwardSign(position) * crossOffset;
+    const cap = iconSize === undefined ? Infinity : removalDistance(iconSize) + 4;
+    return outward > 0 ? outwardSign(position) * Math.min(outward, cap) : 0;
+  }
+
   function dotCenter(slotCenter, shift) {
     return slotCenter + shift;
   }
@@ -108,5 +126,5 @@
     return slotCenter + shift;
   }
 
-  return { layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter, gripMotion, gripTransform, resizeLimits, clampSize };
+  return { layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter, gripMotion, gripTransform, outwardSign, removalDistance, isRemoval, outwardShift, resizeLimits, clampSize };
 });

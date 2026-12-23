@@ -202,6 +202,7 @@
   }
 
   const REORDER_THRESHOLD = 6;
+  const REMOVAL_TIMEOUT_MS = 1800;
   const SETTLE_MS = 200;
 
   function pinnedCount() {
@@ -222,13 +223,38 @@
     return state.vertical ? event.clientY : event.clientX;
   }
 
-  function placeSlot(slot, shift, animate) {
+  function placeSlot(slot, shift, animate, cross) {
     slot.element.style.transition = animate ? "transform " + SETTLE_MS + "ms cubic-bezier(0.2, 0.8, 0.3, 1)" : "none";
-    slot.element.style.transform = shift
-      ? state.vertical
-        ? "translateY(" + shift.toFixed(2) + "px)"
-        : "translateX(" + shift.toFixed(2) + "px)"
-      : "";
+    const along = state.vertical ? "translateY(" + shift.toFixed(2) + "px)" : "translateX(" + shift.toFixed(2) + "px)";
+    const across = state.vertical ? "translateX(" + (cross || 0).toFixed(2) + "px)" : "translateY(" + (cross || 0).toFixed(2) + "px)";
+    slot.element.style.transform = shift || cross ? along + " " + across : "";
+  }
+
+  function hintText() {
+    return state.settings.language === "pt" ? "Remover do dock" : "Remove from Dock";
+  }
+
+  function showHint(slot) {
+    const rect = slot.element.getBoundingClientRect();
+    label.textContent = hintText();
+    label.style.left = label.style.right = label.style.top = label.style.bottom = "auto";
+    if (state.vertical) {
+      label.style.top = rect.top + rect.height / 2 + "px";
+      const edge = state.settings.position;
+      if (edge === "left") label.style.left = Math.max(4, rect.right + 10) + "px";
+      else label.style.right = Math.max(4, window.innerWidth - rect.left + 10) + "px";
+    } else {
+      label.style.left = Math.max(rect.left - 12 - label.offsetWidth / 2, label.offsetWidth / 2 + 4) + "px";
+      label.style.top = Math.max(4, rect.top + rect.height / 2 - label.offsetHeight / 2) + "px";
+    }
+    label.classList.add("visible");
+  }
+
+  function setRemoving(slot, removing) {
+    if (slot.element.classList.contains("removing") === removing) return;
+    slot.element.classList.toggle("removing", removing);
+    if (removing) showHint(slot);
+    else label.classList.remove("visible");
   }
 
   function startReorder(event, index) {
@@ -236,12 +262,14 @@
     const origin = axisValue(event);
     const pitch = slotPitch();
     const count = pinnedCount();
-    const drag = { index, origin, pitch, count, active: false, to: index, pointerId: event.pointerId };
+    const crossOrigin = state.vertical ? event.clientX : event.clientY;
+    const drag = { index, origin, pitch, count, active: false, to: index, pointerId: event.pointerId, removing: false };
     const holder = event.currentTarget;
     const move = (e) => {
       const offset = axisValue(e) - origin;
+      const crossNow = (state.vertical ? e.clientX : e.clientY) - crossOrigin;
       if (!drag.active) {
-        if (Math.abs(offset) < REORDER_THRESHOLD) return;
+        if (Math.abs(offset) < REORDER_THRESHOLD && Math.abs(crossNow) < REORDER_THRESHOLD) return;
         drag.active = true;
         state.reorder = drag;
         state.active = false;
@@ -253,11 +281,16 @@
       const lower = -index * pitch;
       const upper = (count - 1 - index) * pitch;
       const clamped = Math.max(lower - pitch / 2, Math.min(upper + pitch / 2, offset));
-      drag.to = DockGeometry.reorderTarget(index, clamped, pitch, count);
+      const crossOffset = crossNow;
+      const position = state.settings.position;
+      drag.removing = DockGeometry.isRemoval(position, crossOffset, state.fit.icon);
+      drag.to = drag.removing ? index : DockGeometry.reorderTarget(index, clamped, pitch, count);
+      const lift = DockGeometry.outwardShift(position, crossOffset, state.fit.icon);
       state.slots.forEach((slot, i) => {
-        if (i === index) placeSlot(slot, clamped, false);
-        else placeSlot(slot, DockGeometry.reorderShift(i, index, drag.to, pitch), true);
+        if (i === index) placeSlot(slot, clamped, false, lift);
+        else placeSlot(slot, DockGeometry.reorderShift(i, index, drag.to, pitch), true, 0);
       });
+      setRemoving(state.slots[index], drag.removing);
     };
     const finish = () => {
       holder.removeEventListener("pointermove", move);
@@ -268,7 +301,12 @@
       setTimeout(() => {
         state.suppressClick = false;
       }, 0);
-      placeSlot(state.slots[index], (drag.to - index) * pitch, true);
+      if (drag.removing) {
+        finishRemoval(drag, index);
+        return;
+      }
+      setRemoving(state.slots[index], false);
+      placeSlot(state.slots[index], (drag.to - index) * pitch, true, 0);
       const ids = state.items.filter((item) => item.pinned).map((item) => item.id);
       const order = DockGeometry.movedOrder(ids, index, drag.to);
       setTimeout(() => {
@@ -292,6 +330,26 @@
     holder.addEventListener("pointermove", move);
     holder.addEventListener("pointerup", finish);
     holder.addEventListener("pointercancel", finish);
+  }
+
+  function finishRemoval(drag, index) {
+    const slot = state.slots[index];
+    const id = state.items[index].id;
+    slot.element.classList.add("gone");
+    label.classList.remove("visible");
+    send({ type: "unpin", id });
+    setTimeout(() => {
+      state.reorder = null;
+      if (state.deferred) render(applyPendingOrder(state.deferred.items));
+      state.deferred = null;
+      schedule();
+    }, SETTLE_MS);
+    setTimeout(() => {
+      if (!slot.element.isConnected) return;
+      slot.element.classList.remove("gone", "removing");
+      slot.element.style.zIndex = "";
+      placeSlot(slot, 0, true, 0);
+    }, REMOVAL_TIMEOUT_MS);
   }
 
   function applyPendingOrder(items) {
@@ -519,6 +577,7 @@
   }
 
   function updateLabel(index, iconSize) {
+    if (state.reorder) return;
     if (index < 0 || state.labelHeld) {
       label.classList.remove("visible");
       return;

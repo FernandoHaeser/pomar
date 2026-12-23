@@ -143,3 +143,24 @@ test("clamped size stays inside the limits", () => {
   assert.equal(geometry.clampSize(250, limits), 100);
   assert.equal(geometry.clampSize(60.4, limits), 60);
 });
+
+test("removal starts once the item is dragged past the shelf in the outward direction", () => {
+  assert.equal(geometry.removalDistance(48), 53);
+  assert.equal(geometry.removalDistance(16), 40);
+  assert.equal(geometry.isRemoval("bottom", -60, 48), true);
+  assert.equal(geometry.isRemoval("bottom", -30, 48), false);
+  assert.equal(geometry.isRemoval("bottom", 80, 48), false);
+  assert.equal(geometry.isRemoval("left", 60, 48), true);
+  assert.equal(geometry.isRemoval("left", -80, 48), false);
+  assert.equal(geometry.isRemoval("right", -60, 48), true);
+});
+
+test("lift follows the pointer outward only", () => {
+  assert.equal(geometry.outwardShift("bottom", -25), -25);
+  assert.equal(geometry.outwardShift("bottom", 25), 0);
+  assert.equal(geometry.outwardShift("left", 25), 25);
+  assert.equal(geometry.outwardShift("left", -25), 0);
+  assert.equal(geometry.outwardShift("right", -25), -25);
+  assert.equal(geometry.outwardShift("bottom", -300, 48), -57);
+  assert.equal(geometry.outwardShift("left", 300, 48), 57);
+});

@@ -121,6 +121,7 @@ pub struct SettingsView {
     pub show_indicators: bool,
     pub launch_animation: bool,
     pub position: String,
+    pub language: String,
 }
 
 #[derive(Serialize)]
@@ -191,8 +192,9 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     }
 }
 
-pub fn settings_view(dock: &DockSettings, max_length: f64) -> SettingsView {
+pub fn settings_view(dock: &DockSettings, max_length: f64, language: &str) -> SettingsView {
     SettingsView {
+        language: language.to_string(),
         position: dock.position.clone(),
         icon_size: dock.icon_size,
         max_scale: if dock.magnify { dock.max_scale } else { 1.0 },

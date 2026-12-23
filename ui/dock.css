@@ -190,6 +190,35 @@ html[data-edge="right"] .dot {
   }
 }
 
+.slot.removing .icon {
+  opacity: 0.55;
+  filter: saturate(0.5);
+  transform: scale(0.82);
+  transition: opacity 0.12s ease, filter 0.12s ease, transform 0.16s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.slot.removing::before {
+  content: "";
+  position: absolute;
+  z-index: 6;
+  top: -4px;
+  left: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(#fff, #fff) center / 9px 1.6px no-repeat,
+    linear-gradient(#fff, #fff) center / 1.6px 9px no-repeat, rgba(24, 26, 32, 0.9);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.slot.gone {
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.2, 0.8, 0.3, 1) !important;
+  pointer-events: none;
+}
+
 .slot.running .dot {
   transform: scale(1);
 }

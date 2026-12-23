@@ -34,7 +34,7 @@ pub fn aumid_key(aumid: &str) -> String {
 pub fn entry_key(entry: &AppEntry) -> String {
     match entry.aumid.as_deref().filter(|a| !a.is_empty()) {
         Some(aumid) => aumid_key(aumid),
-        None => normalize(&entry.path),
+        None => normalize(&crate::config::expand_env(&entry.path)),
     }
 }
 
@@ -118,6 +118,15 @@ mod tests {
 
     fn keys(list: &PinList) -> Vec<String> {
         list.apps.iter().map(entry_key).collect()
+    }
+
+    #[test]
+    fn environment_variables_in_paths_do_not_change_the_identity() {
+        let expanded = crate::config::expand_env("%WINDIR%\\System32\\cmd.exe");
+        let mut list = PinList::default();
+        pin(&mut list, entry("%WINDIR%\\System32\\cmd.exe"));
+        assert_eq!(unpin(&mut list, &normalize(&expanded)), UnpinOutcome::RemovedEntry);
+        assert!(list.apps.is_empty() && list.unpinned.is_empty());
     }
 
     #[test]
