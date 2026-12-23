@@ -119,6 +119,10 @@ pub fn shifted(saved: &Layout, work: [i32; 4]) -> Vec<IconPosition> {
 }
 
 fn find_list_view() -> Option<windows::Win32::Foundation::HWND> {
+    find_list_and_view().map(|(list, _)| list)
+}
+
+fn find_list_and_view() -> Option<(windows::Win32::Foundation::HWND, windows::Win32::Foundation::HWND)> {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW};
     use windows::core::w;
     unsafe {
@@ -135,11 +139,64 @@ fn find_list_view() -> Option<windows::Win32::Foundation::HWND> {
             if let Ok(view) = FindWindowExW(Some(host), None, w!("SHELLDLL_DefView"), None)
                 && let Ok(list) = FindWindowExW(Some(view), None, w!("SysListView32"), None)
             {
-                return Some(list);
+                return Some((list, view));
             }
         }
         None
     }
+}
+
+pub fn list_shift(shell_area: [i32; 4], monitor: [i32; 4], tray_hidden_by_window: bool) -> [i32; 2] {
+    if !tray_hidden_by_window {
+        return [0, 0];
+    }
+    [(monitor[0] - shell_area[0]).min(0), (monitor[1] - shell_area[1]).min(0)]
+}
+
+pub fn shifted_list_rect(view: [i32; 4], shift: [i32; 2]) -> [i32; 4] {
+    [view[0] + shift[0], view[1] + shift[1], view[2], view[3]]
+}
+
+fn place_list_view(shift: [i32; 2]) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+    };
+    let Some((list, view)) = find_list_and_view() else { return };
+    let mut view_rect = RECT::default();
+    let mut list_rect = RECT::default();
+    unsafe {
+        if GetWindowRect(view, &mut view_rect).is_err() || GetWindowRect(list, &mut list_rect).is_err() {
+            return;
+        }
+        let wanted = shifted_list_rect([view_rect.left, view_rect.top, view_rect.right, view_rect.bottom], shift);
+        if [list_rect.left, list_rect.top, list_rect.right, list_rect.bottom] == wanted {
+            return;
+        }
+        let _ = SetWindowPos(
+            list,
+            None,
+            wanted[0],
+            wanted[1],
+            wanted[2] - wanted[0],
+            wanted[3] - wanted[1],
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+}
+
+fn apply_list_shift() {
+    let monitor = crate::placement::primary_monitor().full;
+    let shift = list_shift(
+        crate::taskbar::shell_work_area(),
+        [monitor.left, monitor.top, monitor.right, monitor.bottom],
+        crate::taskbar::hidden_by_window(),
+    );
+    place_list_view(shift);
+}
+
+pub fn clear_list_shift() {
+    place_list_view([0, 0]);
 }
 
 const DEFAULT_SPACING_X: i32 = 78;
@@ -421,6 +478,10 @@ pub fn finish() {
 }
 
 pub fn restore_stored(owner: Option<u32>) -> usize {
+    let owned = read_stored().is_none_or(|stored| owner.is_none_or(|pid| pid == stored.owner_pid));
+    if owned {
+        clear_list_shift();
+    }
     let Some(stored) = read_stored() else { return 0 };
     if owner.is_some_and(|pid| pid != stored.owner_pid) {
         return 0;
@@ -503,6 +564,11 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 shell = current_shell;
                 handled = [0; 4];
                 stable_since = std::time::Instant::now();
+            }
+            if enabled.load(Ordering::Relaxed) {
+                apply_list_shift();
+            } else {
+                clear_list_shift();
             }
             let current = work_area();
             if current != previous {
@@ -613,6 +679,23 @@ mod tests {
         assert_eq!((moved[0].x, moved[0].y), (23, 30));
         let same = shifted(&saved, [48, 0, 1920, 1080]);
         assert_eq!((same[0].x, same[0].y), (71, 2));
+    }
+
+    #[test]
+    fn list_shift_follows_the_hidden_tray_strip() {
+        let monitor = [0, 0, 1920, 1080];
+        assert_eq!(list_shift([48, 0, 1920, 1080], monitor, true), [-48, 0]);
+        assert_eq!(list_shift([0, 40, 1920, 1080], monitor, true), [0, -40]);
+        assert_eq!(list_shift([0, 0, 1872, 1080], monitor, true), [0, 0]);
+        assert_eq!(list_shift([0, 0, 1920, 1040], monitor, true), [0, 0]);
+        assert_eq!(list_shift([48, 0, 1920, 1080], monitor, false), [0, 0]);
+        assert_eq!(list_shift(monitor, monitor, true), [0, 0]);
+    }
+
+    #[test]
+    fn shifted_list_view_keeps_its_far_edges() {
+        assert_eq!(shifted_list_rect([0, 0, 1920, 1080], [-48, 0]), [-48, 0, 1920, 1080]);
+        assert_eq!(shifted_list_rect([0, 0, 1920, 1080], [0, 0]), [0, 0, 1920, 1080]);
     }
 
     #[test]
