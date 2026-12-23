@@ -426,6 +426,18 @@ fn resolve_dark(mode: &str, windows_dark: bool) -> bool {
     }
 }
 
+fn desired_rect(control: &Control, hwnd: HWND) -> Option<RECT> {
+    let target = *control.target.lock().unwrap();
+    let followed = match control.follow.load(Ordering::Relaxed) {
+        0 => None,
+        handle => window_rect(HWND(handle as *mut c_void)).map(|rect| {
+            let pad = control.shape.lock().unwrap().pad;
+            RECT { left: rect.left - pad, top: rect.top - pad, right: rect.right + pad, bottom: rect.bottom + pad }
+        }),
+    };
+    target.or(followed).or_else(|| window_rect(hwnd))
+}
+
 fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dyn Fn(bool) + Send>) {
     let hwnd = HWND(handle as *mut c_void);
     let mut capture_surface: Option<Surface> = None;
@@ -484,15 +496,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         if !revealing && !unsafe { IsWindowVisible(hwnd) }.as_bool() {
             continue;
         }
-        let target = *control.target.lock().unwrap();
-        let followed = match control.follow.load(Ordering::Relaxed) {
-            0 => None,
-            handle => window_rect(HWND(handle as *mut c_void)).map(|rect| {
-                let pad = control.shape.lock().unwrap().pad;
-                RECT { left: rect.left - pad, top: rect.top - pad, right: rect.right + pad, bottom: rect.bottom + pad }
-            }),
-        };
-        let Some(rect) = target.or(followed).or_else(|| window_rect(hwnd)) else { continue };
+        let Some(rect) = desired_rect(&control, hwnd) else { continue };
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         if width < 8 || height < 8 || width > 8192 || height > 4096 {
@@ -689,10 +693,17 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         }
         let Some(layer) = layer_surface.as_mut() else { continue };
         render::render(&blurred, inv_scale, (width as usize, height as usize), &style, layer.pixels());
+        let latest = desired_rect(&control, hwnd).unwrap_or(rect);
+        if latest.right - latest.left != width || latest.bottom - latest.top != height {
+            last_rect = RECT::default();
+            control.boost_until_ms.store(now_ms() + 250, Ordering::Relaxed);
+            control.wake();
+            continue;
+        }
         unsafe {
             let size = SIZE { cx: width, cy: height };
             let source = POINT { x: 0, y: 0 };
-            let destination = POINT { x: rect.left, y: rect.top };
+            let destination = POINT { x: latest.left, y: latest.top };
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
