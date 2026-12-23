@@ -354,11 +354,12 @@ pub fn remove_installed_files(dir: &Path, keep_uninstaller: bool) -> Result<(), 
 }
 
 pub fn finalize_files(dir: &Path) -> Result<bool, String> {
-    let only_uninstaller = std::fs::read_dir(dir)
-        .map_err(|_| "files_locked".to_string())?
-        .filter_map(|entry| entry.ok())
-        .all(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case(UNINSTALLER_NAME));
-    if !only_uninstaller {
+    let reinstalled =
+        std::fs::read_dir(dir).map_err(|_| "files_locked".to_string())?.filter_map(|entry| entry.ok()).any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            [EXE_NAME, LICENSE_NAME, NOTICES_NAME].iter().any(|known| known.to_lowercase() == name)
+        });
+    if reinstalled {
         return Ok(false);
     }
     if !remove_known_files(dir, &[UNINSTALLER_NAME]) {
@@ -636,8 +637,10 @@ mod tests {
         assert_eq!(finalize_files(&root), Ok(false));
         assert!(root.join(EXE_NAME).exists() && root.join(UNINSTALLER_NAME).exists());
         std::fs::remove_file(root.join(EXE_NAME)).unwrap();
+        std::fs::write(root.join("mine.txt"), b"user file").unwrap();
         assert_eq!(finalize_files(&root), Ok(true));
         assert!(!root.join(UNINSTALLER_NAME).exists());
+        assert!(root.join("mine.txt").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
