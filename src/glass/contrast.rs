@@ -195,6 +195,39 @@ mod tests {
         }
     }
 
+    fn css_rgba(css: &str, name: &str, scope_after: &str) -> [f32; 4] {
+        let start = css.find(scope_after).expect("scope");
+        let line = css[start..].lines().find(|l| l.trim_start().starts_with(name)).expect("token");
+        let inner = line.split("rgba(").nth(1).expect("rgba").split(')').next().unwrap();
+        let parts: Vec<f32> = inner.split(',').map(|v| v.trim().parse().unwrap()).collect();
+        [parts[0] / 255.0, parts[1] / 255.0, parts[2] / 255.0, parts[3]]
+    }
+
+    #[test]
+    fn selected_segment_text_reaches_the_minimum_ratio_on_every_backdrop() {
+        let css = include_str!("../../ui/settings.css");
+        let backdrops: Vec<[f32; 3]> = (0..=10)
+            .map(|i| [i as f32 / 10.0; 3])
+            .chain([[0.2, 0.6, 0.15], [0.8, 0.2, 0.2], [0.1, 0.2, 0.8], [0.95, 0.9, 0.3], [0.3, 0.8, 0.8]])
+            .collect();
+        for (scope, dark, base, text) in
+            [(":root {", true, 0.22, TEXT_ON_DARK), ("html[data-mode=\"light\"] {", false, 0.14, TEXT_ON_LIGHT)]
+        {
+            let segment = css_rgba(css, "--seg-on", scope);
+            let tint = if dark { DARK_TINT } else { LIGHT_TINT };
+            for backdrop in &backdrops {
+                let glass = mix(*backdrop, tint, min_tint_alpha(*backdrop, dark, base));
+                let pill = mix(glass, [segment[0], segment[1], segment[2]], segment[3]);
+                let ratio = contrast_ratio(pill, text);
+                assert!(ratio >= MIN_TEXT_RATIO, "selected segment on {backdrop:?} dark={dark}: {ratio}");
+                let track = css_rgba(css, "--seg-track", scope);
+                let idle = mix(glass, [track[0], track[1], track[2]], track[3]);
+                let idle_ratio = contrast_ratio(idle, text);
+                assert!(idle_ratio >= MIN_TEXT_RATIO, "idle segment on {backdrop:?} dark={dark}: {idle_ratio}");
+            }
+        }
+    }
+
     #[test]
     fn installer_text_reaches_the_minimum_ratio_over_its_dark_scrim() {
         let css = include_str!("../../installer/ui/style.css");

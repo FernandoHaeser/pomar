@@ -269,7 +269,7 @@ input[type="range"]:active::-webkit-slider-thumb {
   display: flex;
   padding: 2px;
   border-radius: 10px;
-  background: var(--track);
+  background: var(--seg-track);
 }
 
 .segmented button {
@@ -277,7 +277,7 @@ input[type="range"]:active::-webkit-slider-thumb {
   height: 26px;
   padding: 0 12px;
   border-radius: 8px;
-  color: var(--fg-dim);
+  color: var(--fg);
   font-weight: 500;
   transition: background 0.2s ease, color 0.2s ease;
 }
@@ -336,11 +336,13 @@ input[type="range"]:active::-webkit-slider-thumb {
 }
 
 :root {
-  --seg-on: rgba(255, 255, 255, 0.26);
+  --seg-on: rgba(22, 26, 32, 0.78);
+  --seg-track: rgba(0, 0, 0, 0.28);
 }
 
 html[data-mode="light"] {
   --seg-on: rgba(255, 255, 255, 0.9);
+  --seg-track: rgba(0, 0, 0, 0.16);
 }
 
 .row[hidden],
