@@ -53,17 +53,25 @@ fn schedule_self_delete(exe: &Path) {
         .spawn();
 }
 
+fn relaunch_arguments(dir: &Path, invocation: &Invocation) -> Vec<std::ffi::OsString> {
+    let mut arguments: Vec<std::ffi::OsString> = vec!["/uninstall".into(), "/from-temp".into(), dir.into()];
+    if invocation.silent {
+        arguments.push("/S".into());
+    }
+    if invocation.options.remove_settings {
+        arguments.push("/REMOVESETTINGS".into());
+    }
+    if let Some(language) = &invocation.options.language {
+        arguments.push(format!("/lang={language}").into());
+    }
+    arguments
+}
+
 fn relaunch_uninstaller_from_temp(exe: &Path, dir: &Path, invocation: &Invocation) -> Result<(), String> {
     let temp = std::env::temp_dir().join(format!("pomar-uninstall-{}.exe", std::process::id()));
     std::fs::copy(exe, &temp).map_err(|e| format!("copy uninstaller: {e}"))?;
     let mut command = Command::new(&temp);
-    command.arg("/uninstall").arg("/from-temp").arg(dir);
-    if invocation.silent {
-        command.arg("/S");
-    }
-    if invocation.options.remove_settings {
-        command.arg("/REMOVESETTINGS");
-    }
+    command.args(relaunch_arguments(dir, invocation));
     command.spawn().map(|_| ()).map_err(|e| format!("start uninstaller: {e}"))
 }
 
@@ -284,5 +292,26 @@ fn main() {
             }
             gui(invocation, Some(dir));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relaunched_uninstaller_keeps_the_requested_language() {
+        let invocation = args::parse(&["/uninstall".to_string(), "/lang=pt".to_string()], false);
+        let arguments = relaunch_arguments(Path::new("C:\\Apps\\Pomar"), &invocation);
+        assert!(arguments.iter().any(|a| a == "/lang=pt"));
+        assert_eq!(arguments[0], "/uninstall");
+    }
+
+    #[test]
+    fn relaunched_uninstaller_omits_language_when_none_was_given() {
+        let invocation = args::parse(&["/uninstall".to_string(), "/S".to_string()], false);
+        let arguments = relaunch_arguments(Path::new("C:\\Apps\\Pomar"), &invocation);
+        assert!(!arguments.iter().any(|a| a.to_string_lossy().starts_with("/lang=")));
+        assert!(arguments.iter().any(|a| a == "/S"));
     }
 }
