@@ -445,6 +445,7 @@ fn set_flag_with_retries(desktop: &dyn Desktop, mask: u32, value: u32) -> bool {
     false
 }
 
+#[cfg(test)]
 pub fn restore_on(
     desktop: &dyn Desktop,
     saved: &Layout,
