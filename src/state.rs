@@ -18,6 +18,7 @@ pub enum Surface {
     Popover,
     Settings,
     Launcher,
+    Menu,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -49,9 +50,7 @@ impl Sections {
 pub enum TrayAction {
     Settings,
     ToggleDock,
-    ConfigFolder,
     ToggleAutostart,
-    Quit,
 }
 
 pub enum UserEvent {
@@ -70,6 +69,7 @@ pub enum UserEvent {
     LauncherToggle,
     LauncherResults(String),
     FinishLauncherHide(u32),
+    OpenMenu(crate::menu::MenuKind, (i32, i32)),
 }
 
 #[derive(Clone, Debug)]

@@ -1,59 +1,51 @@
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
-    WM_NULL,
-};
-use windows::core::w;
+use serde::Serialize;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum MenuAction {
-    Open,
-    Reload,
-    OpenConfigFolder,
-    Quit,
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct MenuItem {
+    pub id: String,
+    pub label: String,
+    pub checked: bool,
+    pub separator: bool,
+    pub header: bool,
 }
 
-const ID_OPEN: usize = 1;
-const ID_RELOAD: usize = 2;
-const ID_FOLDER: usize = 3;
-const ID_QUIT: usize = 4;
+impl MenuItem {
+    fn action(id: &str, label: &str) -> MenuItem {
+        MenuItem { id: id.into(), label: label.into(), checked: false, separator: false, header: false }
+    }
 
-pub fn show(owner: HWND, on_item: bool) -> Option<MenuAction> {
-    unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        if on_item {
-            let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, w!("Open"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        }
-        let _ = AppendMenuW(menu, MF_STRING, ID_RELOAD, w!("Reload config"));
-        let _ = AppendMenuW(menu, MF_STRING, ID_FOLDER, w!("Open config folder"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit Pomar"));
+    fn toggle(id: &str, label: &str, checked: bool) -> MenuItem {
+        MenuItem { checked, ..MenuItem::action(id, label) }
+    }
 
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        let _ = SetForegroundWindow(owner);
-        let chosen =
-            TrackPopupMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_NONOTIFY, cursor.x, cursor.y, None, owner, None);
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        match chosen.0 as usize {
-            ID_OPEN => Some(MenuAction::Open),
-            ID_RELOAD => Some(MenuAction::Reload),
-            ID_FOLDER => Some(MenuAction::OpenConfigFolder),
-            ID_QUIT => Some(MenuAction::Quit),
-            _ => None,
-        }
+    fn separator() -> MenuItem {
+        MenuItem { separator: true, ..MenuItem::action("", "") }
+    }
+
+    fn header(label: &str) -> MenuItem {
+        MenuItem { header: true, ..MenuItem::action("", label) }
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum DockMenuAction {
+pub enum MenuKind {
+    Item(Option<String>),
+    Dock,
+    Tray,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MenuChoice {
+    Open,
+    Reload,
+    OpenConfigFolder,
+    Quit,
     ToggleAutoHide,
     ToggleMagnification,
     Position(&'static str),
     Settings,
+    ToggleDock,
+    ToggleAutostart,
 }
 
 pub struct DockMenuState {
@@ -62,48 +54,59 @@ pub struct DockMenuState {
     pub position: String,
 }
 
-const DOCK_AUTO_HIDE: usize = 20;
-const DOCK_MAGNIFICATION: usize = 21;
-const DOCK_LEFT: usize = 22;
-const DOCK_BOTTOM: usize = 23;
-const DOCK_RIGHT: usize = 24;
-const DOCK_SETTINGS: usize = 25;
-
-pub fn dock_action_for_id(id: usize) -> Option<DockMenuAction> {
-    match id {
-        DOCK_AUTO_HIDE => Some(DockMenuAction::ToggleAutoHide),
-        DOCK_MAGNIFICATION => Some(DockMenuAction::ToggleMagnification),
-        DOCK_LEFT => Some(DockMenuAction::Position("left")),
-        DOCK_BOTTOM => Some(DockMenuAction::Position("bottom")),
-        DOCK_RIGHT => Some(DockMenuAction::Position("right")),
-        DOCK_SETTINGS => Some(DockMenuAction::Settings),
-        _ => None,
+pub fn item_menu(on_item: bool) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if on_item {
+        items.push(MenuItem::action("open", "Open"));
+        items.push(MenuItem::separator());
     }
+    items.push(MenuItem::action("reload", "Reload config"));
+    items.push(MenuItem::action("folder", "Open config folder"));
+    items.push(MenuItem::separator());
+    items.push(MenuItem::action("quit", "Quit Pomar"));
+    items
 }
 
-pub fn show_dock(owner: HWND, state: &DockMenuState) -> Option<DockMenuAction> {
-    unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        let submenu = CreatePopupMenu().ok()?;
-        let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-        let hide_label = if state.auto_hide { w!("Turn Hiding Off") } else { w!("Turn Hiding On") };
-        let _ = AppendMenuW(menu, MF_STRING, DOCK_AUTO_HIDE, hide_label);
-        let _ = AppendMenuW(menu, MF_STRING | check(state.magnification), DOCK_MAGNIFICATION, w!("Magnification"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(submenu, MF_STRING | check(state.position == "left"), DOCK_LEFT, w!("Left"));
-        let _ = AppendMenuW(submenu, MF_STRING | check(state.position == "bottom"), DOCK_BOTTOM, w!("Bottom"));
-        let _ = AppendMenuW(submenu, MF_STRING | check(state.position == "right"), DOCK_RIGHT, w!("Right"));
-        let _ = AppendMenuW(menu, MF_POPUP, submenu.0 as usize, w!("Position on Screen"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, DOCK_SETTINGS, w!("Dock Settings..."));
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        let _ = SetForegroundWindow(owner);
-        let chosen =
-            TrackPopupMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_NONOTIFY, cursor.x, cursor.y, None, owner, None);
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        dock_action_for_id(chosen.0 as usize)
+pub fn dock_menu(state: &DockMenuState) -> Vec<MenuItem> {
+    vec![
+        MenuItem::toggle("dock.auto_hide", "Automatically hide and show", state.auto_hide),
+        MenuItem::toggle("dock.magnification", "Magnification", state.magnification),
+        MenuItem::separator(),
+        MenuItem::header("Position on screen"),
+        MenuItem::toggle("dock.position.left", "Left", state.position == "left"),
+        MenuItem::toggle("dock.position.bottom", "Bottom", state.position == "bottom"),
+        MenuItem::toggle("dock.position.right", "Right", state.position == "right"),
+        MenuItem::separator(),
+        MenuItem::action("settings", "Dock settings..."),
+    ]
+}
+
+pub fn tray_menu(dock_visible: bool, autostart: bool) -> Vec<MenuItem> {
+    vec![
+        MenuItem::action("settings", "Settings..."),
+        MenuItem::toggle("tray.dock", "Show dock", dock_visible),
+        MenuItem::toggle("tray.autostart", "Start with Windows", autostart),
+        MenuItem::action("folder", "Open config folder"),
+        MenuItem::separator(),
+        MenuItem::action("quit", "Quit Pomar"),
+    ]
+}
+
+pub fn choice_for_id(id: &str) -> Option<MenuChoice> {
+    match id {
+        "open" => Some(MenuChoice::Open),
+        "reload" => Some(MenuChoice::Reload),
+        "folder" => Some(MenuChoice::OpenConfigFolder),
+        "quit" => Some(MenuChoice::Quit),
+        "settings" => Some(MenuChoice::Settings),
+        "dock.auto_hide" => Some(MenuChoice::ToggleAutoHide),
+        "dock.magnification" => Some(MenuChoice::ToggleMagnification),
+        "dock.position.left" => Some(MenuChoice::Position("left")),
+        "dock.position.bottom" => Some(MenuChoice::Position("bottom")),
+        "dock.position.right" => Some(MenuChoice::Position("right")),
+        "tray.dock" => Some(MenuChoice::ToggleDock),
+        "tray.autostart" => Some(MenuChoice::ToggleAutostart),
+        _ => None,
     }
 }
 
@@ -111,12 +114,39 @@ pub fn show_dock(owner: HWND, state: &DockMenuState) -> Option<DockMenuAction> {
 mod tests {
     use super::*;
 
+    fn actionable_ids(items: &[MenuItem]) -> Vec<&str> {
+        items.iter().filter(|i| !i.separator && !i.header).map(|i| i.id.as_str()).collect()
+    }
+
     #[test]
-    fn dock_menu_ids_map_to_actions() {
-        assert_eq!(dock_action_for_id(DOCK_AUTO_HIDE), Some(DockMenuAction::ToggleAutoHide));
-        assert_eq!(dock_action_for_id(DOCK_LEFT), Some(DockMenuAction::Position("left")));
-        assert_eq!(dock_action_for_id(DOCK_RIGHT), Some(DockMenuAction::Position("right")));
-        assert_eq!(dock_action_for_id(DOCK_SETTINGS), Some(DockMenuAction::Settings));
-        assert_eq!(dock_action_for_id(0), None);
+    fn every_actionable_entry_maps_to_a_choice() {
+        let dock = dock_menu(&DockMenuState { auto_hide: false, magnification: true, position: "bottom".into() });
+        for items in [item_menu(true), item_menu(false), dock, tray_menu(true, false)] {
+            for id in actionable_ids(&items) {
+                assert!(choice_for_id(id).is_some(), "{id}");
+            }
+        }
+        assert_eq!(choice_for_id("nope"), None);
+    }
+
+    #[test]
+    fn item_menu_only_offers_open_on_an_item() {
+        assert!(actionable_ids(&item_menu(true)).contains(&"open"));
+        assert!(!actionable_ids(&item_menu(false)).contains(&"open"));
+    }
+
+    #[test]
+    fn dock_menu_checks_only_the_current_position() {
+        let items = dock_menu(&DockMenuState { auto_hide: true, magnification: false, position: "left".into() });
+        let checked: Vec<&str> = items.iter().filter(|i| i.checked).map(|i| i.id.as_str()).collect();
+        assert_eq!(checked, vec!["dock.auto_hide", "dock.position.left"]);
+    }
+
+    #[test]
+    fn tray_menu_reflects_toggle_state() {
+        let items = tray_menu(false, true);
+        let dock = items.iter().find(|i| i.id == "tray.dock").unwrap();
+        let autostart = items.iter().find(|i| i.id == "tray.autostart").unwrap();
+        assert!(!dock.checked && autostart.checked);
     }
 }

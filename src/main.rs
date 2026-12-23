@@ -18,6 +18,7 @@ mod launcher;
 mod launcher_window;
 mod log;
 mod menu;
+mod menu_window;
 mod placement;
 mod popover;
 mod running;
@@ -35,10 +36,10 @@ use glass::{GlassWindow, Shape};
 use hotkey::Hotkeys;
 use launcher::{Act, Engine};
 use launcher_window::LauncherWindow;
+use menu_window::MenuWindow;
 use popover::{POPOVER_PAD, Pending, Popover};
 use settings_window::SettingsWindow;
 use state::{Sections, Shared, Surface, TrayAction, UserEvent};
-use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -47,7 +48,6 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
-use windows::Win32::Foundation::HWND;
 use wry::{WebContext, WebView};
 
 const LAUNCHER_REOPEN_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
@@ -81,6 +81,14 @@ fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
 
 fn eval_json_arg(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
+}
+
+fn cursor_position() -> (i32, i32) {
+    let mut point = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
+    }
+    (point.x, point.y)
 }
 
 fn mode_name(dark: bool) -> &'static str {
@@ -128,7 +136,8 @@ struct App {
     save_pending: bool,
     last_written: Option<Sections>,
     taskbar_hidden: bool,
-    menu_owner: HWND,
+    menu: Option<MenuWindow>,
+    menu_dark: bool,
 }
 
 impl App {
@@ -274,7 +283,7 @@ impl App {
         match command {
             Cmd::Quit => self.quit(control_flow),
             Cmd::PomarSettings => self.open_settings(target),
-            Cmd::ToggleDock => self.handle_tray(TrayAction::ToggleDock, target, control_flow),
+            Cmd::ToggleDock => self.handle_tray(TrayAction::ToggleDock, target),
             Cmd::ToggleTheme => {
                 let dark = serde_json::from_str::<serde_json::Value>(&self.system_json)
                     .ok()
@@ -415,12 +424,7 @@ impl App {
         }
     }
 
-    fn handle_tray(
-        &mut self,
-        action: TrayAction,
-        target: &EventLoopWindowTarget<UserEvent>,
-        control_flow: &mut ControlFlow,
-    ) {
+    fn handle_tray(&mut self, action: TrayAction, target: &EventLoopWindowTarget<UserEvent>) {
         match action {
             TrayAction::Settings => self.open_settings(target),
             TrayAction::ToggleDock => {
@@ -432,15 +436,13 @@ impl App {
                 }
                 tray::DOCK_VISIBLE.store(self.dock.visible, Ordering::Relaxed);
             }
-            TrayAction::ConfigFolder => launch::open_folder(&self.config_dir),
             TrayAction::ToggleAutostart => {
                 autostart::set_enabled(!autostart::is_enabled());
             }
-            TrayAction::Quit => self.quit(control_flow),
         }
     }
 
-    fn handle_dock_ipc(&mut self, value: serde_json::Value, control_flow: &mut ControlFlow) {
+    fn handle_dock_ipc(&mut self, value: serde_json::Value) {
         match value.get("type").and_then(|v| v.as_str()) {
             Some("ready") => {
                 self.push_dock_settings();
@@ -492,55 +494,144 @@ impl App {
                     self.schedule_save();
                 }
             }
-            Some("contextmenu") if value.get("grip").and_then(|v| v.as_bool()) == Some(true) => {
-                let state = menu::DockMenuState {
-                    auto_hide: self.config.dock.auto_hide,
-                    magnification: self.config.dock.max_scale > 1.01,
-                    position: self.config.dock.position.clone(),
+            Some("contextmenu") => {
+                let grip = value.get("grip").and_then(|v| v.as_bool()) == Some(true);
+                let kind = if grip {
+                    menu::MenuKind::Dock
+                } else {
+                    let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
+                    let known = id.filter(|id| self.shared.targets.lock().unwrap().contains_key(id));
+                    menu::MenuKind::Item(known)
                 };
-                let applied = match menu::show_dock(self.menu_owner, &state) {
-                    Some(menu::DockMenuAction::ToggleAutoHide) => {
-                        let next = !self.config.dock.auto_hide;
-                        config::apply_setting(&mut self.config, "dock.auto_hide", &serde_json::json!(next))
-                    }
-                    Some(menu::DockMenuAction::ToggleMagnification) => {
-                        let next = if state.magnification { 1.0 } else { 1.5 };
-                        config::apply_setting(&mut self.config, "dock.max_scale", &serde_json::json!(next))
-                    }
-                    Some(menu::DockMenuAction::Position(position)) => {
-                        config::apply_setting(&mut self.config, "dock.position", &serde_json::json!(position))
-                    }
-                    Some(menu::DockMenuAction::Settings) => {
-                        let _ = self.proxy.send_event(UserEvent::Tray(TrayAction::Settings));
-                        false
-                    }
-                    None => false,
-                };
-                if applied {
-                    self.relayout_all();
-                    self.schedule_save();
+                let _ = self.proxy.send_event(UserEvent::OpenMenu(kind, cursor_position()));
+            }
+            _ => {}
+        }
+    }
+
+    fn open_menu(&mut self, kind: menu::MenuKind, anchor: (i32, i32), target: &EventLoopWindowTarget<UserEvent>) {
+        let items = match &kind {
+            menu::MenuKind::Item(id) => menu::item_menu(id.is_some()),
+            menu::MenuKind::Dock => menu::dock_menu(&menu::DockMenuState {
+                auto_hide: self.config.dock.auto_hide,
+                magnification: self.config.dock.magnify,
+                position: self.config.dock.position.clone(),
+            }),
+            menu::MenuKind::Tray => {
+                menu::tray_menu(tray::DOCK_VISIBLE.load(Ordering::Relaxed), autostart::is_enabled())
+            }
+        };
+        if self.menu.is_none() {
+            self.menu = MenuWindow::create(target, &mut self.web_context, self.proxy.clone(), &self.config.glass);
+        }
+        let scale = self.scale();
+        let glass = self.config.glass.clone();
+        if let Some(window) = self.menu.as_mut() {
+            window.open(kind, &items, anchor, scale, &glass);
+        }
+    }
+
+    fn handle_menu_ipc(
+        &mut self,
+        value: serde_json::Value,
+        target: &EventLoopWindowTarget<UserEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
+        match value.get("type").and_then(|v| v.as_str()) {
+            Some("ready") => {
+                if let Some(window) = self.menu.as_mut() {
+                    window.mark_ready();
                 }
             }
-            Some("contextmenu") => {
-                let id = value.get("id").and_then(|v| v.as_str()).map(String::from);
-                let target = id.and_then(|id| self.shared.targets.lock().unwrap().get(&id).cloned());
-                match menu::show(self.menu_owner, target.is_some()) {
-                    Some(menu::MenuAction::Open) => {
-                        if let Some(target) = target {
-                            if apps::is_pomar_item(&target.launch_path) {
-                                let _ = self.proxy.send_event(UserEvent::Tray(TrayAction::Settings));
-                                return;
-                            }
-                            launch::open(&target.launch_path, target.args.as_deref());
-                        }
+            Some("size") => {
+                let width = value.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let height = value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if width > 0.0 && height > 0.0 {
+                    let dark = self.menu_dark;
+                    if let Some(window) = self.menu.as_mut() {
+                        window.place(width.min(600.0), height.min(900.0));
+                        let _ = window
+                            .webview
+                            .evaluate_script(&format!("window.pomar && window.pomar.setMode('{}')", mode_name(dark)));
                     }
-                    Some(menu::MenuAction::Reload) => self.shared.reload.store(true, Ordering::Relaxed),
-                    Some(menu::MenuAction::OpenConfigFolder) => launch::open_folder(&self.config_dir),
-                    Some(menu::MenuAction::Quit) => self.quit(control_flow),
-                    None => {}
+                }
+            }
+            Some("dismiss") => {
+                if let Some(window) = self.menu.as_mut() {
+                    window.close();
+                }
+            }
+            Some("pick") => {
+                let id = value.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let kind = self.menu.as_mut().and_then(|window| window.close());
+                if let (Some(choice), Some(kind)) = (menu::choice_for_id(&id), kind) {
+                    self.run_menu_choice(choice, kind, target, control_flow);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn run_menu_choice(
+        &mut self,
+        choice: menu::MenuChoice,
+        kind: menu::MenuKind,
+        target: &EventLoopWindowTarget<UserEvent>,
+        control_flow: &mut ControlFlow,
+    ) {
+        let applied = match choice {
+            menu::MenuChoice::Open => {
+                if let menu::MenuKind::Item(Some(id)) = &kind {
+                    let found = self.shared.targets.lock().unwrap().get(id).cloned();
+                    if let Some(found) = found {
+                        if apps::is_pomar_item(&found.launch_path) {
+                            self.open_settings(target);
+                        } else {
+                            launch::open(&found.launch_path, found.args.as_deref());
+                        }
+                    }
+                }
+                false
+            }
+            menu::MenuChoice::Reload => {
+                self.shared.reload.store(true, Ordering::Relaxed);
+                false
+            }
+            menu::MenuChoice::OpenConfigFolder => {
+                launch::open_folder(&self.config_dir);
+                false
+            }
+            menu::MenuChoice::Quit => {
+                self.quit(control_flow);
+                false
+            }
+            menu::MenuChoice::Settings => {
+                self.open_settings(target);
+                false
+            }
+            menu::MenuChoice::ToggleDock => {
+                self.handle_tray(TrayAction::ToggleDock, target);
+                false
+            }
+            menu::MenuChoice::ToggleAutostart => {
+                self.handle_tray(TrayAction::ToggleAutostart, target);
+                false
+            }
+            menu::MenuChoice::ToggleAutoHide => {
+                let next = !self.config.dock.auto_hide;
+                config::apply_setting(&mut self.config, "dock.auto_hide", &serde_json::json!(next))
+            }
+            menu::MenuChoice::ToggleMagnification => {
+                let next = !self.config.dock.magnify;
+                config::apply_setting(&mut self.config, "dock.magnify", &serde_json::json!(next))
+            }
+            menu::MenuChoice::Position(position) => {
+                config::apply_setting(&mut self.config, "dock.position", &serde_json::json!(position))
+            }
+        };
+        if applied {
+            self.relayout_all();
+            self.schedule_save();
         }
     }
 
@@ -739,6 +830,12 @@ impl App {
                             let _ = launcher.webview.evaluate_script(&script);
                         }
                     }
+                    Surface::Menu => {
+                        self.menu_dark = dark;
+                        if let Some(window) = self.menu.as_ref() {
+                            let _ = window.webview.evaluate_script(&script);
+                        }
+                    }
                     Surface::Settings => {
                         self.settings_dark = dark;
                         if let Some(settings) = self.settings.as_ref() {
@@ -748,7 +845,7 @@ impl App {
                 }
             }
             Event::UserEvent(UserEvent::Settings(sections)) => self.on_settings_from_file(sections),
-            Event::UserEvent(UserEvent::Tray(action)) => self.handle_tray(action, target, control_flow),
+            Event::UserEvent(UserEvent::Tray(action)) => self.handle_tray(action, target),
             Event::UserEvent(UserEvent::Relayout) => self.relayout_all(),
             Event::UserEvent(UserEvent::SaveConfig) => {
                 self.save_pending = false;
@@ -785,10 +882,12 @@ impl App {
                 self.popover.pending = None;
                 self.close_popover();
             }
-            Event::UserEvent(UserEvent::Ipc(Surface::Dock, value)) => self.handle_dock_ipc(value, control_flow),
+            Event::UserEvent(UserEvent::Ipc(Surface::Dock, value)) => self.handle_dock_ipc(value),
             Event::UserEvent(UserEvent::Ipc(Surface::Bar, value)) => self.handle_bar_ipc(value),
             Event::UserEvent(UserEvent::Ipc(Surface::Popover, value)) => self.handle_popover_ipc(value, control_flow),
             Event::UserEvent(UserEvent::Ipc(Surface::Settings, value)) => self.handle_settings_ipc(value),
+            Event::UserEvent(UserEvent::Ipc(Surface::Menu, value)) => self.handle_menu_ipc(value, target, control_flow),
+            Event::UserEvent(UserEvent::OpenMenu(kind, anchor)) => self.open_menu(kind, anchor, target),
             Event::UserEvent(UserEvent::Ipc(Surface::Launcher, value)) => {
                 self.handle_launcher_ipc(value, target, control_flow)
             }
@@ -976,7 +1075,6 @@ fn main() {
     tray::spawn(proxy.clone());
 
     let config_dir = config_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let menu_owner = HWND(face_handle as *mut c_void);
 
     let mut app = App {
         proxy: proxy.clone(),
@@ -1011,7 +1109,8 @@ fn main() {
         last_written: None,
         taskbar_hidden: hide_taskbar,
         icons_enabled,
-        menu_owner,
+        menu: None,
+        menu_dark: true,
     };
     if app.bar_enabled {
         app.relayout_bar();

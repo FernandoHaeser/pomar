@@ -1,4 +1,3 @@
-use crate::autostart;
 use crate::state::{TrayAction, UserEvent};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -9,37 +8,19 @@ use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos,
-    GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
-    MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
+    LoadImageW, MSG, RegisterClassW, RegisterWindowMessageW, TranslateMessage, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP,
     WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
 const CALLBACK: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
-const MENU_SETTINGS: usize = 1;
-const MENU_DOCK: usize = 2;
-const MENU_FOLDER: usize = 3;
-const MENU_AUTOSTART: usize = 4;
-const MENU_QUIT: usize = 5;
 
 static PROXY: OnceLock<Mutex<EventLoopProxy<UserEvent>>> = OnceLock::new();
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: AtomicIsize = AtomicIsize::new(0);
 pub static DOCK_VISIBLE: AtomicBool = AtomicBool::new(true);
-
-pub fn action_for_menu_id(id: usize) -> Option<TrayAction> {
-    match id {
-        MENU_SETTINGS => Some(TrayAction::Settings),
-        MENU_DOCK => Some(TrayAction::ToggleDock),
-        MENU_FOLDER => Some(TrayAction::ConfigFolder),
-        MENU_AUTOSTART => Some(TrayAction::ToggleAutostart),
-        MENU_QUIT => Some(TrayAction::Quit),
-        _ => None,
-    }
-}
 
 fn send(action: TrayAction) {
     if let Some(proxy) = PROXY.get() {
@@ -78,33 +59,14 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     data
 }
 
-fn show_menu(hwnd: HWND) {
+fn show_menu(_hwnd: HWND) {
+    let mut cursor = POINT::default();
     unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings..."));
-        let _ = AppendMenuW(menu, MF_STRING | check(DOCK_VISIBLE.load(Ordering::Relaxed)), MENU_DOCK, w!("Show dock"));
-        let _ = AppendMenuW(menu, MF_STRING | check(autostart::is_enabled()), MENU_AUTOSTART, w!("Start with Windows"));
-        let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("Open config folder"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Pomar"));
-        let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
-        let _ = SetForegroundWindow(hwnd);
-        let chosen = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_RIGHTALIGN | TPM_NONOTIFY,
-            cursor.x,
-            cursor.y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        if let Some(action) = action_for_menu_id(chosen.0 as usize) {
-            send(action);
-        }
+    }
+    if let Some(proxy) = PROXY.get() {
+        let _ =
+            proxy.lock().unwrap().send_event(UserEvent::OpenMenu(crate::menu::MenuKind::Tray, (cursor.x, cursor.y)));
     }
 }
 
@@ -180,21 +142,5 @@ pub fn remove() {
     };
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &data);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn menu_ids_map_to_actions() {
-        assert_eq!(action_for_menu_id(MENU_SETTINGS), Some(TrayAction::Settings));
-        assert_eq!(action_for_menu_id(MENU_DOCK), Some(TrayAction::ToggleDock));
-        assert_eq!(action_for_menu_id(MENU_AUTOSTART), Some(TrayAction::ToggleAutostart));
-        assert_eq!(action_for_menu_id(MENU_FOLDER), Some(TrayAction::ConfigFolder));
-        assert_eq!(action_for_menu_id(MENU_QUIT), Some(TrayAction::Quit));
-        assert_eq!(action_for_menu_id(0), None);
-        assert_eq!(action_for_menu_id(99), None);
     }
 }
