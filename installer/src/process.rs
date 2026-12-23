@@ -23,7 +23,7 @@ pub fn same_image(a: &str, b: &str) -> bool {
     crate::paths::same_location(Path::new(a), Path::new(b))
 }
 
-fn image_path(pid: u32) -> Option<String> {
+pub fn image_path(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = vec![0u16; 1024];
@@ -63,6 +63,40 @@ pub fn pids_running_image(exe: &Path) -> Result<Vec<u32>, String> {
         let _ = CloseHandle(snapshot);
     }
     Ok(found)
+}
+
+pub struct SetupLock(windows::Win32::Foundation::HANDLE);
+
+impl Drop for SetupLock {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+pub fn setup_lock() -> Result<SetupLock, String> {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        let handle = CreateMutexW(None, false, &HSTRING::from("Local\\PomarSetupLock")).map_err(|_| "setup_busy")?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            return Err("setup_busy".into());
+        }
+        Ok(SetupLock(handle))
+    }
+}
+
+pub fn setup_lock_waiting(timeout: Duration) -> Result<SetupLock, String> {
+    let started = Instant::now();
+    loop {
+        match setup_lock() {
+            Ok(lock) => return Ok(lock),
+            Err(e) if started.elapsed() >= timeout => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
 }
 
 pub fn live_owner() -> Result<bool, String> {
@@ -227,6 +261,15 @@ mod tests {
             let _ = CloseHandle(mutex);
         }
         assert_eq!(live_owner(), Ok(false));
+    }
+
+    #[test]
+    fn the_setup_lock_serializes_install_and_uninstall() {
+        let first = setup_lock().unwrap();
+        assert_eq!(setup_lock().err(), Some("setup_busy".to_string()));
+        assert!(setup_lock_waiting(Duration::from_millis(300)).is_err());
+        drop(first);
+        assert!(setup_lock().is_ok());
     }
 
     #[test]

@@ -207,12 +207,61 @@ pub fn register_uninstaller(dir: &Path, version: &str, estimated_kb: u32) -> boo
     .all(|ok| *ok)
 }
 
+#[derive(Default)]
+struct Created {
+    start_menu: bool,
+    desktop: bool,
+}
+
+fn folder_is_new(dir: &Path) -> bool {
+    !dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+fn roll_back_files(dir: &Path, created: &Created) -> bool {
+    if created.start_menu
+        && let Some(link) = paths::start_menu_shortcut()
+    {
+        let _ = std::fs::remove_file(link);
+    }
+    if created.desktop
+        && let Some(link) = paths::desktop_shortcut()
+    {
+        let _ = std::fs::remove_file(link);
+    }
+    remove_installed_files(dir, false).is_ok()
+}
+
 pub fn run_install(
     dir: &Path,
     options: &Options,
     payload: &Payload,
     self_exe: &Path,
     report: &mut dyn FnMut(Step, u8),
+) -> Result<(), String> {
+    let _lock = process::setup_lock()?;
+    let fresh = folder_is_new(dir);
+    let mut created = Created::default();
+    let result = install_steps(dir, options, payload, self_exe, report, &mut created);
+    if result.is_err() && fresh {
+        if roll_back_files(dir, &created) {
+            if installed_dir().is_some_and(|known| paths::same_location(&known, dir)) {
+                registry::delete_key(registry::UNINSTALL_KEY);
+            }
+        } else {
+            let estimated_kb = (payload.exe.len() * 2 / 1024) as u32 + 64;
+            register_uninstaller(dir, payload.version, estimated_kb);
+        }
+    }
+    result
+}
+
+fn install_steps(
+    dir: &Path,
+    options: &Options,
+    payload: &Payload,
+    self_exe: &Path,
+    report: &mut dyn FnMut(Step, u8),
+    created: &mut Created,
 ) -> Result<(), String> {
     report(Step::Stop, 5);
     stop_running(dir, payload.exe)?;
@@ -224,11 +273,13 @@ pub fn run_install(
     let exe = dir.join(EXE_NAME);
     if let Some(link) = paths::start_menu_shortcut() {
         shell::create_shortcut(&link, &exe, dir, "Pomar")?;
+        created.start_menu = true;
     }
     if options.desktop_shortcut
         && let Some(link) = paths::desktop_shortcut()
     {
         shell::create_shortcut(&link, &exe, dir, "Pomar")?;
+        created.desktop = true;
     }
 
     report(Step::Registry, 70);
@@ -267,49 +318,96 @@ const LOCAL_DATA_FILES: [&str; 8] = [
 const LOCAL_DATA_DIRS: [&str; 1] = ["WebView2"];
 const SETTINGS_FILES: [&str; 3] = ["config.json", "config.json.tmp", "config.json.bak"];
 
-fn remove_known_files(dir: &Path, names: &[&str]) -> Result<(), String> {
-    let mut failed = false;
+fn remove_known_files(dir: &Path, names: &[&str]) -> bool {
+    let mut clean = true;
     for name in names {
         match std::fs::remove_file(dir.join(name)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => failed = true,
+            Err(_) => clean = false,
         }
     }
-    if failed { Err("files_locked".into()) } else { Ok(()) }
+    clean
 }
 
 pub fn remove_installed_files(dir: &Path, keep_uninstaller: bool) -> Result<(), String> {
-    let names: Vec<&str> = if keep_uninstaller {
-        vec![EXE_NAME, LICENSE_NAME, NOTICES_NAME]
-    } else {
-        vec![EXE_NAME, LICENSE_NAME, NOTICES_NAME, UNINSTALLER_NAME]
-    };
-    remove_known_files(dir, &names)?;
+    if !remove_known_files(dir, &[EXE_NAME, LICENSE_NAME, NOTICES_NAME]) {
+        return Err("files_locked".into());
+    }
     if !keep_uninstaller {
+        if !remove_known_files(dir, &[UNINSTALLER_NAME]) {
+            return Err("files_locked".into());
+        }
         let _ = std::fs::remove_dir(dir);
     }
     Ok(())
 }
 
-pub fn remove_local_data(dir: &Path) {
-    let _ = remove_known_files(dir, &LOCAL_DATA_FILES);
+pub fn finalize_files(dir: &Path) -> Result<bool, String> {
+    let only_uninstaller = std::fs::read_dir(dir)
+        .map_err(|_| "files_locked".to_string())?
+        .filter_map(|entry| entry.ok())
+        .all(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case(UNINSTALLER_NAME));
+    if !only_uninstaller {
+        return Ok(false);
+    }
+    if !remove_known_files(dir, &[UNINSTALLER_NAME]) {
+        return Err("files_locked".into());
+    }
+    let _ = std::fs::remove_dir(dir);
+    Ok(true)
+}
+
+pub fn finalize_uninstall(dir: &Path) -> Result<(), String> {
+    let _lock = process::setup_lock_waiting(std::time::Duration::from_secs(10))?;
+    if !installed_dir().is_some_and(|known| paths::same_location(&known, dir)) {
+        return Ok(());
+    }
+    if finalize_files(dir)? && !registry::delete_key(registry::UNINSTALL_KEY) {
+        return Err("registry_failed".into());
+    }
+    Ok(())
+}
+
+pub fn remove_local_data(dir: &Path) -> bool {
+    if !dir.exists() {
+        return true;
+    }
+    if paths::chain_has_redirect(dir) {
+        return false;
+    }
+    let mut clean = remove_known_files(dir, &LOCAL_DATA_FILES);
     for name in LOCAL_DATA_DIRS {
         let child = dir.join(name);
-        let is_link = std::fs::symlink_metadata(&child).is_ok_and(|m| {
-            use std::os::windows::fs::MetadataExt;
-            m.file_attributes() & 0x400 != 0
-        });
-        if !is_link {
-            let _ = std::fs::remove_dir_all(child);
+        if paths::is_reparse_point(&child) || (child.exists() && std::fs::remove_dir_all(&child).is_err()) {
+            clean = false;
         }
     }
     let _ = std::fs::remove_dir(dir);
+    clean
 }
 
-pub fn remove_settings(dir: &Path) {
-    let _ = remove_known_files(dir, &SETTINGS_FILES);
+pub fn remove_settings(dir: &Path) -> bool {
+    if !dir.exists() {
+        return true;
+    }
+    if paths::chain_has_redirect(dir) {
+        return false;
+    }
+    let clean = remove_known_files(dir, &SETTINGS_FILES);
     let _ = std::fs::remove_dir(dir);
+    clean
+}
+
+fn remove_owned_shortcut(link: Option<PathBuf>, exe: &Path) -> bool {
+    let Some(link) = link else { return true };
+    if !link.exists() {
+        return true;
+    }
+    if shell::shortcut_target(&link).is_some_and(|target| paths::same_location(&target, exe)) {
+        return std::fs::remove_file(link).is_ok();
+    }
+    true
 }
 
 pub fn run_uninstall(
@@ -319,6 +417,7 @@ pub fn run_uninstall(
     keep_uninstaller: bool,
     report: &mut dyn FnMut(Step, u8),
 ) -> Result<(), String> {
+    let _lock = process::setup_lock()?;
     if !dir.join(UNINSTALLER_NAME).exists() && !dir.join(EXE_NAME).exists() {
         return Err("not_installed".into());
     }
@@ -329,26 +428,30 @@ pub fn run_uninstall(
     remove_installed_files(dir, keep_uninstaller)?;
 
     report(Step::Shortcuts, 55);
-    if let Some(link) = paths::start_menu_shortcut() {
-        let _ = std::fs::remove_file(link);
-    }
-    if let Some(link) = paths::desktop_shortcut() {
-        let _ = std::fs::remove_file(link);
-    }
+    let exe = dir.join(EXE_NAME);
+    let mut clean = remove_owned_shortcut(paths::start_menu_shortcut(), &exe);
+    clean &= remove_owned_shortcut(paths::desktop_shortcut(), &exe);
 
-    report(Step::Registry, 70);
-    let exe = dir.join(EXE_NAME).to_string_lossy().to_string();
-    if registry::get_string(registry::RUN_KEY, paths::APP_NAME).is_some_and(|value| value.contains(&exe)) {
-        registry::delete_value(registry::RUN_KEY, paths::APP_NAME);
-    }
-    registry::delete_key(registry::UNINSTALL_KEY);
-
-    report(Step::Settings, 88);
+    report(Step::Settings, 70);
     if let Some(local) = paths::local_data_dir() {
-        remove_local_data(&local);
+        clean &= remove_local_data(&local);
     }
     if remove_settings && let Some(config) = paths::roaming_config_dir() {
-        self::remove_settings(&config);
+        clean &= self::remove_settings(&config);
+    }
+    if !clean {
+        return Err("files_locked".into());
+    }
+
+    report(Step::Registry, 88);
+    let run_value = exe.to_string_lossy().to_string();
+    if registry::get_string(registry::RUN_KEY, paths::APP_NAME).is_some_and(|value| value.contains(&run_value))
+        && !registry::delete_value(registry::RUN_KEY, paths::APP_NAME)
+    {
+        return Err("registry_failed".into());
+    }
+    if !keep_uninstaller && !registry::delete_key(registry::UNINSTALL_KEY) {
+        return Err("registry_failed".into());
     }
 
     report(Step::Done, 100);
@@ -499,6 +602,99 @@ mod tests {
         assert_eq!(remove_installed_files(&root, true), Err("files_locked".into()));
         assert!(root.join(UNINSTALLER_NAME).exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_locked_executable_keeps_the_uninstaller_even_when_it_was_not_asked_to_be_kept() {
+        let root = temp_dir("locked-keep-false");
+        for name in [UNINSTALLER_NAME, EXE_NAME, LICENSE_NAME, NOTICES_NAME] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join(EXE_NAME)).unwrap()
+        };
+        assert_eq!(remove_installed_files(&root, false), Err("files_locked".into()));
+        assert!(root.join(UNINSTALLER_NAME).exists());
+        assert!(root.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn finalizing_removes_only_the_uninstaller_and_never_a_fresh_reinstall() {
+        let root = temp_dir("finalize");
+        std::fs::write(root.join(UNINSTALLER_NAME), b"u").unwrap();
+        std::fs::write(root.join(EXE_NAME), b"new install").unwrap();
+        assert_eq!(finalize_files(&root), Ok(false));
+        assert!(root.join(EXE_NAME).exists() && root.join(UNINSTALLER_NAME).exists());
+        std::fs::remove_file(root.join(EXE_NAME)).unwrap();
+        assert_eq!(finalize_files(&root), Ok(true));
+        assert!(!root.join(UNINSTALLER_NAME).exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_locked_uninstaller_makes_finalizing_fail_without_losing_the_file() {
+        let root = temp_dir("finalize-locked");
+        std::fs::write(root.join(UNINSTALLER_NAME), b"u").unwrap();
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join(UNINSTALLER_NAME)).unwrap()
+        };
+        assert_eq!(finalize_files(&root), Err("files_locked".into()));
+        assert!(root.join(UNINSTALLER_NAME).exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_failed_fresh_install_is_rolled_back_to_an_empty_folder() {
+        let root = temp_dir("rollback");
+        let dir = root.join("Pomar");
+        let payload = Payload { exe: b"exe", license: "l", notices: "n", version: "0" };
+        let self_exe = root.join("setup.exe");
+        std::fs::write(&self_exe, b"setup").unwrap();
+        write_files(&dir, &payload, &self_exe).unwrap();
+        assert!(!folder_is_new(&dir));
+        assert!(roll_back_files(&dir, &Created::default()));
+        assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_rollback_blocked_by_a_locked_file_reports_failure_so_the_registry_is_kept() {
+        let root = temp_dir("rollback-locked");
+        let dir = root.join("Pomar");
+        let payload = Payload { exe: b"exe", license: "l", notices: "n", version: "0" };
+        let self_exe = root.join("setup.exe");
+        std::fs::write(&self_exe, b"setup").unwrap();
+        write_files(&dir, &payload, &self_exe).unwrap();
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join(EXE_NAME)).unwrap()
+        };
+        assert!(!roll_back_files(&dir, &Created::default()));
+        assert!(dir.join(UNINSTALLER_NAME).exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn local_data_with_a_redirected_webview_folder_is_reported_not_followed() {
+        let root = temp_dir("local-junction");
+        let outside = temp_dir("local-junction-outside");
+        std::fs::write(outside.join("precious.txt"), b"keep").unwrap();
+        let link = root.join("WebView2");
+        let made = std::process::Command::new(paths::system_tool("cmd.exe"))
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        assert!(!remove_local_data(&root));
+        assert!(outside.join("precious.txt").exists());
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
     }
 
     #[test]

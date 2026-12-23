@@ -46,8 +46,55 @@ fn resolve_dir(options: &Options) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
-fn schedule_self_delete(exe: &Path) {
-    let command = format!("/C ping -n 4 127.0.0.1 >nul & del /f /q \"{}\"", exe.display());
+const TEMP_COPY_NAME: &str = "pomar-uninstall-run.exe";
+const RESULT_NAME: &str = "result.txt";
+const TEMP_DIR_PREFIX: &str = "pomar-uninstall-";
+
+struct TempRun {
+    exe: PathBuf,
+    result: PathBuf,
+}
+
+fn temp_copy_dir(exe: &Path) -> Option<PathBuf> {
+    let named = exe.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(TEMP_COPY_NAME));
+    let dir = exe.parent()?;
+    let prefixed = dir.file_name().is_some_and(|name| name.to_string_lossy().starts_with(TEMP_DIR_PREFIX));
+    let under_temp = dir.parent().is_some_and(|parent| paths::same_location(parent, &std::env::temp_dir()));
+    (named && prefixed && under_temp).then(|| dir.to_path_buf())
+}
+
+fn prepare_temp_run(exe: &Path) -> Result<TempRun, String> {
+    let base = std::env::temp_dir();
+    for attempt in 0..16u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = base.join(format!("{TEMP_DIR_PREFIX}{}-{nanos}-{attempt}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                let temp_exe = dir.join(TEMP_COPY_NAME);
+                let result = dir.join(RESULT_NAME);
+                let prepared = std::fs::copy(exe, &temp_exe)
+                    .and_then(|_| std::fs::OpenOptions::new().write(true).create_new(true).open(&result).map(|_| ()));
+                return match prepared {
+                    Ok(()) => Ok(TempRun { exe: temp_exe, result }),
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(&dir);
+                        Err(format!("prepare uninstaller: {e}"))
+                    }
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("prepare uninstaller: {e}")),
+        }
+    }
+    Err("prepare uninstaller: no free folder".into())
+}
+
+fn schedule_cleanup(exe: &Path) {
+    let Some(dir) = temp_copy_dir(exe) else { return };
+    let command = format!("/C ping -n 4 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
     let _ = Command::new(paths::system_tool("cmd.exe"))
         .current_dir(paths::system_tool(""))
         .raw_arg(command)
@@ -55,19 +102,21 @@ fn schedule_self_delete(exe: &Path) {
         .spawn();
 }
 
-fn result_file(parent_pid: u32) -> PathBuf {
-    std::env::temp_dir().join(format!("pomar-uninstall-{parent_pid}.result"))
+fn report_result(exe: &Path, code: i32) {
+    use std::io::Write;
+    let Some(dir) = temp_copy_dir(exe) else { return };
+    if let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(dir.join(RESULT_NAME)) {
+        let _ = file.set_len(0);
+        let _ = file.write_all(code.to_string().as_bytes());
+    }
 }
 
 fn relaunch_arguments(dir: &Path, invocation: &Invocation) -> Vec<std::ffi::OsString> {
     let mut arguments: Vec<std::ffi::OsString> = vec!["/uninstall".into(), "/from-temp".into(), dir.into()];
+    arguments.push("/parent".into());
+    arguments.push(std::process::id().to_string().into());
     if invocation.silent {
         arguments.push("/S".into());
-        let parent = std::process::id();
-        arguments.push("/parent".into());
-        arguments.push(parent.to_string().into());
-        arguments.push("/result".into());
-        arguments.push(result_file(parent).into());
     }
     if invocation.options.remove_settings {
         arguments.push("/REMOVESETTINGS".into());
@@ -82,25 +131,32 @@ fn relaunch_uninstaller_from_temp(
     exe: &Path,
     dir: &Path,
     invocation: &Invocation,
-) -> Result<std::process::Child, String> {
-    let temp = std::env::temp_dir().join(format!("pomar-uninstall-{}.exe", std::process::id()));
-    std::fs::copy(exe, &temp).map_err(|e| format!("copy uninstaller: {e}"))?;
-    let mut command = Command::new(&temp);
+) -> Result<(std::process::Child, TempRun), String> {
+    let run = prepare_temp_run(exe)?;
+    let mut command = Command::new(&run.exe);
     command.args(relaunch_arguments(dir, invocation));
-    command.spawn().map_err(|e| format!("start uninstaller: {e}"))
+    match command.spawn() {
+        Ok(child) => Ok((child, run)),
+        Err(e) => {
+            if let Some(folder) = run.exe.parent() {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+            Err(format!("start uninstaller: {e}"))
+        }
+    }
 }
 
 fn wait_for_uninstall_result(mut child: std::process::Child, result: &Path) -> i32 {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    let read = || std::fs::read_to_string(result).ok().and_then(|text| text.trim().parse::<i32>().ok());
     loop {
-        if let Some(code) = std::fs::read_to_string(result).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
-            let _ = std::fs::remove_file(result);
+        if let Some(code) = read() {
             return code;
         }
         match child.try_wait() {
-            Ok(Some(_)) if !result.exists() => return 3,
+            Ok(Some(_)) => return read().unwrap_or(3),
             Err(_) => return 3,
-            _ => {}
+            Ok(None) => {}
         }
         if std::time::Instant::now() > deadline {
             return 3;
@@ -133,29 +189,31 @@ fn silent_install(options: &Options) -> i32 {
 
 fn silent_uninstall(dir: &Path, invocation: &Invocation) -> i32 {
     shell::init_com();
-    let waits_for_parent = invocation.parent_pid.is_some();
+    let exe = std::env::current_exe().unwrap_or_default();
+    let uninstaller = dir.join(paths::UNINSTALLER_NAME);
+    let parent_holds_uninstaller = invocation
+        .parent_pid
+        .and_then(process::image_path)
+        .is_some_and(|image| paths::same_location(Path::new(&image), &uninstaller));
     let result = install::authorize_uninstall(dir).and_then(|dir| {
         install::run_uninstall(
             &dir,
             invocation.options.remove_settings,
             payload::POMAR_EXE,
-            waits_for_parent,
+            parent_holds_uninstaller,
             &mut |_, _| {},
         )
     });
     let code = exit_code(&result);
-    if let Some(path) = &invocation.result_path {
-        let _ = std::fs::write(path, code.to_string());
-    }
-    if let Some(parent) = invocation.parent_pid {
+    report_result(&exe, code);
+    if parent_holds_uninstaller
+        && result.is_ok()
+        && let Some(parent) = invocation.parent_pid
+    {
         process::wait_for_parent(parent, std::time::Duration::from_secs(15));
-        if result.is_ok() {
-            let _ = install::remove_installed_files(dir, false);
-        }
+        let _ = install::finalize_uninstall(dir);
     }
-    if let Ok(exe) = std::env::current_exe() {
-        schedule_self_delete(&exe);
-    }
+    schedule_cleanup(&exe);
     code
 }
 
@@ -203,6 +261,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
         .expect("webview");
 
     let uninstalling = matches!(invocation.mode, Mode::Uninstall { .. });
+    let parent_pid = invocation.parent_pid;
     let language = locale::pick(invocation.options.language.as_deref(), &locale::system_locale());
     let default_dir =
         uninstall_dir.clone().or_else(|| invocation.options.dir.clone()).unwrap_or_else(paths::default_install_dir);
@@ -219,7 +278,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
                     return;
                 }
                 if uninstalling {
-                    schedule_self_delete(&self_exe);
+                    schedule_cleanup(&self_exe);
                 }
                 *control_flow = ControlFlow::Exit;
             }
@@ -273,7 +332,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
                     let remove_settings = value.get("removeSettings").and_then(|v| v.as_bool()).unwrap_or(false);
                     if let Some(dir) = uninstall_dir.clone() {
                         busy = true;
-                        spawn_uninstall(proxy.clone(), dir, remove_settings);
+                        spawn_uninstall(proxy.clone(), dir, remove_settings, parent_pid);
                     }
                 }
                 Some("launch") => {
@@ -286,7 +345,7 @@ fn gui(invocation: Invocation, uninstall_dir: Option<PathBuf>) {
                         return;
                     }
                     if uninstalling {
-                        schedule_self_delete(&self_exe);
+                        schedule_cleanup(&self_exe);
                     }
                     *control_flow = ControlFlow::Exit;
                 }
@@ -313,9 +372,12 @@ fn spawn_install(proxy: EventLoopProxy<AppEvent>, dir: PathBuf, options: Options
     });
 }
 
-fn spawn_uninstall(proxy: EventLoopProxy<AppEvent>, dir: PathBuf, remove_settings: bool) {
+fn spawn_uninstall(proxy: EventLoopProxy<AppEvent>, dir: PathBuf, remove_settings: bool, parent_pid: Option<u32>) {
     std::thread::spawn(move || {
         shell::init_com();
+        if let Some(parent) = parent_pid {
+            process::wait_for_parent(parent, std::time::Duration::from_secs(15));
+        }
         let mut report = |step: Step, percent: u8| {
             let _ = proxy.send_event(AppEvent::Progress(step.key(), percent));
             std::thread::sleep(std::time::Duration::from_millis(STEP_PAUSE_MS));
@@ -346,8 +408,8 @@ fn main() {
             };
             let Some(dir) = dir else { std::process::exit(2) };
             match relaunch_uninstaller_from_temp(&exe, &dir, &invocation) {
-                Ok(child) if invocation.silent => {
-                    std::process::exit(wait_for_uninstall_result(child, &result_file(std::process::id())))
+                Ok((child, run)) if invocation.silent => {
+                    std::process::exit(wait_for_uninstall_result(child, &run.result))
                 }
                 Ok(_) => {}
                 Err(_) => std::process::exit(3),
@@ -380,5 +442,64 @@ mod tests {
         let arguments = relaunch_arguments(Path::new("C:\\Apps\\Pomar"), &invocation);
         assert!(!arguments.iter().any(|a| a.to_string_lossy().starts_with("/lang=")));
         assert!(arguments.iter().any(|a| a == "/S"));
+        assert!(!arguments.iter().any(|a| a == "/result"));
+        assert!(arguments.iter().any(|a| a == "/parent"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pomar-main-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_original_setup_is_never_treated_as_a_disposable_temp_copy() {
+        let root = scratch("original");
+        let setup = root.join("pomar-setup.exe");
+        std::fs::write(&setup, b"setup").unwrap();
+        assert_eq!(temp_copy_dir(&setup), None);
+        let named = root.join(TEMP_COPY_NAME);
+        std::fs::write(&named, b"setup").unwrap();
+        assert_eq!(temp_copy_dir(&named), None);
+        schedule_cleanup(&setup);
+        report_result(&setup, 0);
+        assert!(setup.exists());
+        assert!(!root.join(RESULT_NAME).exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn each_relaunch_gets_its_own_folder_and_result_is_written_only_into_it() {
+        let root = scratch("relaunch");
+        let setup = root.join("pomar-setup.exe");
+        std::fs::write(&setup, b"setup").unwrap();
+        let first = prepare_temp_run(&setup).unwrap();
+        let second = prepare_temp_run(&setup).unwrap();
+        assert_ne!(first.exe.parent(), second.exe.parent());
+        assert_eq!(std::fs::read_to_string(&first.result).unwrap(), "");
+        assert!(temp_copy_dir(&first.exe).is_some());
+        report_result(&first.exe, 7);
+        assert_eq!(std::fs::read_to_string(&first.result).unwrap(), "7");
+        assert_eq!(std::fs::read_to_string(&second.result).unwrap(), "");
+        for run in [first, second] {
+            let _ = std::fs::remove_dir_all(run.exe.parent().unwrap());
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_stale_result_from_a_reused_pid_cannot_be_returned() {
+        let root = scratch("stale");
+        let setup = root.join("pomar-setup.exe");
+        std::fs::write(&setup, b"setup").unwrap();
+        let old = std::env::temp_dir().join(format!("pomar-uninstall-{}.result", std::process::id()));
+        std::fs::write(&old, "0").unwrap();
+        let run = prepare_temp_run(&setup).unwrap();
+        let child = Command::new(paths::system_tool("cmd.exe")).args(["/C", "exit", "0"]).spawn().unwrap();
+        assert_eq!(wait_for_uninstall_result(child, &run.result), 3);
+        let _ = std::fs::remove_file(old);
+        let _ = std::fs::remove_dir_all(run.exe.parent().unwrap());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -37,7 +37,6 @@ pub struct Invocation {
     pub silent: bool,
     pub options: Options,
     pub parent_pid: Option<u32>,
-    pub result_path: Option<PathBuf>,
 }
 
 fn flag(arg: &str) -> String {
@@ -49,7 +48,6 @@ pub fn parse(args: &[String], running_as_uninstaller: bool) -> Invocation {
     let mut silent = false;
     let mut options = Options::default();
     let mut parent_pid = None;
-    let mut result_path = None;
     let mut index = 0;
     while index < args.len() {
         let raw = &args[index];
@@ -71,10 +69,6 @@ pub fn parse(args: &[String], running_as_uninstaller: bool) -> Invocation {
                 parent_pid = args.get(index + 1).and_then(|v| v.parse::<u32>().ok());
                 index += 1;
             }
-            "result" => {
-                result_path = args.get(index + 1).map(PathBuf::from);
-                index += 1;
-            }
             "nostartup" | "noautostart" => options.startup = false,
             "startup" => options.startup = true,
             "desktop" => options.desktop_shortcut = true,
@@ -94,7 +88,7 @@ pub fn parse(args: &[String], running_as_uninstaller: bool) -> Invocation {
         }
         index += 1;
     }
-    Invocation { mode, silent, options, parent_pid, result_path }
+    Invocation { mode, silent, options, parent_pid }
 }
 
 #[cfg(test)]
@@ -138,21 +132,9 @@ mod tests {
 
     #[test]
     fn parent_and_result_arguments_are_parsed() {
-        let invocation = parse(
-            &strings(&[
-                "/uninstall",
-                "/from-temp",
-                "C:\\Apps\\Pomar",
-                "/S",
-                "/parent",
-                "42",
-                "/result",
-                "C:\\t\\r.txt",
-            ]),
-            false,
-        );
+        let invocation =
+            parse(&strings(&["/uninstall", "/from-temp", "C:\\Apps\\Pomar", "/S", "/parent", "42"]), false);
         assert_eq!(invocation.parent_pid, Some(42));
-        assert_eq!(invocation.result_path, Some(PathBuf::from("C:\\t\\r.txt")));
         assert_eq!(invocation.mode, Mode::Uninstall { from_temp: Some(PathBuf::from("C:\\Apps\\Pomar")) });
     }
 
