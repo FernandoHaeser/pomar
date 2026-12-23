@@ -343,10 +343,12 @@ pub trait Desktop {
     fn set_flags(&self, mask: u32, value: u32) -> bool;
     fn icons(&self) -> Option<IconSnapshot>;
     fn position(&self, moves: &[(String, i32, i32)]) -> bool;
+    fn spacing(&self) -> Option<(i32, i32)>;
 }
 
 const POSITION_TOLERANCE: i32 = 2;
-const STABLE_READ_ATTEMPTS: u32 = 6;
+const STABLE_READS_REQUIRED: u32 = 5;
+const STABLE_READ_ATTEMPTS: u32 = 12;
 
 fn sorted_names(icons: &IconSnapshot) -> Vec<&str> {
     let mut names: Vec<&str> = icons.iter().map(|(name, _)| name.as_str()).collect();
@@ -361,15 +363,45 @@ fn stable_reading<T>(
     pause: std::time::Duration,
 ) -> Option<T> {
     let mut previous = read()?;
+    let mut streak = 1;
+    if streak >= STABLE_READS_REQUIRED {
+        return Some(previous);
+    }
     for _ in 0..attempts {
         std::thread::sleep(pause);
         let next = read()?;
-        if same(&previous, &next) {
-            return Some(next);
-        }
+        streak = if same(&previous, &next) { streak + 1 } else { 1 };
         previous = next;
+        if streak >= STABLE_READS_REQUIRED {
+            return Some(previous);
+        }
     }
     None
+}
+
+fn half_cells(desktop: &dyn Desktop) -> (i32, i32) {
+    match desktop.spacing() {
+        Some((x, y)) if x > 0 && y > 0 => (POSITION_TOLERANCE.max(x / 2), POSITION_TOLERANCE.max(y / 2)),
+        _ => (POSITION_TOLERANCE, POSITION_TOLERANCE),
+    }
+}
+
+pub fn positions_hold(desktop: &dyn Desktop, saved: &Layout, targets: &[IconPosition]) -> bool {
+    let Some(now) = desktop.icons() else { return false };
+    let positions: HashMap<&str, (i32, i32)> = now.iter().map(|(n, p)| (n.as_str(), *p)).collect();
+    let (tolerance_x, tolerance_y) =
+        if saved.snap_to_grid { half_cells(desktop) } else { (POSITION_TOLERANCE, POSITION_TOLERANCE) };
+    targets.iter().filter(|t| positions.contains_key(t.name.as_str())).all(|t| {
+        let (px, py) = positions[t.name.as_str()];
+        (px - t.x).abs() <= tolerance_x && (py - t.y).abs() <= tolerance_y
+    })
+}
+
+fn downgraded(outcome: Restored) -> Restored {
+    match outcome {
+        Restored::Applied { expected, mismatched: 0 } => Restored::Applied { expected: expected.max(1), mismatched: 1 },
+        other => other,
+    }
 }
 
 fn stable_capture(pause: std::time::Duration) -> Option<Layout> {
@@ -420,7 +452,7 @@ pub fn restore_on(
     let moves: Vec<(String, i32, i32)> =
         targets.iter().filter(|t| present.contains(t.name.as_str())).map(|t| (t.name.clone(), t.x, t.y)).collect();
     let failed = |count: usize| Restored::Applied { expected: count.max(1), mismatched: count.max(1) };
-    if current.is_empty() && !targets.is_empty() {
+    if (current.is_empty() || moves.is_empty()) && !targets.is_empty() {
         return Restored::Unavailable;
     }
     if saved.auto_arrange {
@@ -442,7 +474,7 @@ pub fn restore_on(
     if flags & snap != 0 && !set_flag_with_retries(desktop, snap, 0) {
         return failed(moves.len());
     }
-    let mismatched_after = |desktop: &dyn Desktop, tolerance: i32| -> usize {
+    let mismatched_after = |desktop: &dyn Desktop, (tolerance_x, tolerance_y): (i32, i32)| -> usize {
         let Some(after) = desktop.icons() else { return moves.len() };
         let positions: HashMap<&str, (i32, i32)> = after.iter().map(|(n, p)| (n.as_str(), *p)).collect();
         moves
@@ -450,7 +482,7 @@ pub fn restore_on(
             .filter(|(name, x, y)| {
                 positions
                     .get(name.as_str())
-                    .is_none_or(|(px, py)| (px - x).abs() > tolerance || (py - y).abs() > tolerance)
+                    .is_none_or(|(px, py)| (px - x).abs() > tolerance_x || (py - y).abs() > tolerance_y)
             })
             .count()
     };
@@ -458,7 +490,7 @@ pub fn restore_on(
     for attempt in 0..attempts {
         if desktop.position(&moves) {
             std::thread::sleep(pause);
-            mismatched = mismatched_after(desktop, POSITION_TOLERANCE);
+            mismatched = mismatched_after(desktop, (POSITION_TOLERANCE, POSITION_TOLERANCE));
         }
         if mismatched == 0 {
             break;
@@ -473,11 +505,7 @@ pub fn restore_on(
         if desktop.position(&moves) {
             std::thread::sleep(pause);
         }
-        let tolerance = if exact_before_snap {
-            POSITION_TOLERANCE.max(saved.spacing_x.max(saved.spacing_y) / 2)
-        } else {
-            POSITION_TOLERANCE
-        };
+        let tolerance = if exact_before_snap { half_cells(desktop) } else { (POSITION_TOLERANCE, POSITION_TOLERANCE) };
         mismatched = mismatched_after(desktop, tolerance);
         if !snapped {
             mismatched = mismatched.max(1);
@@ -518,6 +546,12 @@ impl Desktop for ComDesktop {
             }
         }
         complete.then_some(found)
+    }
+
+    fn spacing(&self) -> Option<(i32, i32)> {
+        let mut point = POINT::default();
+        unsafe { self.view.view.GetSpacing(&mut point).ok()? };
+        Some((point.x, point.y))
     }
 
     fn position(&self, moves: &[(String, i32, i32)]) -> bool {
@@ -561,15 +595,25 @@ pub fn restore_outcome(saved: &Layout) -> Restored {
     set_list_area(list_area_for(work, saved.spacing_x));
     let targets = shifted(saved, work);
     let desktop = ComDesktop { view };
-    let outcome = restore_on(&desktop, saved, &targets, 3, std::time::Duration::from_millis(300));
+    let mut outcome = restore_on(&desktop, saved, &targets, 3, std::time::Duration::from_millis(300));
     let mut after = POINT::default();
     if needs_spacing
         && unsafe { desktop.view.view.GetSpacing(&mut after) }.is_ok()
         && (after.x, after.y) != (saved.spacing_x, saved.spacing_y)
     {
         set_spacing(saved.spacing_x, saved.spacing_y);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if !positions_hold(&desktop, saved, &targets) {
+            outcome = downgraded(outcome);
+        }
     }
     outcome
+}
+
+pub fn recheck_after_area_change(saved: &Layout) -> bool {
+    let Some(view) = open_view() else { return false };
+    let targets = shifted(saved, icon_area());
+    positions_hold(&ComDesktop { view }, saved, &targets)
 }
 
 pub fn restore(saved: &Layout) -> usize {
@@ -644,6 +688,35 @@ fn read_stored() -> Option<Stored> {
 }
 
 static OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub struct Operation {
+    _local: std::sync::MutexGuard<'static, ()>,
+    _shared: crate::taskbar::NamedLock,
+}
+
+const ICON_LOCK_WAIT_MS: u32 = 40_000;
+
+fn operation() -> Option<Operation> {
+    let local = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let shared =
+        crate::taskbar::named_lock(&windows::core::HSTRING::from("Local\\PomarIconRecordLock"), ICON_LOCK_WAIT_MS)?;
+    Some(Operation { _local: local, _shared: shared })
+}
+
+pub fn clear_unless_replaced(path: &std::path::Path, expected: &Stored) -> bool {
+    let Some(_lock) =
+        crate::taskbar::named_lock(&windows::core::HSTRING::from("Local\\PomarIconRecordLock"), ICON_LOCK_WAIT_MS)
+    else {
+        return false;
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Stored>(&text) {
+            Ok(now) if now.owner_pid == expected.owner_pid => std::fs::remove_file(path).is_ok(),
+            _ => false,
+        },
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
 static STORE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn write_stored(stored: &Stored) -> bool {
@@ -700,7 +773,7 @@ pub fn process_alive(pid: u32) -> bool {
 
 pub fn begin() -> bool {
     on_sta_thread(|| {
-        let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(_operation) = operation() else { return false };
         let mut expected_icons = 0usize;
         if let Some(stale) = read_stored()
             && !process_alive(stale.owner_pid)
@@ -739,7 +812,7 @@ pub fn finish() {
 }
 
 pub fn restore_stored(owner: Option<u32>) -> usize {
-    let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(_operation) = operation() else { return 0 };
     let owned = read_stored().is_none_or(|stored| owner.is_none_or(|pid| pid == stored.owner_pid));
     if owned {
         clear_list_shift();
@@ -753,8 +826,11 @@ pub fn restore_stored(owner: Option<u32>) -> usize {
     if read_stored().is_none_or(|now| now.owner_pid != stored.owner_pid) {
         return 0;
     }
-    let outcome = restore_outcome(&stored.layout);
+    let mut outcome = restore_outcome(&stored.layout);
     set_list_area(icon_area());
+    if outcome.confirmed() && !recheck_after_area_change(&stored.layout) {
+        outcome = downgraded(outcome);
+    }
     if read_stored().is_none_or(|now| now.owner_pid != stored.owner_pid) {
         return outcome.moved();
     }
@@ -763,14 +839,19 @@ pub fn restore_stored(owner: Option<u32>) -> usize {
             crate::log::write("desktop icons could not be restored yet; the saved copy was kept");
             write_stored(&kept);
         }
-        None => clear(),
+        None => {
+            clear_unless_replaced(&store_path(), &stored);
+        }
     }
     outcome.moved()
 }
 
 pub fn discard() {
-    if read_stored().is_some_and(|stored| stored.owner_pid == std::process::id()) {
-        clear();
+    let Some(_operation) = operation() else { return };
+    if let Some(stored) = read_stored()
+        && stored.owner_pid == std::process::id()
+    {
+        clear_unless_replaced(&store_path(), &stored);
     }
 }
 
@@ -806,12 +887,18 @@ pub fn should_refresh(stable_ms: u64, since_refresh_ms: u64, current: [i32; 4], 
 }
 
 pub fn merge_positions(stored: &mut Layout, current: Layout) {
-    stored.icons = current.icons;
+    let mut merged = current.icons;
+    for icon in std::mem::take(&mut stored.icons) {
+        if !merged.iter().any(|known| known.name == icon.name) {
+            merged.push(icon);
+        }
+    }
+    stored.icons = merged;
     stored.origin = current.origin;
 }
 
 fn refresh_stored_positions() {
-    let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(_operation) = operation() else { return };
     let Some(mut stored) = read_stored() else { return };
     if stored.owner_pid != std::process::id() {
         return;
@@ -886,7 +973,10 @@ pub fn start_keeper(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 }
                 let outcome = {
-                    let _operation = OPERATION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let Some(_operation) = operation() else {
+                        handled = current;
+                        continue;
+                    };
                     let stored = read_stored().filter(|stored| stored.owner_pid == std::process::id());
                     match stored {
                         Some(stored) if enabled.load(Ordering::Relaxed) && !KEEPER_STOP.load(Ordering::Relaxed) => {
@@ -937,6 +1027,7 @@ mod tests {
         flags_readable: bool,
         snap_shifts_by: i32,
         scripted_listings: RefCell<std::collections::VecDeque<IconSnapshot>>,
+        effective_spacing: Option<(i32, i32)>,
     }
 
     impl FakeDesktop {
@@ -950,6 +1041,7 @@ mod tests {
                 flags_readable: true,
                 snap_shifts_by: 0,
                 scripted_listings: RefCell::new(Default::default()),
+                effective_spacing: Some((77, 82)),
             }
         }
     }
@@ -974,6 +1066,10 @@ mod tests {
                 return Some(next);
             }
             self.icons.borrow().clone()
+        }
+
+        fn spacing(&self) -> Option<(i32, i32)> {
+            self.effective_spacing
         }
 
         fn position(&self, moves: &[(String, i32, i32)]) -> bool {
@@ -1097,7 +1193,7 @@ mod tests {
     fn snap_to_grid_is_restored_even_when_no_icon_needs_to_move() {
         let desktop = FakeDesktop::new(0, Some(vec![("a".into(), (5, 5))]), true);
         let layout = Layout { snap_to_grid: true, ..Default::default() };
-        let outcome = restore_on(&desktop, &layout, &[target("gone", 1, 1)], 2, NO_PAUSE);
+        let outcome = restore_on(&desktop, &layout, &[target("gone", 1, 1), target("a", 5, 5)], 2, NO_PAUSE);
         assert!(outcome.confirmed());
         assert_eq!(*desktop.flags.borrow() & SNAP, SNAP);
     }
@@ -1170,9 +1266,105 @@ mod tests {
     fn final_positions_after_snapping_back_are_verified_not_assumed() {
         let mut desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5))]), true);
         desktop.snap_shifts_by = 10;
+        desktop.effective_spacing = None;
         let layout = Layout { snap_to_grid: true, ..Default::default() };
         let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
         assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 1 });
+    }
+
+    #[test]
+    fn a_correct_landing_followed_by_a_neighbouring_cell_is_not_confirmed() {
+        let mut desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5))]), true);
+        desktop.snap_shifts_by = 39;
+        let layout = Layout { snap_to_grid: true, spacing_x: 77, spacing_y: 82, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 1386, 100)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 1 });
+    }
+
+    #[test]
+    fn the_effective_grid_decides_the_cell_not_the_saved_spacing() {
+        let mut desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5))]), true);
+        desktop.snap_shifts_by = 39;
+        desktop.effective_spacing = Some((77, 82));
+        let layout = Layout { snap_to_grid: true, spacing_x: 200, spacing_y: 200, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 1386, 100)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 1 });
+        desktop.snap_shifts_by = 30;
+        let outcome = restore_on(&desktop, &layout, &[target("a", 1386, 100)], 2, NO_PAUSE);
+        assert!(outcome.confirmed());
+    }
+
+    #[test]
+    fn positions_that_drift_after_the_verification_are_caught_by_the_final_recheck() {
+        let desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (1425, 100))]), true);
+        let layout = Layout { snap_to_grid: true, spacing_x: 77, spacing_y: 82, ..Default::default() };
+        assert!(!positions_hold(&desktop, &layout, &[target("a", 1386, 100)]));
+        assert!(positions_hold(&desktop, &layout, &[target("a", 1420, 100)]));
+        assert_eq!(
+            downgraded(Restored::Applied { expected: 1, mismatched: 0 }),
+            Restored::Applied { expected: 1, mismatched: 1 }
+        );
+    }
+
+    #[test]
+    fn a_pause_in_the_enumeration_does_not_turn_missing_names_into_removed_ones() {
+        let desktop = FakeDesktop::new(0, Some(named(&["a", "b", "c"])), true);
+        desktop.scripted_listings.borrow_mut().extend([
+            named(&["c"]),
+            named(&["c"]),
+            named(&["c"]),
+            named(&["a", "b", "c"]),
+        ]);
+        let targets = [target("a", 100, 100), target("b", 200, 200), target("c", 300, 300)];
+        let outcome = restore_on(&desktop, &Layout::default(), &targets, 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 3, mismatched: 0 });
+    }
+
+    #[test]
+    fn a_listing_with_none_of_the_saved_names_keeps_the_copy() {
+        let desktop = FakeDesktop::new(0, Some(named(&["other"])), true);
+        let outcome = restore_on(&desktop, &Layout::default(), &[target("a", 1, 1)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Unavailable);
+    }
+
+    #[test]
+    fn the_refresh_never_forgets_saved_names_that_are_missing_from_a_capture() {
+        let mut stored = Layout { icons: vec![target("a", 1, 1), target("b", 2, 2)], ..Default::default() };
+        let current =
+            Layout { icons: vec![target("b", 20, 20), target("c", 3, 3)], origin: [4, 5], ..Default::default() };
+        merge_positions(&mut stored, current);
+        let by_name: std::collections::HashMap<&str, (i32, i32)> =
+            stored.icons.iter().map(|i| (i.name.as_str(), (i.x, i.y))).collect();
+        assert_eq!(by_name["a"], (1, 1));
+        assert_eq!(by_name["b"], (20, 20));
+        assert_eq!(by_name["c"], (3, 3));
+        assert_eq!(stored.origin, [4, 5]);
+    }
+
+    #[test]
+    fn clearing_the_copy_cannot_interleave_with_a_newer_owners_write() {
+        let dir = std::env::temp_dir().join(format!("pomar-icon-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("desktop-icons.json");
+        let old = Stored { owner_pid: 10, ..sample_stored() };
+        let new = Stored { owner_pid: 20, ..sample_stored() };
+        std::fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+        let lock =
+            crate::taskbar::named_lock(&windows::core::HSTRING::from("Local\\PomarIconRecordLock"), 5000).unwrap();
+        let racing = {
+            let path = path.clone();
+            let old = old.clone();
+            std::thread::spawn(move || clear_unless_replaced(&path, &old))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::write(&path, serde_json::to_string(&new).unwrap()).unwrap();
+        drop(lock);
+        assert!(!racing.join().unwrap());
+        assert!(path.exists());
+        assert!(clear_unless_replaced(&path, &new));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
