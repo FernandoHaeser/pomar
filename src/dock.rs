@@ -14,6 +14,7 @@ pub const DOCK_GLASS_PAD: f64 = 28.0;
 pub const DOCK_RADIUS_RATIO: f64 = 0.36;
 pub const DOCK_END_MARGIN: f64 = 12.0;
 pub const LABEL_GLASS_PAD: f64 = 14.0;
+pub const VERTICAL_LABEL_ROOM: u32 = 130;
 pub const LABEL_RADIUS: f64 = 11.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,7 +68,7 @@ pub struct Dock {
     pub hold: Arc<AtomicBool>,
     pub visible: bool,
     edge: Edge,
-    extent: (i32, i32),
+    extent: (i32, i32, i32),
 }
 
 impl Dock {
@@ -85,7 +86,7 @@ impl Dock {
             hold: Arc::new(AtomicBool::new(false)),
             visible: true,
             edge: Edge::Bottom,
-            extent: (0, 0),
+            extent: (0, 0, 0),
         }
     }
 
@@ -129,12 +130,13 @@ impl Dock {
             }
         };
 
+        let vertical_edge = matches!(edge, Edge::Left | Edge::Right);
         let layout = DockLayout {
             edge,
             edge_position,
             length,
             thickness,
-            headroom: px(settings.headroom() as f64),
+            headroom: px((settings.headroom() + if vertical_edge { VERTICAL_LABEL_ROOM } else { 0 }) as f64),
             side: px(settings.side_margin() as f64),
             pad: px(DOCK_GLASS_PAD),
         };
@@ -168,27 +170,28 @@ impl Dock {
             self.offset.store(0, Ordering::Relaxed);
             self.shelf.set_opacity(255);
         }
-        self.extent = (0, 0);
+        self.extent = (0, 0, 0);
         self.shelf.clear_target();
         placement::apply(self.face, self.shelf.hwnd, &computed, edge, self.offset.load(Ordering::Relaxed));
         self.shelf.nudge();
     }
 
-    pub fn set_extent(&mut self, before_css: f64, after_css: f64, scale: f64) {
+    pub fn set_extent(&mut self, before_css: f64, after_css: f64, rise_css: f64, scale: f64) {
         let before = (before_css * scale).round() as i32;
         let after = (after_css * scale).round() as i32;
-        if before == self.extent.0 && after == self.extent.1 {
+        let rise = (rise_css * scale).round() as i32;
+        if (before, after, rise) == self.extent {
             return;
         }
-        self.extent = (before, after);
+        self.extent = (before, after, rise);
         let geometry = *self.geometry.lock().unwrap();
         let offset = self.offset.load(Ordering::Relaxed);
-        if before <= 0 && after <= 0 {
+        if before <= 0 && after <= 0 && rise <= 0 {
             self.shelf.clear_target();
             placement::apply(self.face, self.shelf.hwnd, &geometry, self.edge, offset);
             self.shelf.nudge();
         } else {
-            self.shelf.set_target(placement::grown_glass_rect(&geometry, self.edge, before, after, offset));
+            self.shelf.set_target(placement::grown_glass_rect(&geometry, self.edge, before, after, rise, offset));
         }
     }
 

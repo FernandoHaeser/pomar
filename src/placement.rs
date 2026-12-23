@@ -128,7 +128,7 @@ pub fn compute_top(monitor: &MonitorAreas, top_edge: i32, height: i32, pad: i32)
     Geometry { shelf: rect, face: rect, monitor: monitor.full, pad }
 }
 
-pub fn grown_glass_rect(geometry: &Geometry, edge: Edge, before: i32, after: i32, offset: i32) -> RECT {
+pub fn grown_glass_rect(geometry: &Geometry, edge: Edge, before: i32, after: i32, rise: i32, offset: i32) -> RECT {
     let pad = geometry.pad;
     let mut rect = RECT {
         left: geometry.shelf.left - pad,
@@ -138,16 +138,26 @@ pub fn grown_glass_rect(geometry: &Geometry, edge: Edge, before: i32, after: i32
     };
     let before = before.max(0);
     let after = after.max(0);
-    if matches!(edge, Edge::Left | Edge::Right) {
-        rect.top -= before;
-        rect.bottom += after;
-        rect.left += offset;
-        rect.right += offset;
-    } else {
-        rect.left -= before;
-        rect.right += after;
-        rect.top += offset;
-        rect.bottom += offset;
+    let rise = rise.max(0);
+    match edge {
+        Edge::Left | Edge::Right => {
+            rect.top -= before;
+            rect.bottom += after;
+            if edge == Edge::Left {
+                rect.right += rise;
+            } else {
+                rect.left -= rise;
+            }
+            rect.left += offset;
+            rect.right += offset;
+        }
+        _ => {
+            rect.left -= before;
+            rect.right += after;
+            rect.top -= rise;
+            rect.top += offset;
+            rect.bottom += offset;
+        }
     }
     rect
 }
@@ -218,25 +228,41 @@ mod tests {
     #[test]
     fn grown_glass_rect_extends_only_along_the_main_axis() {
         let geo = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
-        let natural = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 0);
+        let natural = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 0, 0);
         assert_eq!((natural.left, natural.right), (geo.shelf.left - 24, geo.shelf.right + 24));
-        let grown = grown_glass_rect(&geo, Edge::Bottom, 12, 18, 0);
+        let grown = grown_glass_rect(&geo, Edge::Bottom, 12, 18, 0, 0);
         assert_eq!(grown.left, natural.left - 12);
         assert_eq!(grown.right, natural.right + 18);
         assert_eq!((grown.top, grown.bottom), (natural.top, natural.bottom));
         let side = compute_dock(&monitor(), &layout(Edge::Left, 12));
-        let grown_side = grown_glass_rect(&side, Edge::Left, 5, 7, 0);
-        let natural_side = grown_glass_rect(&side, Edge::Left, 0, 0, 0);
+        let grown_side = grown_glass_rect(&side, Edge::Left, 5, 7, 0, 0);
+        let natural_side = grown_glass_rect(&side, Edge::Left, 0, 0, 0, 0);
         assert_eq!(grown_side.top, natural_side.top - 5);
         assert_eq!(grown_side.bottom, natural_side.bottom + 7);
         assert_eq!((grown_side.left, grown_side.right), (natural_side.left, natural_side.right));
     }
 
     #[test]
+    fn glass_rises_toward_the_inside_of_the_screen_on_every_edge() {
+        let bottom = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
+        let natural = grown_glass_rect(&bottom, Edge::Bottom, 0, 0, 0, 0);
+        let risen = grown_glass_rect(&bottom, Edge::Bottom, 0, 0, 20, 0);
+        assert_eq!((risen.top, risen.bottom), (natural.top - 20, natural.bottom));
+        let left = compute_dock(&monitor(), &layout(Edge::Left, 12));
+        let natural = grown_glass_rect(&left, Edge::Left, 0, 0, 0, 0);
+        let risen = grown_glass_rect(&left, Edge::Left, 0, 0, 20, 0);
+        assert_eq!((risen.left, risen.right), (natural.left, natural.right + 20));
+        let right = compute_dock(&monitor(), &layout(Edge::Right, 12));
+        let natural = grown_glass_rect(&right, Edge::Right, 0, 0, 0, 0);
+        let risen = grown_glass_rect(&right, Edge::Right, 0, 0, 20, 0);
+        assert_eq!((risen.left, risen.right), (natural.left - 20, natural.right));
+    }
+
+    #[test]
     fn grown_glass_rect_follows_the_autohide_offset() {
         let geo = compute(&monitor(), 1070, 600, 72, 60, 10, 24);
-        let shifted = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 40);
-        let natural = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 0);
+        let shifted = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 0, 40);
+        let natural = grown_glass_rect(&geo, Edge::Bottom, 0, 0, 0, 0);
         assert_eq!(shifted.top, natural.top + 40);
     }
 

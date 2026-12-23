@@ -72,3 +72,32 @@ test("fitIconSize on a narrow monitor still fits every item when the minimum all
     assert.ok(fit.icon === 16 || 40 + count * (fit.icon + fit.gap) <= 900, "count " + count);
   }
 });
+
+test("crossReach measures how far a magnified icon passes the inner edge of the shelf on each edge", () => {
+  assert.equal(geometry.crossReach({ top: 100, left: 0, right: 80 }, { top: 87, left: 0, right: 56 }, "bottom"), 13);
+  assert.equal(geometry.crossReach({ top: 100, left: 0, right: 80 }, { top: 110, left: 0, right: 56 }, "bottom"), 0);
+  assert.equal(geometry.crossReach({ top: 0, left: 0, right: 80 }, { top: 0, left: 0, right: 95 }, "left"), 15);
+  assert.equal(geometry.crossReach({ top: 0, left: 20, right: 100 }, { top: 0, left: 5, right: 56 }, "right"), 15);
+});
+
+test("reorderTarget rounds the drag offset to whole slots and stays inside the pinned range", () => {
+  assert.equal(geometry.reorderTarget(2, 0, 72, 6), 2);
+  assert.equal(geometry.reorderTarget(2, 40, 72, 6), 3);
+  assert.equal(geometry.reorderTarget(2, -150, 72, 6), 0);
+  assert.equal(geometry.reorderTarget(2, 9999, 72, 6), 5);
+  assert.equal(geometry.reorderTarget(2, 100, 0, 6), 2);
+});
+
+test("reorderShift opens a gap for the dragged item and leaves other slots alone", () => {
+  assert.equal(geometry.reorderShift(3, 1, 4, 72), -72);
+  assert.equal(geometry.reorderShift(1, 1, 4, 72), 0);
+  assert.equal(geometry.reorderShift(5, 1, 4, 72), 0);
+  assert.equal(geometry.reorderShift(2, 4, 1, 72), 72);
+  assert.equal(geometry.reorderShift(4, 4, 1, 72), 0);
+  assert.equal(geometry.reorderShift(0, 4, 1, 72), 0);
+});
+
+test("movedOrder moves one id without touching the others", () => {
+  assert.deepEqual(geometry.movedOrder(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
+  assert.deepEqual(geometry.movedOrder(["a", "b", "c", "d"], 3, 1), ["a", "d", "b", "c"]);
+});

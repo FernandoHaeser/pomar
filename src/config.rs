@@ -206,6 +206,7 @@ pub struct Config {
     pub apps: Vec<AppEntry>,
     pub show_running_unpinned: bool,
     pub show_pomar_item: bool,
+    pub pinned_order: Vec<String>,
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
 }
@@ -236,6 +237,7 @@ impl Default for Config {
             ],
             show_running_unpinned: true,
             show_pomar_item: true,
+            pinned_order: Vec::new(),
             schema_version: SCHEMA_VERSION,
         }
     }
@@ -308,6 +310,7 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
     object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
     object.insert("show_pomar_item".into(), config.show_pomar_item.into());
+    object.insert("pinned_order".into(), serde_json::to_value(&config.pinned_order).expect("order serializes"));
     object.insert("schema_version".into(), config.schema_version.into());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;

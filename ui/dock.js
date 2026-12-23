@@ -40,10 +40,16 @@
     frame: 0,
     reportedLength: 0,
     reportedIcon: 0,
-    extent: { before: 0, after: 0 },
+    extent: { before: 0, after: 0, rise: 0 },
     fit: { icon: 56, gap: 16 },
     velocity: [],
     lastTime: 0,
+    labelHeld: false,
+    reorder: null,
+    pendingOrder: null,
+    pendingUntil: 0,
+    suppressClick: false,
+    deferred: null,
   };
 
   function send(message) {
@@ -123,7 +129,14 @@
       slot.appendChild(button);
       slot.appendChild(dot);
       row.appendChild(slot);
-      button.addEventListener("click", () => onActivate(index, image));
+      button.addEventListener("click", () => {
+        if (state.suppressClick) {
+          state.suppressClick = false;
+          return;
+        }
+        onActivate(index, image);
+      });
+      if (item.pinned) button.addEventListener("pointerdown", (event) => startReorder(event, index));
       button.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -135,6 +148,119 @@
     });
     if (!separatorAdded) row.appendChild(makeGrip());
     reportLayout();
+  }
+
+  const REORDER_THRESHOLD = 6;
+  const SETTLE_MS = 200;
+
+  function pinnedCount() {
+    return state.items.filter((item) => item.pinned).length;
+  }
+
+  function slotPitch() {
+    if (state.slots.length > 1) {
+      const a = state.slots[0].element.getBoundingClientRect();
+      const b = state.slots[1].element.getBoundingClientRect();
+      const pitch = state.vertical ? b.top - a.top : b.left - a.left;
+      if (pitch > 0) return pitch;
+    }
+    return state.fit.icon + state.fit.gap;
+  }
+
+  function axisValue(event) {
+    return state.vertical ? event.clientY : event.clientX;
+  }
+
+  function placeSlot(slot, shift, animate) {
+    slot.element.style.transition = animate ? "transform " + SETTLE_MS + "ms cubic-bezier(0.2, 0.8, 0.3, 1)" : "none";
+    slot.element.style.transform = shift
+      ? state.vertical
+        ? "translateY(" + shift.toFixed(2) + "px)"
+        : "translateX(" + shift.toFixed(2) + "px)"
+      : "";
+  }
+
+  function startReorder(event, index) {
+    if (event.button !== 0 || state.resizing || state.reorder) return;
+    const origin = axisValue(event);
+    const pitch = slotPitch();
+    const count = pinnedCount();
+    const drag = { index, origin, pitch, count, active: false, to: index, pointerId: event.pointerId };
+    const holder = event.currentTarget;
+    const move = (e) => {
+      const offset = axisValue(e) - origin;
+      if (!drag.active) {
+        if (Math.abs(offset) < REORDER_THRESHOLD) return;
+        drag.active = true;
+        state.reorder = drag;
+        state.active = false;
+        label.classList.remove("visible");
+        holder.setPointerCapture(drag.pointerId);
+        state.slots[index].element.style.zIndex = "5";
+        schedule();
+      }
+      const lower = -index * pitch;
+      const upper = (count - 1 - index) * pitch;
+      const clamped = Math.max(lower - pitch / 2, Math.min(upper + pitch / 2, offset));
+      drag.to = DockGeometry.reorderTarget(index, clamped, pitch, count);
+      state.slots.forEach((slot, i) => {
+        if (i === index) placeSlot(slot, clamped, false);
+        else placeSlot(slot, DockGeometry.reorderShift(i, index, drag.to, pitch), true);
+      });
+    };
+    const finish = () => {
+      holder.removeEventListener("pointermove", move);
+      holder.removeEventListener("pointerup", finish);
+      holder.removeEventListener("pointercancel", finish);
+      if (!drag.active) return;
+      state.suppressClick = true;
+      setTimeout(() => {
+        state.suppressClick = false;
+      }, 0);
+      placeSlot(state.slots[index], (drag.to - index) * pitch, true);
+      const ids = state.items.filter((item) => item.pinned).map((item) => item.id);
+      const order = DockGeometry.movedOrder(ids, index, drag.to);
+      setTimeout(() => {
+        state.reorder = null;
+        if (drag.to !== index) {
+          state.pendingOrder = order;
+          state.pendingUntil = Date.now() + 2500;
+          send({ type: "reorder", order });
+          render(applyPendingOrder(state.deferred ? state.deferred.items : state.items));
+        } else {
+          state.slots.forEach((slot) => {
+            slot.element.style.zIndex = "";
+            placeSlot(slot, 0, false);
+          });
+          if (state.deferred) render(applyPendingOrder(state.deferred.items));
+        }
+        state.deferred = null;
+        schedule();
+      }, SETTLE_MS);
+    };
+    holder.addEventListener("pointermove", move);
+    holder.addEventListener("pointerup", finish);
+    holder.addEventListener("pointercancel", finish);
+  }
+
+  function applyPendingOrder(items) {
+    if (!state.pendingOrder) return items;
+    if (Date.now() > state.pendingUntil) {
+      state.pendingOrder = null;
+      return items;
+    }
+    const pinned = items.filter((item) => item.pinned);
+    const current = pinned.map((item) => item.id);
+    if (current.join("\n") === state.pendingOrder.join("\n")) {
+      state.pendingOrder = null;
+      return items;
+    }
+    const rank = (item) => {
+      const at = state.pendingOrder.indexOf(item.id);
+      return at < 0 ? Number.MAX_SAFE_INTEGER : at;
+    };
+    const sorted = pinned.slice().sort((a, b) => rank(a) - rank(b));
+    return sorted.concat(items.filter((item) => !item.pinned));
   }
 
   function makeGrip() {
@@ -289,14 +415,25 @@
     };
     const last = state.slots.length - 1;
     const growth = DockGeometry.glassGrowth(rowStart, rowEnd, edgeOf(0, -1), edgeOf(last, 1), EXTENT_MARGIN);
-    if (growth.before !== state.extent.before || growth.after !== state.extent.after) {
-      state.extent = growth;
-      send({ type: "extent", before: growth.before, after: growth.after });
+    const peak = Math.max(...state.current);
+    let rise = 0;
+    if (peak > 1.001) {
+      const shelfBox = shelf.getBoundingClientRect();
+      const reach = state.slots.reduce((best, slot) => {
+        const rect = slot.button.getBoundingClientRect();
+        const value = DockGeometry.crossReach(shelfBox, rect, state.settings.position);
+        return Math.max(best, value);
+      }, 0);
+      rise = Math.round(reach * 2) / 2 + (reach > 0 ? EXTENT_MARGIN / 2 : 0);
+    }
+    if (growth.before !== state.extent.before || growth.after !== state.extent.after || rise !== state.extent.rise) {
+      state.extent = { ...growth, rise };
+      send({ type: "extent", before: growth.before, after: growth.after, rise });
     }
   }
 
   function updateLabel(index, iconSize) {
-    if (index < 0) {
+    if (index < 0 || state.labelHeld) {
       label.classList.remove("visible");
       return;
     }
@@ -363,7 +500,7 @@
   }
 
   function track(x, y) {
-    if (state.resizing) return;
+    if (state.resizing || state.reorder) return;
     state.pointerX = x;
     state.pointerY = y;
     state.pointerAxis = state.vertical ? y : x;
@@ -387,13 +524,21 @@
     setMode(mode) {
       root.dataset.mode = mode;
     },
+    holdLabel(held) {
+      state.labelHeld = !!held;
+      if (held) label.classList.remove("visible");
+    },
     settings(next) {
-      state.extent = { before: -1, after: -1 };
+      state.extent = { before: -1, after: -1, rise: -1 };
       applySettings(next);
     },
     update(payload) {
-      state.extent = { before: -1, after: -1 };
-      render(payload.items);
+      if (state.reorder) {
+        state.deferred = payload;
+        return;
+      }
+      state.extent = { before: -1, after: -1, rise: -1 };
+      render(applyPendingOrder(payload.items));
       reportLayout();
     },
     pointer(x, y) {

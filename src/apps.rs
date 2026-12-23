@@ -67,7 +67,32 @@ pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
             PinnedApp { name: "Pomar".into(), exe_key: POMAR_ITEM.into(), launch_path: POMAR_ITEM.into(), args: None },
         );
     }
+    apply_order(&mut pinned, &config.pinned_order);
     pinned
+}
+
+pub fn apply_order(pinned: &mut Vec<PinnedApp>, order: &[String]) {
+    if order.is_empty() {
+        return;
+    }
+    let rank = |app: &PinnedApp| order.iter().position(|key| *key == app.exe_key).unwrap_or(usize::MAX);
+    pinned.sort_by_key(rank);
+}
+
+pub const MAX_ORDER_ENTRIES: usize = 256;
+
+pub fn sanitize_order(raw: Vec<String>) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for key in raw {
+        if key.is_empty() || key.len() > 1024 || seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        if seen.len() >= MAX_ORDER_ENTRIES {
+            break;
+        }
+    }
+    seen
 }
 
 fn push_unique(list: &mut Vec<PinnedApp>, app: PinnedApp) {
@@ -131,6 +156,44 @@ pub fn link_target(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    fn app(key: &str) -> PinnedApp {
+        PinnedApp { name: key.into(), launch_path: key.into(), args: None, exe_key: key.into() }
+    }
+
+    fn keys(list: &[PinnedApp]) -> Vec<&str> {
+        list.iter().map(|a| a.exe_key.as_str()).collect()
+    }
+
+    #[test]
+    fn saved_order_rearranges_pinned_apps_and_keeps_new_ones_last() {
+        let mut pinned = vec![app("a"), app("b"), app("c"), app("d")];
+        apply_order(&mut pinned, &["c".to_string(), "a".to_string(), "b".to_string()]);
+        assert_eq!(keys(&pinned), ["c", "a", "b", "d"]);
+    }
+
+    #[test]
+    fn empty_order_leaves_the_default_arrangement() {
+        let mut pinned = vec![app("a"), app("b")];
+        apply_order(&mut pinned, &[]);
+        assert_eq!(keys(&pinned), ["a", "b"]);
+    }
+
+    #[test]
+    fn order_ignores_entries_for_apps_that_no_longer_exist() {
+        let mut pinned = vec![app("a"), app("b")];
+        apply_order(&mut pinned, &["gone".to_string(), "b".to_string(), "a".to_string()]);
+        assert_eq!(keys(&pinned), ["b", "a"]);
+    }
+
+    #[test]
+    fn sanitize_order_drops_empty_duplicate_and_oversized_entries() {
+        let long = "x".repeat(2000);
+        let cleaned = sanitize_order(vec!["a".into(), "".into(), "a".into(), long, "b".into()]);
+        assert_eq!(cleaned, ["a", "b"]);
+        let many: Vec<String> = (0..1000).map(|i| i.to_string()).collect();
+        assert_eq!(sanitize_order(many).len(), MAX_ORDER_ENTRIES);
+    }
+
     use super::*;
 
     #[test]

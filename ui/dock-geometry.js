@@ -30,6 +30,32 @@
     return { before: Math.round(before * 2) / 2, after: Math.round(after * 2) / 2 };
   }
 
+  function crossReach(shelfBox, iconBox, position) {
+    if (position === "left") return Math.max(0, iconBox.right - shelfBox.right);
+    if (position === "right") return Math.max(0, shelfBox.left - iconBox.left);
+    return Math.max(0, shelfBox.top - iconBox.top);
+  }
+
+  function reorderTarget(from, offset, pitch, pinnedCount) {
+    if (pinnedCount <= 0 || pitch <= 0) return from;
+    const moved = Math.round(offset / pitch);
+    return Math.max(0, Math.min(pinnedCount - 1, from + moved));
+  }
+
+  function reorderShift(index, from, to, pitch) {
+    if (index === from) return 0;
+    if (to > from && index > from && index <= to) return -pitch;
+    if (to < from && index >= to && index < from) return pitch;
+    return 0;
+  }
+
+  function movedOrder(ids, from, to) {
+    const next = ids.slice();
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    return next;
+  }
+
   function iconTransform(shift, scale, vertical) {
     if (scale === 1 && Math.abs(shift) < 0.05) return "";
     const move = vertical ? "translateY(" + shift.toFixed(2) + "px)" : "translateX(" + shift.toFixed(2) + "px)";
@@ -49,5 +75,5 @@
     return slotCenter + shift;
   }
 
-  return { layoutShifts, fitIconSize, glassGrowth, iconTransform, dotTranslate, dotCenter, iconCenter };
+  return { layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter };
 });

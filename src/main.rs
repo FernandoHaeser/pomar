@@ -153,6 +153,13 @@ impl App {
         let _ = self.dock_webview.evaluate_script(script);
     }
 
+    fn hold_dock_label(&mut self, held: bool) {
+        if held {
+            self.dock.hide_label();
+        }
+        self.eval_dock(&format!("window.pomar && window.pomar.holdLabel({held})"));
+    }
+
     fn push_dock_settings(&self) {
         let monitor = placement::primary_monitor();
         let edge = dock::edge_for(&self.config.dock);
@@ -468,9 +475,30 @@ impl App {
             Some("extent") => {
                 let before = value.get("before").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let after = value.get("after").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                if before.is_finite() && after.is_finite() {
+                let rise = value.get("rise").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if before.is_finite() && after.is_finite() && rise.is_finite() {
                     let scale = self.scale();
-                    self.dock.set_extent(before.clamp(0.0, 200.0), after.clamp(0.0, 200.0), scale);
+                    self.dock.set_extent(
+                        before.clamp(0.0, 200.0),
+                        after.clamp(0.0, 200.0),
+                        rise.clamp(0.0, 200.0),
+                        scale,
+                    );
+                }
+            }
+            Some("reorder") => {
+                let order: Vec<String> = value
+                    .get("order")
+                    .and_then(|v| v.as_array())
+                    .map(|list| list.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let order = apps::sanitize_order(order);
+                if !order.is_empty() && order != self.config.pinned_order {
+                    self.config.pinned_order = order;
+                    if let Err(e) = config::save_sections(&self.config_path, &self.config) {
+                        log::write(&format!("could not save dock order: {e}"));
+                    }
+                    self.shared.reload.store(true, Ordering::Relaxed);
                 }
             }
             Some("label") => {
@@ -536,6 +564,7 @@ impl App {
         if self.menu.is_none() {
             self.menu = MenuWindow::create(target, &mut self.web_context, self.proxy.clone(), &self.config.glass);
         }
+        self.hold_dock_label(true);
         let scale = self.scale();
         let glass = self.config.glass.clone();
         if let Some(window) = self.menu.as_mut() {
@@ -572,10 +601,12 @@ impl App {
                 if let Some(window) = self.menu.as_mut() {
                     window.close();
                 }
+                self.hold_dock_label(false);
             }
             Some("pick") => {
                 let id = value.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let kind = self.menu.as_mut().and_then(|window| window.close());
+                self.hold_dock_label(false);
                 if let (Some(choice), Some(kind)) = (menu::choice_for_id(&id), kind) {
                     self.run_menu_choice(choice, kind, target, control_flow);
                 }
