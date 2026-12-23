@@ -6,7 +6,7 @@ public static class NvKeys {
   public static void Chord(byte mod, byte key) { keybd_event(mod, 0, 0, UIntPtr.Zero); Thread.Sleep(40); keybd_event(key, 0, 0, UIntPtr.Zero); Thread.Sleep(60); keybd_event(key, 0, 2, UIntPtr.Zero); Thread.Sleep(40); keybd_event(mod, 0, 2, UIntPtr.Zero); }
 }
 "@
-$root = "C:\Users\ferna\Videos\NVIDIA"
+$root = Join-Path ([Environment]::GetFolderPath("MyVideos")) "NVIDIA"
 $before = @(Get-ChildItem $root -Recurse -Include *.mp4 -EA 0 | % FullName)
 [NvKeys]::Chord(0x12, 0x78)
 Start-Sleep -Seconds $Seconds
