@@ -309,32 +309,96 @@ fn read_limited(path: &Path) -> Result<Option<String>, String> {
     Ok(Some(text))
 }
 
-fn read_root(path: &Path) -> Result<serde_json::Value, String> {
-    let Some(text) = read_limited(path)? else { return Ok(serde_json::json!({})) };
+fn validate_root(path: &Path, value: serde_json::Value) -> Result<serde_json::Value, String> {
+    if !value.is_object() {
+        return Err(format!("{} is not a JSON object", path.display()));
+    }
+    serde_json::from_value::<Config>(value.clone()).map_err(|e| format!("invalid {}: {e}", path.display()))?;
+    Ok(value)
+}
+
+fn read_root_text(path: &Path) -> Result<(serde_json::Value, Option<String>), String> {
+    let Some(text) = read_limited(path)? else { return Ok((serde_json::json!({}), None)) };
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
-    if value.is_object() { Ok(value) } else { Err(format!("{} is not a JSON object", path.display())) }
+    Ok((validate_root(path, value)?, Some(text)))
+}
+
+fn read_root(path: &Path) -> Result<serde_json::Value, String> {
+    read_root_text(path).map(|(value, _)| value)
 }
 
 fn invalid(message: String) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, message)
 }
 
-fn write_root(path: &Path, root: &serde_json::Value) -> std::io::Result<()> {
+static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static TEMPORARY_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn exclusive_temporary(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    for _ in 0..16 {
+        let sequence = TEMPORARY_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temporary = path.with_extension(format!("json.{}.{sequence}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("could not reserve a temporary file"))
+}
+
+fn write_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let (temporary, mut file) = exclusive_temporary(path)?;
+    let result = std::io::Write::write_all(&mut file, bytes).and_then(|_| file.sync_all());
+    drop(file);
+    match result {
+        Ok(()) => Ok(temporary),
+        Err(e) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(e)
+        }
+    }
+}
+
+fn write_root(path: &Path, root: &serde_json::Value, original: Option<&str>) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    validate_root(path, root.clone()).map_err(invalid)?;
     let text = serde_json::to_string_pretty(root).map_err(std::io::Error::other)?;
-    let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    let mut file = std::fs::File::create(&temporary)?;
-    std::io::Write::write_all(&mut file, text.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    if path.exists() {
-        let _ = std::fs::copy(path, path.with_extension("json.bak"));
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(invalid(format!("{} would exceed {} bytes", path.display(), MAX_CONFIG_BYTES)));
     }
-    std::fs::rename(&temporary, path).inspect_err(|_| {
+    let temporary = write_new_file(path, text.as_bytes())?;
+    let finish = || -> std::io::Result<()> {
+        let current = read_limited(path).map_err(invalid)?;
+        if current.as_deref() != original {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "the file changed while it was being updated",
+            ));
+        }
+        if let Some(previous) = current.as_deref() {
+            let backup_temporary = write_new_file(path, previous.as_bytes())?;
+            std::fs::rename(&backup_temporary, path.with_extension("json.bak")).inspect_err(|_| {
+                let _ = std::fs::remove_file(&backup_temporary);
+            })?;
+        }
+        std::fs::rename(&temporary, path)
+    };
+    finish().inspect_err(|_| {
         let _ = std::fs::remove_file(&temporary);
     })
+}
+
+fn update_root(
+    path: &Path,
+    change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> std::io::Result<()> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut root, original) = read_root_text(path).map_err(invalid)?;
+    change(root.as_object_mut().expect("validated object"));
+    write_root(path, &root, original.as_deref())
 }
 
 pub fn ensure_default(path: &Path) -> std::io::Result<()> {
@@ -342,7 +406,8 @@ pub fn ensure_default(path: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let json = serde_json::to_value(Config::default()).expect("default config serializes");
-    write_root(path, &json)
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    write_root(path, &json, None)
 }
 
 pub fn load_or_recover(path: &Path) -> (Config, Option<String>) {
@@ -351,7 +416,11 @@ pub fn load_or_recover(path: &Path) -> (Config, Option<String>) {
         Err(problem) => {
             let backup = path.with_extension("json.bak");
             if let Ok(config) = load_without_migration(&backup) {
-                return (config, Some(format!("{problem}; using the last valid copy")));
+                let config = Config { hide_windows_taskbar: false, ..config };
+                return (
+                    config,
+                    Some(format!("{problem}; using the last valid copy without hiding the Windows taskbar")),
+                );
             }
             let config = Config { hide_windows_taskbar: false, ..Config::default() };
             (config, Some(format!("{problem}; using defaults without hiding the Windows taskbar")))
@@ -360,28 +429,25 @@ pub fn load_or_recover(path: &Path) -> (Config, Option<String>) {
 }
 
 pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
-    let mut root = read_root(path).map_err(invalid)?;
-    let object = root.as_object_mut().expect("object");
-    object.insert("dock".into(), serde_json::to_value(&config.dock).expect("dock serializes"));
-    object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
-    object.insert("bar".into(), serde_json::to_value(&config.bar).expect("bar serializes"));
-    object.insert("launcher".into(), serde_json::to_value(&config.launcher).expect("launcher serializes"));
-    object.insert("desktop".into(), serde_json::to_value(&config.desktop).expect("desktop serializes"));
-    object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
-    object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
-    object.insert("show_pomar_item".into(), config.show_pomar_item.into());
-    object.insert("pinned_order".into(), serde_json::to_value(&config.pinned_order).expect("order serializes"));
-    object.insert("language".into(), config.language.clone().into());
-    object.insert("schema_version".into(), config.schema_version.into());
-    write_root(path, &root)
+    update_root(path, |object| {
+        object.insert("dock".into(), serde_json::to_value(&config.dock).expect("dock serializes"));
+        object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
+        object.insert("bar".into(), serde_json::to_value(&config.bar).expect("bar serializes"));
+        object.insert("launcher".into(), serde_json::to_value(&config.launcher).expect("launcher serializes"));
+        object.insert("desktop".into(), serde_json::to_value(&config.desktop).expect("desktop serializes"));
+        object.insert("hide_windows_taskbar".into(), config.hide_windows_taskbar.into());
+        object.insert("show_running_unpinned".into(), config.show_running_unpinned.into());
+        object.insert("show_pomar_item".into(), config.show_pomar_item.into());
+        object.insert("pinned_order".into(), serde_json::to_value(&config.pinned_order).expect("order serializes"));
+        object.insert("language".into(), config.language.clone().into());
+        object.insert("schema_version".into(), config.schema_version.into());
+    })
 }
 
 pub fn save_open_order(path: &Path, order: &[String]) -> std::io::Result<()> {
-    let mut root = read_root(path).map_err(invalid)?;
-    root.as_object_mut()
-        .expect("object")
-        .insert("open_order".into(), serde_json::to_value(order).expect("order serializes"));
-    write_root(path, &root)
+    update_root(path, |object| {
+        object.insert("open_order".into(), serde_json::to_value(order).expect("order serializes"));
+    })
 }
 
 pub fn load_pins(path: &Path) -> Result<crate::pins::PinList, String> {
@@ -407,12 +473,11 @@ fn clamp_lists(apps: &mut Vec<AppEntry>, order: &mut Vec<String>, unpinned: &mut
 }
 
 pub fn save_pins(path: &Path, pins: &crate::pins::PinList) -> std::io::Result<()> {
-    let mut root = read_root(path).map_err(invalid)?;
-    let object = root.as_object_mut().expect("object");
-    object.insert("apps".into(), serde_json::to_value(&pins.apps).expect("apps serialize"));
-    object.insert("pinned_order".into(), serde_json::to_value(&pins.order).expect("order serializes"));
-    object.insert("unpinned".into(), serde_json::to_value(&pins.unpinned).expect("unpinned serializes"));
-    write_root(path, &root)
+    update_root(path, |object| {
+        object.insert("apps".into(), serde_json::to_value(&pins.apps).expect("apps serialize"));
+        object.insert("pinned_order".into(), serde_json::to_value(&pins.order).expect("order serializes"));
+        object.insert("unpinned".into(), serde_json::to_value(&pins.unpinned).expect("unpinned serialize"));
+    })
 }
 
 pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) -> bool {
@@ -477,6 +542,10 @@ fn load_without_migration(path: &Path) -> Result<Config, String> {
     let mut config: Config = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
     clamp_lists(&mut config.apps, &mut config.pinned_order, &mut config.unpinned);
     config.open_order.truncate(crate::apps::MAX_ORDER_ENTRIES);
+    config.dock = config.dock.sanitized();
+    config.glass = config.glass.sanitized();
+    config.bar = config.bar.sanitized();
+    config.launcher = config.launcher.sanitized();
     Ok(config)
 }
 
@@ -668,6 +737,93 @@ mod tests {
         assert!(save_open_order(&path, &["a".to_string()]).is_err());
         assert!(load_pins(&path).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wrong_typed_fields_are_invalid_and_never_overwrite_the_original_or_the_backup() {
+        let (dir, path) = scratch("wrong-type");
+        let good = serde_json::to_string_pretty(&Config::default()).unwrap();
+        std::fs::write(path.with_extension("json.bak"), &good).unwrap();
+        let bad = r#"{"apps": "invalid"}"#;
+        std::fs::write(&path, bad).unwrap();
+        assert!(load_pins(&path).is_err());
+        assert!(save_open_order(&path, &["a".to_string()]).is_err());
+        assert!(save_pins(&path, &crate::pins::PinList::default()).is_err());
+        assert!(save_sections(&path, &Config::default()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        assert_eq!(std::fs::read_to_string(path.with_extension("json.bak")).unwrap(), good);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recovery_from_the_backup_sanitizes_and_never_hides_the_taskbar() {
+        let (dir, path) = scratch("recover-sanitize");
+        let mut backup = Config { hide_windows_taskbar: true, ..Config::default() };
+        backup.dock.icon_size = 100_000;
+        std::fs::write(path.with_extension("json.bak"), serde_json::to_string(&backup).unwrap()).unwrap();
+        std::fs::write(&path, r#"{"apps": 5}"#).unwrap();
+        let (config, warning) = load_or_recover(&path);
+        assert!(warning.is_some());
+        assert!(!config.hide_windows_taskbar);
+        assert!(config.dock.icon_size <= 4096);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn output_larger_than_the_limit_is_refused() {
+        let (dir, path) = scratch("big-output");
+        ensure_default(&path).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let order: Vec<String> = (0..4000).map(|i| format!("{i}{}", "x".repeat(400))).collect();
+        let root = {
+            let mut value = serde_json::to_value(Config::default()).unwrap();
+            value["open_order"] = serde_json::to_value(order).unwrap();
+            value
+        };
+        assert!(write_root(&path, &root, Some(&before)).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_external_edit_between_read_and_write_is_not_overwritten() {
+        let (dir, path) = scratch("external-edit");
+        ensure_default(&path).unwrap();
+        let (root, original) = read_root_text(&path).unwrap();
+        std::fs::write(&path, serde_json::to_string(&serde_json::json!({"language": "pt"})).unwrap()).unwrap();
+        let error = write_root(&path, &root, original.as_deref()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"pt\""));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn concurrent_writers_never_lose_fields_or_corrupt_the_file() {
+        let (dir, path) = scratch("concurrent");
+        ensure_default(&path).unwrap();
+        let handles: Vec<_> = (0..8)
+            .map(|n| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        let _ = save_open_order(&path, &[format!("{n}-{i}")]);
+                        let _ = save_sections(&path, &Config::default());
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let config = load(&path).unwrap();
+        assert!(!config.apps.is_empty());
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

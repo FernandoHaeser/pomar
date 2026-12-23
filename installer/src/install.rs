@@ -55,7 +55,24 @@ pub fn write_files(dir: &Path, payload: &Payload, self_exe: &Path) -> Result<(),
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
-fn read_existing_config(path: &Path) -> Result<Option<serde_json::Value>, ()> {
+const ARRAY_KEYS: [&str; 4] = ["apps", "pinned_order", "unpinned", "open_order"];
+const OBJECT_KEYS: [&str; 5] = ["dock", "glass", "bar", "launcher", "desktop"];
+const BOOL_KEYS: [&str; 3] = ["hide_windows_taskbar", "show_running_unpinned", "show_pomar_item"];
+
+fn config_shape_is_valid(value: &serde_json::Value) -> bool {
+    let Some(object) = value.as_object() else { return false };
+    let typed = |keys: &[&str], check: fn(&serde_json::Value) -> bool| {
+        keys.iter().all(|key| object.get(*key).is_none_or(check))
+    };
+    typed(&ARRAY_KEYS, serde_json::Value::is_array)
+        && typed(&OBJECT_KEYS, serde_json::Value::is_object)
+        && typed(&BOOL_KEYS, serde_json::Value::is_boolean)
+        && object.get("language").is_none_or(serde_json::Value::is_string)
+        && object.get("pinned_folder").is_none_or(|v| v.is_string() || v.is_null())
+        && object.get("schema_version").is_none_or(serde_json::Value::is_u64)
+}
+
+fn read_existing_config(path: &Path) -> Result<Option<(serde_json::Value, String)>, ()> {
     use std::io::Read;
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
@@ -68,27 +85,68 @@ fn read_existing_config(path: &Path) -> Result<Option<serde_json::Value>, ()> {
         return Err(());
     }
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
-    if value.is_object() { Ok(Some(value)) } else { Err(()) }
+    if config_shape_is_valid(&value) { Ok(Some((value, text))) } else { Err(()) }
+}
+
+fn exclusive_temporary(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    for attempt in 0..16u32 {
+        let temporary = path.with_extension(format!("json.{}.{attempt}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
+            Ok(mut file) => {
+                let result = file.write_all(bytes).and_then(|_| file.sync_all());
+                drop(file);
+                return match result {
+                    Ok(()) => Ok(temporary),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&temporary);
+                        Err(e)
+                    }
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("could not reserve a temporary file"))
 }
 
 pub fn merge_hide_taskbar(config_path: &Path, hide: bool) -> Result<bool, String> {
     let Ok(existing) = read_existing_config(config_path) else { return Ok(false) };
-    let mut root = existing.unwrap_or_else(|| serde_json::json!({}));
+    let (mut root, original) = match existing {
+        Some((value, text)) => (value, Some(text)),
+        None => (serde_json::json!({}), None),
+    };
     root.as_object_mut().expect("object").insert("hide_windows_taskbar".into(), hide.into());
     if let Some(parent) = config_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    let temporary = config_path.with_extension(format!("json.{}.tmp", std::process::id()));
-    std::fs::write(&temporary, text).map_err(|e| e.to_string())?;
-    if config_path.exists() {
-        let _ = std::fs::copy(config_path, config_path.with_extension("json.bak"));
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Ok(false);
     }
-    std::fs::rename(&temporary, config_path).map_err(|e| {
+    let temporary = exclusive_temporary(config_path, text.as_bytes()).map_err(|e| e.to_string())?;
+    let finish = || -> Result<bool, String> {
+        let current =
+            read_existing_config(config_path).map_err(|_| "config changed".to_string())?.map(|(_, text)| text);
+        if current != original {
+            return Ok(false);
+        }
+        if let Some(previous) = &original {
+            let backup = exclusive_temporary(config_path, previous.as_bytes()).map_err(|e| e.to_string())?;
+            std::fs::rename(&backup, config_path.with_extension("json.bak")).map_err(|e| {
+                let _ = std::fs::remove_file(&backup);
+                e.to_string()
+            })?;
+        }
+        std::fs::rename(&temporary, config_path).map_err(|e| e.to_string())?;
+        Ok(true)
+    };
+    let result = finish();
+    if !matches!(result, Ok(true)) {
         let _ = std::fs::remove_file(&temporary);
-        e.to_string()
-    })?;
-    Ok(true)
+    }
+    result
 }
 
 pub fn register_uninstaller(dir: &Path, version: &str, estimated_kb: u32) -> bool {
@@ -317,6 +375,19 @@ mod tests {
         assert_eq!(merge_hide_taskbar(&fresh, true), Ok(true));
         let created: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fresh).unwrap()).unwrap();
         assert_eq!(created["hide_windows_taskbar"], true);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_wrong_typed_config_is_left_untouched_and_the_backup_is_kept() {
+        let root = temp_dir("config-wrong-type");
+        let config = root.join("config.json");
+        let backup = root.join("config.json.bak");
+        std::fs::write(&backup, "{}").unwrap();
+        std::fs::write(&config, r#"{"apps": "invalid"}"#).unwrap();
+        assert_eq!(merge_hide_taskbar(&config, false), Ok(false));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), r#"{"apps": "invalid"}"#);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{}");
         let _ = std::fs::remove_dir_all(root);
     }
 
