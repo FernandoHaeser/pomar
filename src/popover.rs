@@ -138,7 +138,12 @@ impl Popover {
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         }
-        self.glass.nudge();
+        self.glass.set_target(windows::Win32::Foundation::RECT {
+            left: rect.left - pad,
+            top: rect.top - pad,
+            right: rect.right + pad,
+            bottom: rect.bottom + pad,
+        });
     }
 
     pub fn show(&mut self, proxy: EventLoopProxy<UserEvent>) {
