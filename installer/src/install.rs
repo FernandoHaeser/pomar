@@ -135,10 +135,58 @@ pub fn run_install(
     Ok(())
 }
 
-pub fn remove_installed_files(dir: &Path) {
-    for name in [EXE_NAME, LICENSE_NAME, UNINSTALLER_NAME] {
-        let _ = std::fs::remove_file(dir.join(name));
+const LOCAL_DATA_FILES: [&str; 8] = [
+    "taskbar-state.json",
+    "desktop-icons.json",
+    "work-guard.json",
+    "pomar.log",
+    "winsearch.ps1",
+    "launcher-usage.json",
+    "airplane.json",
+    "airplane.json.tmp",
+];
+const LOCAL_DATA_DIRS: [&str; 1] = ["WebView2"];
+const SETTINGS_FILES: [&str; 3] = ["config.json", "config.json.tmp", "config.json.bak"];
+
+fn remove_known_files(dir: &Path, names: &[&str]) -> Result<(), String> {
+    let mut failed = false;
+    for name in names {
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => failed = true,
+        }
     }
+    if failed { Err("files_locked".into()) } else { Ok(()) }
+}
+
+pub fn remove_installed_files(dir: &Path, keep_uninstaller: bool) -> Result<(), String> {
+    let names: Vec<&str> =
+        if keep_uninstaller { vec![EXE_NAME, LICENSE_NAME] } else { vec![EXE_NAME, LICENSE_NAME, UNINSTALLER_NAME] };
+    remove_known_files(dir, &names)?;
+    if !keep_uninstaller {
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(())
+}
+
+pub fn remove_local_data(dir: &Path) {
+    let _ = remove_known_files(dir, &LOCAL_DATA_FILES);
+    for name in LOCAL_DATA_DIRS {
+        let child = dir.join(name);
+        let is_link = std::fs::symlink_metadata(&child).is_ok_and(|m| {
+            use std::os::windows::fs::MetadataExt;
+            m.file_attributes() & 0x400 != 0
+        });
+        if !is_link {
+            let _ = std::fs::remove_dir_all(child);
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+pub fn remove_settings(dir: &Path) {
+    let _ = remove_known_files(dir, &SETTINGS_FILES);
     let _ = std::fs::remove_dir(dir);
 }
 
@@ -146,6 +194,7 @@ pub fn run_uninstall(
     dir: &Path,
     remove_settings: bool,
     payload_exe: &[u8],
+    keep_uninstaller: bool,
     report: &mut dyn FnMut(Step, u8),
 ) -> Result<(), String> {
     if !dir.join(UNINSTALLER_NAME).exists() && !dir.join(EXE_NAME).exists() {
@@ -154,7 +203,10 @@ pub fn run_uninstall(
     report(Step::Stop, 10);
     stop_running(dir, payload_exe)?;
 
-    report(Step::Shortcuts, 35);
+    report(Step::Files, 35);
+    remove_installed_files(dir, keep_uninstaller)?;
+
+    report(Step::Shortcuts, 55);
     if let Some(link) = paths::start_menu_shortcut() {
         let _ = std::fs::remove_file(link);
     }
@@ -162,26 +214,27 @@ pub fn run_uninstall(
         let _ = std::fs::remove_file(link);
     }
 
-    report(Step::Registry, 55);
+    report(Step::Registry, 70);
     let exe = dir.join(EXE_NAME).to_string_lossy().to_string();
     if registry::get_string(registry::RUN_KEY, paths::APP_NAME).is_some_and(|value| value.contains(&exe)) {
         registry::delete_value(registry::RUN_KEY, paths::APP_NAME);
     }
     registry::delete_key(registry::UNINSTALL_KEY);
 
-    report(Step::Files, 75);
-    remove_installed_files(dir);
+    report(Step::Settings, 88);
     if let Some(local) = paths::local_data_dir() {
-        let _ = std::fs::remove_dir_all(local);
+        remove_local_data(&local);
     }
-
-    report(Step::Settings, 90);
     if remove_settings && let Some(config) = paths::roaming_config_dir() {
-        let _ = std::fs::remove_dir_all(config);
+        self::remove_settings(&config);
     }
 
     report(Step::Done, 100);
     Ok(())
+}
+
+pub fn authorize_uninstall(dir: &Path) -> Result<PathBuf, String> {
+    paths::validate_uninstall_target(dir, installed_dir().as_deref()).map_err(String::from)
 }
 
 pub fn installed_dir() -> Option<PathBuf> {
@@ -243,7 +296,7 @@ mod tests {
         std::fs::write(root.join(EXE_NAME), b"a").unwrap();
         std::fs::write(root.join(UNINSTALLER_NAME), b"b").unwrap();
         std::fs::write(root.join("user-notes.txt"), b"keep me").unwrap();
-        remove_installed_files(&root);
+        assert_eq!(remove_installed_files(&root, false), Ok(()));
         assert!(!root.join(EXE_NAME).exists());
         assert!(root.join("user-notes.txt").exists());
         assert!(root.exists());
@@ -251,10 +304,50 @@ mod tests {
     }
 
     #[test]
+    fn locked_files_are_reported_and_the_uninstaller_can_be_kept() {
+        let root = temp_dir("locked");
+        std::fs::write(root.join(UNINSTALLER_NAME), b"b").unwrap();
+        std::fs::write(root.join(EXE_NAME), b"a").unwrap();
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join(EXE_NAME)).unwrap()
+        };
+        assert_eq!(remove_installed_files(&root, true), Err("files_locked".into()));
+        assert!(root.join(UNINSTALLER_NAME).exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn local_data_removal_keeps_unknown_files_and_does_not_follow_the_webview_link() {
+        let root = temp_dir("local");
+        std::fs::write(root.join("pomar.log"), b"log").unwrap();
+        std::fs::create_dir_all(root.join("WebView2").join("inner")).unwrap();
+        std::fs::write(root.join("WebView2").join("inner").join("x"), b"x").unwrap();
+        std::fs::write(root.join("precious.txt"), b"keep").unwrap();
+        remove_local_data(&root);
+        assert!(!root.join("pomar.log").exists());
+        assert!(!root.join("WebView2").exists());
+        assert_eq!(std::fs::read(root.join("precious.txt")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn settings_removal_keeps_the_pinned_shortcuts_folder() {
+        let root = temp_dir("settings");
+        std::fs::write(root.join("config.json"), b"{}").unwrap();
+        std::fs::create_dir_all(root.join("Pinned")).unwrap();
+        std::fs::write(root.join("Pinned").join("App.lnk"), b"lnk").unwrap();
+        remove_settings(&root);
+        assert!(!root.join("config.json").exists());
+        assert!(root.join("Pinned").join("App.lnk").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn uninstall_refuses_a_folder_that_is_not_an_install() {
         let root = temp_dir("notinstalled");
         let mut calls = 0;
-        let result = run_uninstall(&root, false, b"", &mut |_, _| calls += 1);
+        let result = run_uninstall(&root, false, b"", false, &mut |_, _| calls += 1);
         assert_eq!(result, Err("not_installed".into()));
         assert_eq!(calls, 0);
         let _ = std::fs::remove_dir_all(root);

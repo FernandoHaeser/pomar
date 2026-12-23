@@ -42,7 +42,8 @@ fn running_as_uninstaller(exe: &Path) -> bool {
 
 fn resolve_dir(options: &Options) -> Result<PathBuf, String> {
     let requested = options.dir.clone().unwrap_or_else(paths::default_install_dir);
-    paths::validate_install_dir(&requested).map_err(|e| e.to_string())
+    paths::validate_install_target(&requested, install::installed_dir().as_deref(), &paths::reserved_dirs())
+        .map_err(|e| e.to_string())
 }
 
 fn schedule_self_delete(exe: &Path) {
@@ -100,7 +101,9 @@ fn silent_install(options: &Options) -> i32 {
 
 fn silent_uninstall(dir: &Path, options: &Options) -> i32 {
     shell::init_com();
-    let result = install::run_uninstall(dir, options.remove_settings, payload::POMAR_EXE, &mut |_, _| {});
+    let result = install::authorize_uninstall(dir).and_then(|dir| {
+        install::run_uninstall(&dir, options.remove_settings, payload::POMAR_EXE, false, &mut |_, _| {})
+    });
     if let Ok(exe) = std::env::current_exe() {
         schedule_self_delete(&exe);
     }
@@ -258,7 +261,8 @@ fn spawn_uninstall(proxy: EventLoopProxy<AppEvent>, dir: PathBuf, remove_setting
             let _ = proxy.send_event(AppEvent::Progress(step.key(), percent));
             std::thread::sleep(std::time::Duration::from_millis(STEP_PAUSE_MS));
         };
-        let result = install::run_uninstall(&dir, remove_settings, payload::POMAR_EXE, &mut report);
+        let result = install::authorize_uninstall(&dir)
+            .and_then(|dir| install::run_uninstall(&dir, remove_settings, payload::POMAR_EXE, false, &mut report));
         let _ = proxy.send_event(AppEvent::Finished(result));
     });
 }
