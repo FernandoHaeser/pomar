@@ -29,6 +29,15 @@
 
   const sections = [
     {
+      title: "Appearance",
+      rows: [
+        { kind: "segmented", key: "glass.mode", label: "Appearance", hint: "Automatic follows the Windows theme", options: [["auto", "Automatic"], ["light", "Light"], ["dark", "Dark"]] },
+        { kind: "range", key: "glass.blur", label: "Blur", min: 0, max: 40, step: 1, unit: "px" },
+        { kind: "range", key: "glass.frost", label: "Frost", min: 0.3, max: 1.8, step: 0.05, format: (v) => Math.round(v * 100) + "%" },
+        { kind: "range", key: "glass.intensity", label: "Refraction and shine", min: 0, max: 1.5, step: 0.05, format: (v) => Math.round(v * 100) + "%" },
+      ],
+    },
+    {
       title: "Dock",
       rows: [
         { kind: "range", key: "dock.icon_size", label: "Icon size", min: 32, max: 112, step: 2, unit: "px" },
@@ -65,13 +74,6 @@
         { kind: "switch", key: "launcher.take_over_win_key", label: "Use the Windows key", hint: "A tap of the Windows key, Win+S, Win+Q and Ctrl+Esc open search instead of Start. Win+X and other combinations still work" },
         { kind: "switch", key: "launcher.search_files", label: "Search files and folders" },
         { kind: "switch", key: "launcher.remember_history", label: "Remember recent items" },
-      ],
-    },
-    {
-      title: "Glass",
-      rows: [
-        { kind: "range", key: "glass.blur", label: "Blur", min: 0, max: 40, step: 1, unit: "px" },
-        { kind: "range", key: "glass.intensity", label: "Refraction and shine", min: 0, max: 1.5, step: 0.05, format: (v) => Math.round(v * 100) + "%" },
       ],
     },
     {

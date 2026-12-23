@@ -60,12 +60,20 @@ pub struct GlassSettings {
     pub intensity: f32,
     pub blur: f32,
     pub mode: String,
+    pub frost: f32,
     pub frame_budget_ms: f32,
 }
 
 impl Default for GlassSettings {
     fn default() -> Self {
-        Self { quality: "auto".into(), intensity: 1.0, blur: 14.0, mode: "auto".into(), frame_budget_ms: 12.0 }
+        Self {
+            quality: "auto".into(),
+            intensity: 1.0,
+            blur: 14.0,
+            mode: "auto".into(),
+            frost: 1.0,
+            frame_budget_ms: 12.0,
+        }
     }
 }
 
@@ -73,6 +81,7 @@ impl GlassSettings {
     pub fn sanitized(mut self) -> Self {
         self.intensity = self.intensity.clamp(0.0, 1.5);
         self.blur = self.blur.clamp(0.0, 40.0);
+        self.frost = self.frost.clamp(0.3, 1.8);
         self.frame_budget_ms = self.frame_budget_ms.clamp(2.0, 50.0);
         if !["auto", "high", "balanced", "simple", "flat"].contains(&self.quality.as_str()) {
             self.quality = "auto".into();
@@ -312,6 +321,7 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
         "glass.blur" => number.map(|v| config.glass.blur = v as f32).is_some(),
         "glass.intensity" => number.map(|v| config.glass.intensity = v as f32).is_some(),
         "glass.quality" => text.map(|v| config.glass.quality = v.to_string()).is_some(),
+        "glass.frost" => number.map(|v| config.glass.frost = v as f32).is_some(),
         "glass.mode" => text.map(|v| config.glass.mode = v.to_string()).is_some(),
         "desktop.reserve_area" => flag.map(|v| config.desktop.reserve_area = v).is_some(),
         "desktop.preserve_icons" => flag.map(|v| config.desktop.preserve_icons = v).is_some(),

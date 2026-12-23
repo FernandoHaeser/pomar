@@ -1,3 +1,4 @@
+pub mod contrast;
 pub mod render;
 
 use crate::config::GlassSettings;
@@ -359,8 +360,11 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     let mut last_hash = 0u64;
     let mut last_rect = RECT::default();
     let mut last_generation = 0u32;
-    let mut dark = true;
+    let mut dark;
     let mut announced: Option<bool> = None;
+    let mut windows_dark = crate::system::theme::is_dark();
+    let mut windows_theme_checked = Instant::now();
+    let mut adaptive: Option<(bool, f32)> = None;
     let mut auto_quality: Option<Quality> = None;
     let mut ema_ms = 0.0f32;
     let mut ema_samples = 0u32;
@@ -494,16 +498,14 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         last_opacity_sent = shown_opacity as i32;
 
         let pad = shape.pad.max(0) as usize;
-        let mean = backdrop_image.mean_luminance(
-            pad,
-            pad,
-            (width as usize).saturating_sub(pad),
-            (height as usize).saturating_sub(pad),
-        );
+        if windows_theme_checked.elapsed() > Duration::from_millis(1500) {
+            windows_theme_checked = Instant::now();
+            windows_dark = crate::system::theme::is_dark();
+        }
         dark = match settings.mode.as_str() {
             "dark" => true,
             "light" => false,
-            _ => render::choose_dark(mean, dark),
+            _ => windows_dark,
         };
         if announced != Some(dark) {
             announced = Some(dark);
@@ -521,7 +523,28 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
             render::blur(&backdrop_image, blur_radius, passes)
         };
         let inv_scale = if half { 0.5 } else { 1.0 };
+        let scaled_pad = (pad as f32 * inv_scale) as usize;
+        let worst = blurred.extreme_color(
+            scaled_pad,
+            scaled_pad,
+            blurred.width.saturating_sub(scaled_pad),
+            blurred.height.saturating_sub(scaled_pad),
+            dark,
+        );
+        let base_alpha = match (shape.veil, dark) {
+            (true, true) => 0.14,
+            (true, false) => 0.10,
+            (false, true) => 0.22 * shape.tint_strength,
+            (false, false) => 0.14 * shape.tint_strength,
+        };
+        let base_alpha = (base_alpha * settings.frost).min(contrast::MAX_TINT_ALPHA);
+        let wanted = contrast::min_tint_alpha(worst, dark, base_alpha);
+        let adaptive_alpha =
+            contrast::smooth(adaptive.filter(|(was_dark, _)| *was_dark == dark).map(|(_, a)| a), wanted, 0.35);
+        adaptive = Some((dark, adaptive_alpha));
         let style = Style {
+            frost: settings.frost,
+            min_tint_alpha: adaptive_alpha,
             quality,
             intensity: settings.intensity,
             blur: settings.blur,

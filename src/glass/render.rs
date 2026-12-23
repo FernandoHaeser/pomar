@@ -16,6 +16,8 @@ pub struct Style {
     pub tint_strength: f32,
     pub dark: bool,
     pub veil: bool,
+    pub frost: f32,
+    pub min_tint_alpha: f32,
 }
 
 pub struct Rgb {
@@ -68,17 +70,21 @@ impl Rgb {
         out
     }
 
-    pub fn mean_luminance(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> f32 {
-        let mut sum = 0.0;
-        let mut count = 0.0;
-        for y in (y0..y1.min(self.height)).step_by(3) {
-            for x in (x0..x1.min(self.width)).step_by(3) {
+    pub fn extreme_color(&self, x0: usize, y0: usize, x1: usize, y1: usize, brightest: bool) -> [f32; 3] {
+        let mut best = [0.5; 3];
+        let mut best_value = if brightest { -1.0 } else { 2.0 };
+        for y in (y0..y1.min(self.height)).step_by(2) {
+            for x in (x0..x1.min(self.width)).step_by(2) {
                 let i = (y * self.width + x) * 3;
-                sum += luminance([self.data[i], self.data[i + 1], self.data[i + 2]]);
-                count += 1.0;
+                let color = [self.data[i], self.data[i + 1], self.data[i + 2]];
+                let value = crate::glass::contrast::relative_luminance(color);
+                if (brightest && value > best_value) || (!brightest && value < best_value) {
+                    best_value = value;
+                    best = color;
+                }
             }
         }
-        if count == 0.0 { 0.5 } else { sum / count }
+        best
     }
 }
 
@@ -202,10 +208,6 @@ fn saturate(c: [f32; 3], amount: f32) -> [f32; 3] {
     [l + (c[0] - l) * amount, l + (c[1] - l) * amount, l + (c[2] - l) * amount]
 }
 
-pub fn choose_dark(mean_luminance: f32, previous_dark: bool) -> bool {
-    if previous_dark { mean_luminance < 0.62 } else { mean_luminance < 0.5 }
-}
-
 pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style, out: &mut [u8]) {
     let (width, height) = size;
     assert_eq!(out.len(), width * height * 4);
@@ -222,7 +224,7 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
     };
     let dispersion = if style.quality == Quality::High { 0.07 } else { 0.0 };
     let (tint, tint_alpha) = if style.dark { ([0.07, 0.075, 0.09], 0.22) } else { ([0.96, 0.97, 0.985], 0.14) };
-    let tint_alpha = (tint_alpha * style.tint_strength).min(0.85);
+    let tint_alpha = (tint_alpha * style.tint_strength * style.frost).max(style.min_tint_alpha).min(0.9);
     let flat = style.quality == Quality::Flat;
     let light_dir = (-0.62f32, -0.78f32);
     let shadow_reach = pad.max(1.0);
@@ -250,7 +252,7 @@ pub fn render(blurred: &Rgb, inv_scale: f32, size: (usize, usize), style: &Style
                 let mut color = saturate(blurred.sample(px * inv_scale, py * inv_scale), 1.06);
                 let (veil_tint, veil_alpha) =
                     if style.dark { ([0.06, 0.07, 0.09], 0.14) } else { ([0.97, 0.975, 0.99], 0.10) };
-                let veil_alpha = (veil_alpha * style.tint_strength).min(0.85);
+                let veil_alpha = (veil_alpha * style.tint_strength * style.frost).max(style.min_tint_alpha).min(0.9);
                 for c in 0..3 {
                     color[c] = color[c] * (1.0 - veil_alpha) + veil_tint[c] * veil_alpha;
                 }
@@ -348,6 +350,8 @@ mod tests {
             tint_strength: 1.0,
             dark: true,
             veil: false,
+            frost: 1.0,
+            min_tint_alpha: 0.0,
         }
     }
 
@@ -459,14 +463,6 @@ mod tests {
         render(&a, 1.0, (100, 50), &style(Quality::Flat), &mut out_a);
         render(&b, 1.0, (100, 50), &style(Quality::Flat), &mut out_b);
         assert_eq!(out_a, out_b);
-    }
-
-    #[test]
-    fn mode_choice_has_hysteresis() {
-        assert!(choose_dark(0.45, false));
-        assert!(!choose_dark(0.55, false));
-        assert!(choose_dark(0.55, true));
-        assert!(!choose_dark(0.7, true));
     }
 
     #[test]
