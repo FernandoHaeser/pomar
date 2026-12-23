@@ -35,25 +35,51 @@ fn image_path(pid: u32) -> Option<String> {
     }
 }
 
-pub fn pids_running_image(exe: &Path) -> Vec<u32> {
+pub fn pids_running_image(exe: &Path) -> Result<Vec<u32>, String> {
     let wanted = exe.to_string_lossy().to_string();
     let mut found = Vec::new();
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return Err("process_check_failed".into());
+        };
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
         let file_name = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         while more {
             let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
-            if name == file_name && image_path(entry.th32ProcessID).is_some_and(|path| same_image(&path, &wanted)) {
-                found.push(entry.th32ProcessID);
+            if name == file_name {
+                match image_path(entry.th32ProcessID) {
+                    Some(path) if same_image(&path, &wanted) => found.push(entry.th32ProcessID),
+                    Some(_) => {}
+                    None => {
+                        let _ = CloseHandle(snapshot);
+                        return Err("process_check_failed".into());
+                    }
+                }
             }
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
     }
-    found
+    Ok(found)
+}
+
+pub fn live_owner() -> Result<bool, String> {
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let opened =
+        unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from("Local\\PomarSingleInstance")) };
+    match opened {
+        Ok(handle) => {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            Ok(true)
+        }
+        Err(e) if e.code() == windows::core::HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) => Ok(false),
+        Err(_) => Err("process_check_failed".into()),
+    }
 }
 
 pub fn request_exit(exe: &Path) -> bool {
@@ -88,7 +114,7 @@ pub fn wait_for_parent(pid: u32, timeout: Duration) -> bool {
 }
 
 pub fn stop_installed(exe: &Path) -> Result<(), String> {
-    let pids = pids_running_image(exe);
+    let pids = pids_running_image(exe)?;
     if pids.is_empty() {
         return Ok(());
     }
@@ -111,6 +137,9 @@ fn any_exists(files: &[PathBuf]) -> bool {
 }
 
 pub fn restore_with_embedded(payload: &[u8]) -> Result<(), String> {
+    if live_owner()? {
+        return Ok(());
+    }
     restore_files_with_embedded(payload, &recovery_files())
 }
 
@@ -167,7 +196,7 @@ mod tests {
     #[test]
     fn nothing_is_stopped_when_no_process_runs_from_that_path() {
         let missing = std::env::temp_dir().join("pomar-no-such-folder").join("pomar.exe");
-        assert!(pids_running_image(&missing).is_empty());
+        assert_eq!(pids_running_image(&missing), Ok(Vec::new()));
         assert_eq!(stop_installed(&missing), Ok(()));
     }
 
@@ -184,9 +213,26 @@ mod tests {
     }
 
     #[test]
+    fn a_live_owner_is_detected_through_the_single_instance_mutex_and_recovery_is_skipped() {
+        use windows::Win32::System::Threading::CreateMutexW;
+        let before = live_owner();
+        if before == Ok(true) {
+            return;
+        }
+        assert_eq!(before, Ok(false));
+        let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from("Local\\PomarSingleInstance")) }.unwrap();
+        assert_eq!(live_owner(), Ok(true));
+        assert_eq!(restore_with_embedded(b""), Ok(()));
+        unsafe {
+            let _ = CloseHandle(mutex);
+        }
+        assert_eq!(live_owner(), Ok(false));
+    }
+
+    #[test]
     fn current_test_process_is_found_by_its_own_image_path() {
         let me = std::env::current_exe().unwrap();
-        assert!(pids_running_image(&me).contains(&std::process::id()));
+        assert!(pids_running_image(&me).unwrap().contains(&std::process::id()));
     }
 
     #[test]

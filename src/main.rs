@@ -83,6 +83,20 @@ fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
     }
 }
 
+fn instance_is_running() -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    unsafe {
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, windows::core::w!("Local\\PomarSingleInstance")) {
+            Ok(handle) => {
+                let _ = CloseHandle(handle);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 fn warn_invalid_config(path: &std::path::Path) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
     use windows::core::HSTRING;
@@ -1185,6 +1199,10 @@ fn main() {
         return;
     }
     if cli_has("--restore-taskbar") {
+        if !cli_has("--force") && instance_is_running() {
+            println!("another Pomar is running and owns the taskbar state; close it or pass --force");
+            return;
+        }
         taskbar::finish();
         let moved = desktop_icons::restore_any();
         println!(
