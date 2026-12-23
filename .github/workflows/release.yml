@@ -44,5 +44,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:GITHUB_REF_NAME @files --clobber
           } else {
-            gh release create $env:GITHUB_REF_NAME @files --title "Pomar $env:GITHUB_REF_NAME" --generate-notes
+            $flags = @()
+            if ($env:GITHUB_REF_NAME -match '-(rc|beta|alpha)(\.|$)') { $flags += @("--prerelease", "--latest=false") }
+            gh release create $env:GITHUB_REF_NAME @files --title "Pomar $env:GITHUB_REF_NAME" --generate-notes @flags
           }
