@@ -217,15 +217,31 @@ pub fn refuse_other_destination(dir: &Path, registered: Option<&Path>) -> Result
     if regular(EXE_NAME) || regular(UNINSTALLER_NAME) {
         return Err("already_installed_elsewhere".into());
     }
+    if !location_is_confirmed_gone(known) {
+        return Err("installed_elsewhere_unavailable".into());
+    }
     Ok(())
 }
 
-fn shortcut_is_replaceable(link: &Path, exe: &Path) -> bool {
+fn location_is_confirmed_gone(known: &Path) -> bool {
+    match std::fs::symlink_metadata(known) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => known
+            .ancestors()
+            .last()
+            .is_some_and(|root| root.as_os_str().len() > 0 && std::fs::metadata(root).is_ok()),
+        Err(_) => false,
+    }
+}
+
+fn shortcut_is_replaceable(link: &Path, exe: &Path, registered_exe: Option<&Path>) -> bool {
     if !link.exists() {
         return true;
     }
     match shell::shortcut_target(link) {
-        Some(target) => paths::same_location(&target, exe) || !target.exists(),
+        Some(target) => {
+            paths::same_location(&target, exe) || registered_exe.is_some_and(|known| paths::same_location(&target, known))
+        }
         None => false,
     }
 }
@@ -300,15 +316,16 @@ fn install_steps(
 
     report(Step::Shortcuts, 50);
     let exe = dir.join(EXE_NAME);
+    let registered_exe = installed_dir().map(|known| known.join(EXE_NAME));
     if let Some(link) = paths::start_menu_shortcut()
-        && shortcut_is_replaceable(&link, &exe)
+        && shortcut_is_replaceable(&link, &exe, registered_exe.as_deref())
     {
         shell::create_shortcut(&link, &exe, dir, "Pomar")?;
         created.start_menu = true;
     }
     if options.desktop_shortcut
         && let Some(link) = paths::desktop_shortcut()
-        && shortcut_is_replaceable(&link, &exe)
+        && shortcut_is_replaceable(&link, &exe, registered_exe.as_deref())
     {
         shell::create_shortcut(&link, &exe, dir, "Pomar")?;
         created.desktop = true;
@@ -593,7 +610,21 @@ mod tests {
     }
 
     #[test]
-    fn only_our_own_or_stale_shortcuts_may_be_replaced() {
+    fn an_unreachable_registered_install_is_not_treated_as_uninstalled() {
+        let missing_drive = ('Q'..='Z')
+            .map(|letter| PathBuf::from(format!("{letter}:\\")))
+            .find(|root| std::fs::metadata(root).is_err());
+        let Some(drive) = missing_drive else { return };
+        let known = drive.join("Pomar");
+        let target = std::env::temp_dir().join("pomar-unavailable-target");
+        assert_eq!(
+            refuse_other_destination(&target, Some(&known)),
+            Err("installed_elsewhere_unavailable".to_string())
+        );
+    }
+
+    #[test]
+    fn only_our_own_or_registered_shortcuts_may_be_replaced() {
         shell::init_com();
         let root = temp_dir("shortcut-ownership");
         let ours = root.join("A").join(EXE_NAME);
@@ -602,14 +633,19 @@ mod tests {
         std::fs::write(&ours, b"x").unwrap();
         std::fs::write(&foreign_target, b"y").unwrap();
         let link = root.join("Pomar.lnk");
-        assert!(shortcut_is_replaceable(&link, &ours));
+        assert!(shortcut_is_replaceable(&link, &ours, None));
         shell::create_shortcut(&link, &foreign_target, &root, "x").unwrap();
-        assert!(!shortcut_is_replaceable(&link, &ours));
+        assert!(!shortcut_is_replaceable(&link, &ours, None));
         shell::create_shortcut(&link, &ours, &root, "x").unwrap();
-        assert!(shortcut_is_replaceable(&link, &ours));
+        assert!(shortcut_is_replaceable(&link, &ours, None));
         std::fs::remove_file(&ours).unwrap();
         shell::create_shortcut(&link, &ours, &root, "x").unwrap();
-        assert!(shortcut_is_replaceable(&link, &root.join("B").join(EXE_NAME)));
+        let elsewhere = root.join("B").join(EXE_NAME);
+        assert!(!shortcut_is_replaceable(&link, &elsewhere, None));
+        assert!(shortcut_is_replaceable(&link, &elsewhere, Some(&ours)));
+        std::fs::remove_file(&foreign_target).unwrap();
+        shell::create_shortcut(&link, &foreign_target, &root, "x").unwrap();
+        assert!(!shortcut_is_replaceable(&link, &elsewhere, Some(&ours)));
         let _ = std::fs::remove_dir_all(root);
     }
 
