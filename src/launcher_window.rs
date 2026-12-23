@@ -5,7 +5,7 @@ use crate::state::{Surface, UserEvent};
 use crate::{launch, ui};
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::WindowExtWindows;
@@ -20,7 +20,7 @@ pub const LAUNCHER_PAD: f64 = 30.0;
 pub const LAUNCHER_RADIUS: f64 = 26.0;
 pub const LAUNCHER_WIDTH: f64 = 680.0;
 pub const LAUNCHER_MIN_HEIGHT: f64 = 76.0;
-const GLASS_LEAD_MS: u64 = 30;
+const HEIGHT_ANIMATION_MS: u64 = 190;
 pub const FADE_MS: u64 = 130;
 const BLUR_GRACE: Duration = Duration::from_millis(250);
 
@@ -38,6 +38,32 @@ pub struct LauncherWindow {
     scale: f64,
     face_height: i32,
     face_seq: Arc<AtomicU32>,
+    glass_height: Arc<AtomicI32>,
+}
+
+pub fn animated_height(from: i32, to: i32, t: f32) -> i32 {
+    let t = t.clamp(0.0, 1.0);
+    if t >= 1.0 {
+        return to;
+    }
+    let progress = 1.0 - (-7.0 * t).exp() * (1.0 + 7.0 * t);
+    from + ((to - from) as f32 * progress).round() as i32
+}
+
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let mut enabled = 1i32;
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut enabled as *mut i32 as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    enabled != 0
 }
 
 pub fn launcher_origin(
@@ -83,38 +109,60 @@ impl LauncherWindow {
             scale: 1.0,
             face_height: 0,
             face_seq: Arc::new(AtomicU32::new(0)),
+            glass_height: Arc::new(AtomicI32::new(0)),
         })
     }
 
     fn place(&mut self, height_css: f64, activate: bool) {
         let height = (height_css * self.scale).round() as i32;
+        let face = HWND(self.window.hwnd() as *mut c_void);
+        let previous_face_height = self.face_height;
+        let from = self.glass_height.load(Ordering::SeqCst);
+        let animate = !activate && from > 0 && from != height && animations_enabled();
+        let sequence = self.face_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let flags = if activate { SWP_SHOWWINDOW } else { SWP_SHOWWINDOW | SWP_NOACTIVATE };
+        let face_target = if animate { height.max(previous_face_height) } else { height };
+        self.face_height = face_target;
         unsafe {
-            let face = HWND(self.window.hwnd() as *mut c_void);
-            let flags = if activate { SWP_SHOWWINDOW } else { SWP_SHOWWINDOW | SWP_NOACTIVATE };
-            let sequence = self.face_seq.fetch_add(1, Ordering::SeqCst) + 1;
-            let growing = !activate && height > self.face_height;
-            self.face_height = height;
-            if growing {
-                let shared = self.face_seq.clone();
-                let handle = face.0 as isize;
-                let (left, top, width) = (self.left, self.top, self.width);
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(GLASS_LEAD_MS));
-                    if shared.load(Ordering::SeqCst) == sequence {
-                        let face = HWND(handle as *mut c_void);
-                        let _ = SetWindowPos(face, Some(HWND_TOPMOST), left, top, width, height, flags);
-                    }
-                });
-            } else {
-                let _ = SetWindowPos(face, Some(HWND_TOPMOST), self.left, self.top, self.width, height, flags);
-            }
+            let _ = SetWindowPos(face, Some(HWND_TOPMOST), self.left, self.top, self.width, face_target, flags);
             let _ = SetWindowPos(self.glass.handle(), Some(face), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        self.glass.set_target(RECT {
-            left: self.left - self.pad,
-            top: self.top - self.pad,
-            right: self.left + self.width + self.pad,
-            bottom: self.top + height + self.pad,
+        let (left, top, width, pad) = (self.left, self.top, self.width, self.pad);
+        let rect_for =
+            move |h: i32| RECT { left: left - pad, top: top - pad, right: left + width + pad, bottom: top + h + pad };
+        if !animate {
+            self.glass_height.store(height, Ordering::SeqCst);
+            self.glass.set_target(rect_for(height));
+            return;
+        }
+        let remote = self.glass.remote();
+        let shared_seq = self.face_seq.clone();
+        let shared_height = self.glass_height.clone();
+        let handle = face.0 as isize;
+        let shrinking = height < previous_face_height;
+        let flags = flags;
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let duration = Duration::from_millis(HEIGHT_ANIMATION_MS);
+            loop {
+                if shared_seq.load(Ordering::SeqCst) != sequence {
+                    return;
+                }
+                let t = (started.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.0);
+                let h = animated_height(from, height, t);
+                shared_height.store(h, Ordering::SeqCst);
+                remote.set_target(rect_for(h));
+                if t >= 1.0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            if shrinking && shared_seq.load(Ordering::SeqCst) == sequence {
+                unsafe {
+                    let face = HWND(handle as *mut c_void);
+                    let _ = SetWindowPos(face, Some(HWND_TOPMOST), left, top, width, height, flags);
+                }
+            }
         });
     }
 
@@ -145,6 +193,7 @@ impl LauncherWindow {
         self.visible = true;
         self.shown_at = Instant::now();
         self.glass.begin_reveal();
+        self.glass_height.store(0, Ordering::SeqCst);
         self.place(LAUNCHER_MIN_HEIGHT, true);
         launch::activate(self.window.hwnd());
         let _ = self.webview.focus();
@@ -190,6 +239,25 @@ impl LauncherWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn height_animation_is_monotonic_and_lands_on_the_target() {
+        let mut previous = 76;
+        for step in 0..=20 {
+            let h = animated_height(76, 400, step as f32 / 20.0);
+            assert!(h >= previous && h <= 400);
+            previous = h;
+        }
+        assert_eq!(animated_height(76, 400, 1.0), 400);
+        assert_eq!(animated_height(400, 76, 1.0), 76);
+        assert!(animated_height(400, 76, 0.3) < 400 && animated_height(400, 76, 0.3) > 76);
+    }
+
+    #[test]
+    fn height_animation_starts_fast() {
+        let early = animated_height(0, 100, 0.2);
+        assert!(early > 40, "{early}");
+    }
 
     #[test]
     fn launcher_is_centered_horizontally_and_sits_in_the_upper_part() {

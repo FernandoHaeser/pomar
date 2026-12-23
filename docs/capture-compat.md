@@ -29,6 +29,14 @@ No build corrigido o `ffmpeg signalstats` mediu luma média 56,8 em 332 quadros,
 - A captura do fundo agora marca vidro e faces com `WDA_EXCLUDEFROMCAPTURE` apenas durante o `BitBlt` (sob um mutex global) e volta a `WDA_NONE` logo depois. Medido: gravação NVIDIA com afinidade permanente não gera arquivo; com a alternância gera (2 de 2 gravações, 7,5 MB).
 - `scripts/glass-color.ps1` compara a cor média do fundo capturado (`--dump-glass` grava `<nome>-backdrop.png`) com a cor média do vidro na tela: fundo cinza neutro 21/21/21 resultou em vidro 62/62/62 (espalhamento entre canais 0,0).
 
+## Custo conhecido da alternância
+
+Enquanto a afinidade está em 17, gravadores e capturas de tela não enxergam as janelas do Pomar. Medido com 581 quadros ociosos de um recorte de tela: 4 quadros (0,7%) sem o dock, ou seja, cerca de 2 quadros por capturas espaçadas de 1,5 s. Para manter isso raro:
+
+- O fundo é capturado numa área 48 px maior que o vidro e reaproveitado por 450 ms enquanto a animação roda e o vidro cabe na área capturada (mover, crescer, animar altura não recapturam).
+- Em repouso a captura acontece a cada 330 ms enquanto o fundo muda e a cada 1,5 s quando ele fica estável (3 capturas iguais).
+- `scripts/frame-sequence.ps1` registra quadros em sequência (com `-NoTrigger` mede o repouso; sem ele aciona Alt+Espaço e mede a abertura do launcher).
+
 ## Como testar
 
 1. `scripts/pomar-windows.ps1` lista as janelas visíveis do Pomar; a coluna `affinity` deve ser 0 em todas (fora do instante da captura).

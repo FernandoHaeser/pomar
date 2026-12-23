@@ -7,15 +7,44 @@ body {
   inset: 0 0 auto 0;
   padding: 10px;
   opacity: 0;
-  transform: translateY(-4px) scale(0.985);
+  transform: translateY(-6px) scale(0.965);
   transform-origin: 50% 0;
-  transition: opacity 0.1s ease, transform 0.12s ease-in;
+  transition: opacity 0.09s ease-in, transform 0.12s ease-in;
 }
 
 #panel.open {
   opacity: 1;
   transform: none;
-  transition: opacity 0.1s ease-out, transform 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.06);
+  transition: opacity 0.08s ease-out, transform 0.34s cubic-bezier(0.18, 1.18, 0.3, 1);
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.row.enter {
+  animation: row-in 0.26s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  animation-delay: calc(var(--i) * 24ms + 50ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #panel,
+  #panel.open {
+    transform: none;
+    transition: opacity 0.05s linear;
+  }
+
+  .row.enter,
+  #list:not(:empty) ~ #hints {
+    animation: none;
+  }
 }
 
 #field {
@@ -178,6 +207,7 @@ body {
 
 #list:not(:empty) ~ #hints {
   display: flex;
+  animation: row-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1) 0.14s both;
 }
 
 kbd {

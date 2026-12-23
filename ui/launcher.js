@@ -23,14 +23,14 @@
     return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
-  function render() {
+  function render(entering) {
     list.innerHTML = state.items
       .map((item, index) => {
         const visual = item.icon
           ? '<img class="glyph-image" alt="" src="' + esc(item.icon) + '">'
           : '<span class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true">' + (glyphs[item.glyph] || glyphs.app) + "</svg></span>";
         return (
-          '<li class="row ' + esc(item.kind) + (index === state.selected ? " selected" : "") + '" role="option" data-index="' + index + '">' +
+          '<li class="row ' + esc(item.kind) + (index === state.selected ? " selected" : "") + (entering ? " enter" : "") + '" style="--i:' + Math.min(index, 8) + '" role="option" data-index="' + index + '">' +
           visual +
           '<span class="text"><span class="title">' + esc(item.title) + "</span>" +
           (item.subtitle ? '<span class="subtitle">' + esc(item.subtitle) + "</span>" : "") +
@@ -120,9 +120,10 @@
       state.shownSeq = payload.seq;
       if (payload.seq !== state.seq && payload.query !== input.value.trim()) return;
       const sameList = payload.items.length === state.items.length && payload.items.every((item, i) => item.id === state.items[i].id);
+      const entering = state.items.length === 0 && payload.items.length > 0;
       state.items = payload.items;
       if (!sameList) state.selected = 0;
-      render();
+      render(entering);
       if (sameList) select(state.selected);
     },
     shown() {

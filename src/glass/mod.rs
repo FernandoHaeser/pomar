@@ -1,4 +1,16 @@
 pub mod contrast;
+
+const BACKDROP_REUSE: Duration = Duration::from_millis(450);
+const CAPTURE_MARGIN: i32 = 48;
+const ACTIVE_INTERVAL_MS: u64 = 330;
+const CALM_INTERVAL_MS: u64 = 1500;
+const CALM_AFTER_STABLE_CAPTURES: u32 = 3;
+
+struct CachedBackdrop {
+    rect: RECT,
+    image: Rgb,
+    at: Instant,
+}
 pub mod render;
 
 use crate::config::GlassSettings;
@@ -111,6 +123,20 @@ impl Control {
     }
 }
 
+#[derive(Clone)]
+pub struct GlassRemote {
+    control: Arc<Control>,
+}
+
+impl GlassRemote {
+    pub fn set_target(&self, rect: RECT) {
+        *self.control.target.lock().unwrap() = Some(rect);
+        self.control.generation.fetch_add(1, Ordering::Relaxed);
+        self.control.boost_until_ms.store(now_ms() + 500, Ordering::Relaxed);
+        self.control.wake();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub radius: f32,
@@ -213,6 +239,10 @@ impl GlassWindow {
         self.control.generation.fetch_add(1, Ordering::Relaxed);
         self.control.boost_until_ms.store(now_ms() + 500, Ordering::Relaxed);
         self.control.wake();
+    }
+
+    pub fn remote(&self) -> GlassRemote {
+        GlassRemote { control: self.control.clone() }
     }
 
     pub fn follow_window(&self, hwnd: HWND) {
@@ -365,6 +395,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     let mut capture_surface: Option<Surface> = None;
     let mut layer_surface: Option<Surface> = None;
     let mut last_hash = 0u64;
+    let mut stable_captures = 0u32;
     let mut last_rect = RECT::default();
     let mut last_generation = 0u32;
     let mut dark;
@@ -379,14 +410,20 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
     let mut stats_started = Instant::now();
     let mut stats_busy = Duration::ZERO;
     let mut dump_counter = 0u32;
-    let mut frozen_backdrop: Option<Rgb> = None;
+    let mut cache: Option<CachedBackdrop> = None;
     let mut shown_opacity = 255.0f32;
     let mut last_opacity_sent = -1i32;
     let mut last_tick = Instant::now();
 
     while !control.stop.load(Ordering::Relaxed) {
         let boosted = now_ms() < control.boost_until_ms.load(Ordering::Relaxed);
-        let interval = if boosted { 16 } else { 330 };
+        let interval = if boosted {
+            16
+        } else if stable_captures >= CALM_AFTER_STABLE_CAPTURES {
+            CALM_INTERVAL_MS
+        } else {
+            ACTIVE_INTERVAL_MS
+        };
         std::thread::park_timeout(Duration::from_millis(interval));
         let tick_elapsed = last_tick.elapsed();
         last_tick = Instant::now();
@@ -443,19 +480,34 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         } else if let Some(source) = debug().backdrop.as_ref() {
             backdrop_image = source.crop(rect);
         } else {
-            if capture_surface.as_ref().map(|s| (s.width, s.height)) != Some((width, height)) {
-                capture_surface = Surface::new(width, height);
-            }
-            let Some(surface) = capture_surface.as_mut() else { continue };
-            if debug().capturable && frozen_backdrop.as_ref().is_some_and(|f| f.width == width as usize) {
-                backdrop_image = Rgb {
-                    width: width as usize,
-                    height: height as usize,
-                    data: frozen_backdrop.as_ref().unwrap().data.clone(),
-                };
+            let reusable = cache.as_ref().filter(|c| {
+                (debug().capturable || (boosted && c.at.elapsed() < BACKDROP_REUSE))
+                    && c.rect.left <= rect.left
+                    && c.rect.top <= rect.top
+                    && c.rect.right >= rect.right
+                    && c.rect.bottom >= rect.bottom
+            });
+            if let Some(cached) = reusable {
+                backdrop_image = cached.image.subimage(
+                    (rect.left - cached.rect.left) as usize,
+                    (rect.top - cached.rect.top) as usize,
+                    width as usize,
+                    height as usize,
+                );
             } else {
+                let wide = RECT {
+                    left: rect.left - CAPTURE_MARGIN,
+                    top: rect.top - CAPTURE_MARGIN,
+                    right: rect.right + CAPTURE_MARGIN,
+                    bottom: rect.bottom + CAPTURE_MARGIN,
+                };
+                let (wide_width, wide_height) = (wide.right - wide.left, wide.bottom - wide.top);
+                if capture_surface.as_ref().map(|s| (s.width, s.height)) != Some((wide_width, wide_height)) {
+                    capture_surface = Surface::new(wide_width, wide_height);
+                }
+                let Some(surface) = capture_surface.as_mut() else { continue };
                 let capture_started = Instant::now();
-                if !capture(surface, rect) {
+                if !capture(surface, wide) {
                     continue;
                 }
                 capture_ms = capture_started.elapsed().as_secs_f32() * 1000.0;
@@ -467,10 +519,10 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
                         for px in opaque.chunks_mut(4) {
                             px[3] = 255;
                         }
-                        dump_png(dir, &format!("{name}-backdrop"), width as u32, height as u32, &opaque);
+                        dump_png(dir, &format!("{name}-backdrop"), wide_width as u32, wide_height as u32, &opaque);
                     }
                 }
-                let mut image = Rgb::from_bgra(surface.pixels(), width as usize, height as usize);
+                let mut image = Rgb::from_bgra(surface.pixels(), wide_width as usize, wide_height as usize);
                 let (vx, vy, vw, vh) = unsafe {
                     (
                         GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -481,19 +533,21 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
                 };
                 render::extend_edges(
                     &mut image,
-                    vx - rect.left,
-                    vy - rect.top,
-                    vx + vw - rect.left,
-                    vy + vh - rect.top,
+                    vx - wide.left,
+                    vy - wide.top,
+                    vx + vw - wide.left,
+                    vy + vh - wide.top,
                 );
-                backdrop_image = image;
-                if debug().capturable {
-                    frozen_backdrop = Some(Rgb {
-                        width: backdrop_image.width,
-                        height: backdrop_image.height,
-                        data: backdrop_image.data.clone(),
-                    });
-                }
+                backdrop_image =
+                    image.subimage(CAPTURE_MARGIN as usize, CAPTURE_MARGIN as usize, width as usize, height as usize);
+                cache = Some(CachedBackdrop { rect: wide, image, at: Instant::now() });
+            }
+        }
+        if hash != 0 {
+            if hash == last_hash {
+                stable_captures = stable_captures.saturating_add(1);
+            } else {
+                stable_captures = 0;
             }
         }
         if hash != 0

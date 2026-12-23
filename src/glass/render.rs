@@ -70,6 +70,18 @@ impl Rgb {
         out
     }
 
+    pub fn subimage(&self, x0: usize, y0: usize, width: usize, height: usize) -> Rgb {
+        let mut out = Rgb::new(width, height);
+        for y in 0..height {
+            let source_y = (y0 + y).min(self.height.saturating_sub(1));
+            let from = (source_y * self.width + x0.min(self.width.saturating_sub(1))) * 3;
+            let take = width.min(self.width.saturating_sub(x0)) * 3;
+            let to = y * width * 3;
+            out.data[to..to + take].copy_from_slice(&self.data[from..from + take]);
+        }
+        out
+    }
+
     pub fn extreme_color(&self, x0: usize, y0: usize, x1: usize, y1: usize, brightest: bool) -> [f32; 3] {
         let mut best = [0.5; 3];
         let mut best_value = if brightest { -1.0 } else { 2.0 };
