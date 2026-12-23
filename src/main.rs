@@ -103,6 +103,22 @@ fn delayed(proxy: &EventLoopProxy<UserEvent>, millis: u64, event: fn() -> UserEv
     });
 }
 
+fn watch_scale(proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let mut known = placement::monitor_scale();
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            let current = placement::monitor_scale();
+            if (current - known).abs() > f64::EPSILON {
+                known = current;
+                let _ = proxy.send_event(UserEvent::Relayout);
+                std::thread::sleep(Duration::from_millis(700));
+                let _ = proxy.send_event(UserEvent::Relayout);
+            }
+        }
+    });
+}
+
 struct App {
     proxy: EventLoopProxy<UserEvent>,
     config_path: PathBuf,
@@ -114,7 +130,7 @@ struct App {
     dock_window: Window,
     dock_webview: WebView,
     dock: Dock,
-    bar_window: Window,
+    _bar_window: Window,
     bar_webview: WebView,
     bar: Bar,
     bar_enabled: bool,
@@ -146,7 +162,7 @@ impl App {
     }
 
     fn scale(&self) -> f64 {
-        self.dock_window.scale_factor()
+        placement::monitor_scale()
     }
 
     fn eval_dock(&self, script: &str) {
@@ -185,7 +201,7 @@ impl App {
         if !self.bar_enabled {
             return;
         }
-        let scale = self.bar_window.scale_factor();
+        let scale = self.scale();
         let mut bar = self.config.bar.clone();
         bar.reserve_work_area &= self.config.desktop.reserve_area;
         self.bar.relayout(&bar, &self.config.glass, scale);
@@ -753,7 +769,7 @@ impl App {
                     } else {
                         (placement::primary_monitor().full.top, 0)
                     };
-                    let scale = self.bar_window.scale_factor();
+                    let scale = self.scale();
                     self.popover.place(width, height, scale, bar_bottom, origin_x, &self.config.glass);
                     if !self.popover.visible {
                         self.popover.show(self.proxy.clone());
@@ -968,6 +984,11 @@ impl App {
                     self.hide_launcher();
                 }
             }
+            Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                self.relayout_all();
+                delayed(&self.proxy, 500, || UserEvent::Relayout);
+                delayed(&self.proxy, 1500, || UserEvent::Relayout);
+            }
             Event::WindowEvent { window_id, event: WindowEvent::Moved(position), .. } => {
                 if let Some(settings) = self.settings.as_ref().filter(|s| s.window.id() == window_id) {
                     settings.follow(position);
@@ -1077,6 +1098,7 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    watch_scale(proxy.clone());
 
     let mut web_context = ui::web_context();
     let dock_window = ui::make_face(&event_loop, "Pomar");
@@ -1151,7 +1173,7 @@ fn main() {
         dock_window,
         dock_webview,
         dock,
-        bar_window,
+        _bar_window: bar_window,
         bar_webview,
         bar,
         bar_enabled,

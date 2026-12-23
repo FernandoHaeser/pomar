@@ -65,6 +65,22 @@ pub fn primary_monitor() -> MonitorAreas {
     }
 }
 
+pub fn dpi_to_scale(dpi: u32) -> f64 {
+    if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
+}
+
+pub fn monitor_scale() -> f64 {
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let (mut x, mut y) = (0u32, 0u32);
+        match GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) {
+            Ok(()) => dpi_to_scale(x),
+            Err(_) => 1.0,
+        }
+    }
+}
+
 pub struct DockLayout {
     pub edge: Edge,
     pub edge_position: i32,
@@ -190,6 +206,14 @@ pub fn apply(face: isize, shelf: isize, geometry: &Geometry, edge: Edge, offset:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dpi_maps_to_the_windows_scale_steps() {
+        assert_eq!(super::dpi_to_scale(96), 1.0);
+        assert_eq!(super::dpi_to_scale(120), 1.25);
+        assert_eq!(super::dpi_to_scale(144), 1.5);
+        assert_eq!(super::dpi_to_scale(0), 1.0);
+    }
+
     use super::*;
 
     fn monitor() -> MonitorAreas {
