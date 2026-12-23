@@ -81,3 +81,12 @@ Capturas: `docs/img/round2-scene-dune.png` (dock e barra), `docs/img/round2-dock
 - Reinício do `explorer.exe` com a barra oculta, e o `restore_if_stuck` na partida seguinte a uma falha real.
 - Telas do instalador além de boas-vindas e final (licença, opções com o seletor de pasta, progresso, confirmação de desinstalação) e o idioma pt-BR não foram revisados visualmente. Na primeira execução da interface o instalador avançou até o fim após um único clique roteirizado; a causa não foi identificada.
 - Assinatura de código: o instalador não é assinado, então o SmartScreen pode avisar.
+
+## Segunda rodada do QA (23/12/2026)
+
+- **Área útil na saída:** `original_work` guardava a área já reduzida pela barra e pelo dock do Pomar (`[48,36,1920,918]`) e a saída a reaplicava. Agora a área final é calculada pela geometria da barra nativa (monitor menos a faixa da barra), depois de liberar os appbars, com guarda de órfão (`work-guard.json`) e um único watchdog por processo. Medido: fluxo do QA (altura 36, ícones 72, margem 31, reserva do dock, ocultar a barra nativa desligar e ligar, WM_CLOSE) termina em `48,0,1872x1080`; encerrar o processo à força também restaura em 5 s.
+- **Escala do Windows:** `scripts/set-scale.ps1 -Percent N` troca a escala pela API de configuração de vídeo (a mesma do Configurações). As janelas do Pomar não recebiam `WM_DPICHANGED`; a escala passou a vir do DPI efetivo do monitor, com uma vigia de 400 ms. Medido a 125% e 150%, ao vivo e na partida a frio: dock 772x193 e 928x231 (de 618x154), barra com 35 e 42 px, ampliação e rótulo dentro do vidro.
+- **Vidro fora de lugar:** o quadro em renderização gravava a posição antiga (UpdateLayeredWindow) por cima da nova; agora a posição é relida antes de gravar. Resolve a barra sem escurecimento (relógio 1,2 para 7,7) e o vidro do dock abaixo da tela ao desligar o auto-ocultar ou trocar de borda.
+- **Contraste:** o segmento selecionado e os inativos das Configurações subiram para 14,5 e 8,8 (eram 2,92 e 3,4); teste unitário cobre claro e escuro.
+- **Win+X:** reposicionar dock e barra deixou de recolocá-las acima de menus do shell já abertos.
+- **Limites medidos:** rajadas da tecla Windows e dock ausente na captura estão em `docs/launcher.md` e `docs/capture-compat.md`. Bloqueio e desbloqueio de sessão não foram validados.
