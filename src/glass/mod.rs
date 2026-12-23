@@ -3,7 +3,7 @@ pub mod contrast;
 const BACKDROP_REUSE: Duration = Duration::from_millis(450);
 const CAPTURE_MARGIN: i32 = 48;
 const ACTIVE_INTERVAL_MS: u64 = 330;
-const CALM_INTERVAL_MS: u64 = 1500;
+const CALM_INTERVAL_MS: u64 = 4000;
 const CALM_AFTER_STABLE_CAPTURES: u32 = 3;
 
 struct CachedBackdrop {
@@ -460,7 +460,23 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         } else {
             ACTIVE_INTERVAL_MS
         };
-        std::thread::park_timeout(Duration::from_millis(interval));
+        let waiting_since = Instant::now();
+        let generation_at_wait = control.generation.load(Ordering::Relaxed);
+        loop {
+            let remaining = Duration::from_millis(interval).saturating_sub(waiting_since.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::park_timeout(remaining.min(THEME_POLL));
+            if control.stop.load(Ordering::Relaxed)
+                || control.generation.load(Ordering::Relaxed) != generation_at_wait
+                || now_ms() < control.boost_until_ms.load(Ordering::Relaxed)
+                || control.reveal.load(Ordering::Relaxed)
+                || crate::system::theme::is_dark() != windows_dark
+            {
+                break;
+            }
+        }
         let tick_elapsed = last_tick.elapsed();
         last_tick = Instant::now();
         let revealing = control.reveal.load(Ordering::Relaxed);
