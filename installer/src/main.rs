@@ -5,6 +5,7 @@ mod install;
 mod locale;
 mod paths;
 mod payload;
+mod process;
 mod registry;
 mod shell;
 mod ui;
@@ -99,7 +100,7 @@ fn silent_install(options: &Options) -> i32 {
 
 fn silent_uninstall(dir: &Path, options: &Options) -> i32 {
     shell::init_com();
-    let result = install::run_uninstall(dir, options.remove_settings, &mut |_, _| {});
+    let result = install::run_uninstall(dir, options.remove_settings, payload::POMAR_EXE, &mut |_, _| {});
     if let Ok(exe) = std::env::current_exe() {
         schedule_self_delete(&exe);
     }
@@ -257,7 +258,7 @@ fn spawn_uninstall(proxy: EventLoopProxy<AppEvent>, dir: PathBuf, remove_setting
             let _ = proxy.send_event(AppEvent::Progress(step.key(), percent));
             std::thread::sleep(std::time::Duration::from_millis(STEP_PAUSE_MS));
         };
-        let result = install::run_uninstall(&dir, remove_settings, &mut report);
+        let result = install::run_uninstall(&dir, remove_settings, payload::POMAR_EXE, &mut report);
         let _ = proxy.send_event(AppEvent::Finished(result));
     });
 }

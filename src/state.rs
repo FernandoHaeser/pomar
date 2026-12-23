@@ -58,6 +58,7 @@ pub enum UserEvent {
     Settings(Sections),
     Tray(TrayAction),
     Relayout,
+    Quit,
     ShellRestarted,
     DockDropHint(bool),
     DockDrop(Vec<PathBuf>),

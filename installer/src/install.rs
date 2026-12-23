@@ -1,11 +1,7 @@
 use crate::args::Options;
 use crate::paths::{self, EXE_NAME, LICENSE_NAME, UNINSTALLER_NAME};
-use crate::{registry, shell};
-use std::os::windows::process::CommandExt;
+use crate::{process, registry, shell};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -36,19 +32,9 @@ pub struct Payload<'a> {
     pub version: &'a str,
 }
 
-fn quiet(program: &Path) -> Command {
-    let mut command = Command::new(program);
-    command.creation_flags(CREATE_NO_WINDOW);
-    command
-}
-
-pub fn stop_running(dir: &Path) {
-    let installed = dir.join(EXE_NAME);
-    let _ = quiet(&crate::paths::system_tool("taskkill.exe")).args(["/F", "/IM", EXE_NAME]).status();
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    if installed.exists() {
-        let _ = quiet(&installed).arg("--restore-taskbar").status();
-    }
+pub fn stop_running(dir: &Path, payload_exe: &[u8]) -> Result<(), String> {
+    process::stop_installed(&dir.join(EXE_NAME))?;
+    process::restore_with_embedded(payload_exe)
 }
 
 pub fn write_files(dir: &Path, payload: &Payload, self_exe: &Path) -> Result<(), String> {
@@ -110,7 +96,7 @@ pub fn run_install(
     report: &mut dyn FnMut(Step, u8),
 ) -> Result<(), String> {
     report(Step::Stop, 5);
-    stop_running(dir);
+    stop_running(dir, payload.exe)?;
 
     report(Step::Files, 20);
     write_files(dir, payload, self_exe)?;
@@ -156,12 +142,17 @@ pub fn remove_installed_files(dir: &Path) {
     let _ = std::fs::remove_dir(dir);
 }
 
-pub fn run_uninstall(dir: &Path, remove_settings: bool, report: &mut dyn FnMut(Step, u8)) -> Result<(), String> {
+pub fn run_uninstall(
+    dir: &Path,
+    remove_settings: bool,
+    payload_exe: &[u8],
+    report: &mut dyn FnMut(Step, u8),
+) -> Result<(), String> {
     if !dir.join(UNINSTALLER_NAME).exists() && !dir.join(EXE_NAME).exists() {
         return Err("not_installed".into());
     }
     report(Step::Stop, 10);
-    stop_running(dir);
+    stop_running(dir, payload_exe)?;
 
     report(Step::Shortcuts, 35);
     if let Some(link) = paths::start_menu_shortcut() {
@@ -263,9 +254,21 @@ mod tests {
     fn uninstall_refuses_a_folder_that_is_not_an_install() {
         let root = temp_dir("notinstalled");
         let mut calls = 0;
-        let result = run_uninstall(&root, false, &mut |_, _| calls += 1);
+        let result = run_uninstall(&root, false, b"", &mut |_, _| calls += 1);
         assert_eq!(result, Err("not_installed".into()));
         assert_eq!(calls, 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_preexisting_pomar_exe_in_the_target_is_never_executed_or_touched() {
+        let root = temp_dir("sentinel");
+        let marker = root.join("ran.txt");
+        let sentinel = root.join(EXE_NAME);
+        std::fs::write(&sentinel, b"not an executable").unwrap();
+        assert_eq!(process::stop_installed(&sentinel), Ok(()));
+        assert!(!marker.exists());
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"not an executable");
         let _ = std::fs::remove_dir_all(root);
     }
 

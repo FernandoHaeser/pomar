@@ -10,6 +10,8 @@ mod capture_probe;
 mod config;
 mod desktop_icons;
 mod dock;
+mod exit_name;
+mod exit_request;
 mod glass;
 mod hotkey;
 mod icons;
@@ -1031,6 +1033,7 @@ impl App {
             Event::UserEvent(UserEvent::Settings(sections)) => self.on_settings_from_file(sections),
             Event::UserEvent(UserEvent::Tray(action)) => self.handle_tray(action, target),
             Event::UserEvent(UserEvent::Relayout) => self.relayout_all(),
+            Event::UserEvent(UserEvent::Quit) => self.quit(control_flow),
             Event::UserEvent(UserEvent::DockDropHint(active)) => {
                 self.eval_dock(&format!("window.pomar && window.pomar.dropHint({active})"));
             }
@@ -1222,6 +1225,7 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    exit_request::listen(proxy.clone());
     watch_scale(proxy.clone());
     watch_shell(proxy.clone());
 

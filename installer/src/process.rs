@@ -1,0 +1,207 @@
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, SetEvent, WaitForSingleObject,
+};
+use windows::core::{HSTRING, PWSTR};
+
+#[path = "../../src/exit_name.rs"]
+mod exit_name;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const EXIT_WAIT: Duration = Duration::from_secs(20);
+const RESTORE_WAIT: Duration = Duration::from_secs(30);
+
+pub fn normalize(path: &str) -> String {
+    path.trim_start_matches(r"\\?\").replace('/', "\\").to_lowercase()
+}
+
+pub fn same_image(a: &str, b: &str) -> bool {
+    normalize(a) == normalize(b)
+}
+
+fn image_path(pid: u32) -> Option<String> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = vec![0u16; 1024];
+        let mut length = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length);
+        let _ = CloseHandle(handle);
+        result.ok()?;
+        Some(String::from_utf16_lossy(&buffer[..length as usize]))
+    }
+}
+
+pub fn pids_running_image(exe: &Path) -> Vec<u32> {
+    let wanted = exe.to_string_lossy().to_string();
+    let mut found = Vec::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        let file_name = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        while more {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
+            if name == file_name && image_path(entry.th32ProcessID).is_some_and(|path| same_image(&path, &wanted)) {
+                found.push(entry.th32ProcessID);
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    found
+}
+
+pub fn request_exit(exe: &Path) -> bool {
+    let name = exit_name::event_name(&exe.to_string_lossy());
+    unsafe {
+        let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, &HSTRING::from(name)) else { return false };
+        let signaled = SetEvent(event).is_ok();
+        let _ = CloseHandle(event);
+        signaled
+    }
+}
+
+pub fn wait_for_exit(pids: &[u32], timeout: Duration) -> bool {
+    let started = Instant::now();
+    for pid in pids {
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, *pid) };
+        let Ok(handle) = handle else { continue };
+        let remaining = timeout.saturating_sub(started.elapsed());
+        let status = unsafe { WaitForSingleObject(handle, remaining.as_millis().min(u128::from(u32::MAX)) as u32) };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        if status != WAIT_OBJECT_0 {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn stop_installed(exe: &Path) -> Result<(), String> {
+    let pids = pids_running_image(exe);
+    if pids.is_empty() {
+        return Ok(());
+    }
+    if !request_exit(exe) {
+        return Err("app_still_running".into());
+    }
+    if !wait_for_exit(&pids, EXIT_WAIT) {
+        return Err("app_still_running".into());
+    }
+    Ok(())
+}
+
+pub fn recovery_files() -> Vec<PathBuf> {
+    let Some(local) = crate::paths::local_data_dir() else { return Vec::new() };
+    ["taskbar-state.json", "desktop-icons.json", "work-guard.json"].iter().map(|n| local.join(n)).collect()
+}
+
+fn any_exists(files: &[PathBuf]) -> bool {
+    files.iter().any(|p| p.exists())
+}
+
+pub fn restore_with_embedded(payload: &[u8]) -> Result<(), String> {
+    restore_files_with_embedded(payload, &recovery_files())
+}
+
+pub fn restore_files_with_embedded(payload: &[u8], files: &[PathBuf]) -> Result<(), String> {
+    if !any_exists(files) {
+        return Ok(());
+    }
+    if payload.is_empty() {
+        return Err("recovery_failed".into());
+    }
+    let temp = std::env::temp_dir().join(format!(
+        "pomar-restore-{}-{}.exe",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    ));
+    let write = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp);
+    let mut file = write.map_err(|_| "recovery_failed".to_string())?;
+    std::io::Write::write_all(&mut file, payload).map_err(|_| "recovery_failed".to_string())?;
+    drop(file);
+    let child = Command::new(&temp).arg("--restore-taskbar").creation_flags(CREATE_NO_WINDOW).spawn();
+    let outcome = match child {
+        Ok(mut child) => {
+            let started = Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break Ok(()),
+                    Ok(None) if started.elapsed() > RESTORE_WAIT => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err("recovery_failed".to_string());
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                    Err(_) => break Err("recovery_failed".to_string()),
+                }
+            }
+        }
+        Err(_) => Err("recovery_failed".to_string()),
+    };
+    let _ = std::fs::remove_file(&temp);
+    outcome?;
+    if any_exists(files) { Err("recovery_failed".into()) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_comparison_ignores_case_slashes_and_extended_prefix() {
+        assert!(same_image(r"C:\Apps\Pomar\pomar.exe", r"\\?\c:/apps/pomar/POMAR.exe"));
+        assert!(!same_image(r"C:\Apps\Pomar\pomar.exe", r"C:\Other\pomar.exe"));
+    }
+
+    #[test]
+    fn nothing_is_stopped_when_no_process_runs_from_that_path() {
+        let missing = std::env::temp_dir().join("pomar-no-such-folder").join("pomar.exe");
+        assert!(pids_running_image(&missing).is_empty());
+        assert_eq!(stop_installed(&missing), Ok(()));
+    }
+
+    #[test]
+    fn restore_is_skipped_without_recovery_files_and_refuses_an_empty_payload_with_them() {
+        let dir = std::env::temp_dir().join(format!("pomar-recovery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("taskbar-state.json");
+        assert_eq!(restore_files_with_embedded(b"", std::slice::from_ref(&file)), Ok(()));
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(restore_files_with_embedded(b"", std::slice::from_ref(&file)), Err("recovery_failed".into()));
+        assert!(file.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn current_test_process_is_found_by_its_own_image_path() {
+        let me = std::env::current_exe().unwrap();
+        assert!(pids_running_image(&me).contains(&std::process::id()));
+    }
+
+    #[test]
+    fn exit_request_reaches_only_the_event_of_that_exact_path() {
+        use windows::Win32::System::Threading::CreateEventW;
+        let exe = std::env::temp_dir().join(format!("pomar-evt-{}", std::process::id())).join("pomar.exe");
+        let other = std::env::temp_dir().join(format!("pomar-evt-other-{}", std::process::id())).join("pomar.exe");
+        let name = exit_name::event_name(&exe.to_string_lossy());
+        let event = unsafe { CreateEventW(None, false, false, &HSTRING::from(name)) }.unwrap();
+        assert!(!request_exit(&other));
+        assert!(request_exit(&exe));
+        let status = unsafe { WaitForSingleObject(event, 1000) };
+        assert_eq!(status, WAIT_OBJECT_0);
+        unsafe {
+            let _ = CloseHandle(event);
+        }
+    }
+}
