@@ -120,7 +120,7 @@ Modo silencioso, para scripts:
 | `/LAUNCH` | Abre o Pomar ao terminar |
 | `/lang=pt` ou `/lang=en` | Idioma da janela |
 
-**Desinstalar:** "Aplicativos instalados" do Windows, ou `uninstall.exe` na pasta do app (`/S` para silencioso; o código de saída reflete o resultado real; `/REMOVESETTINGS` para apagar também o `config.json` e suas cópias em `%APPDATA%\Pomar`, mantendo a pasta `Pinned`). O desinstalador pede ao Pomar que saia e espera a restauração da barra de tarefas; se o Pomar não fechar, ele para sem remover nada e pede que você o feche. A pasta de instalação só perde os arquivos que o instalador criou, e o instalador só grava em uma pasta vazia ou em uma instalação anterior do Pomar.
+**Desinstalar:** "Aplicativos instalados" do Windows, ou `uninstall.exe` na pasta do app (`/S` para silencioso; o código de saída reflete o resultado da remoção de arquivos, atalhos e dados, mas a exclusão final do próprio `uninstall.exe` e da entrada em "Aplicativos instalados" acontece logo depois que ele termina e, se falhar, a entrada permanece para você tentar de novo; `/REMOVESETTINGS` para apagar também o `config.json` e suas cópias em `%APPDATA%\Pomar`, mantendo a pasta `Pinned`). O desinstalador pede ao Pomar que saia e espera a restauração da barra de tarefas; se o Pomar não fechar, ele para sem remover nada e pede que você o feche. A pasta de instalação só perde os arquivos que o instalador criou, e o instalador só grava em uma pasta vazia ou em uma instalação anterior do Pomar. Mesmo com `/D=`, o instalador também grava fora dessa pasta: atalho no Menu Iniciar (e na Área de Trabalho, se pedido), chaves do usuário no registro (desinstalação e, se pedido, início com o Windows) e `%APPDATA%\Pomar\config.json` (opção de ocultar a barra do Windows). Se o `config.json` existir e estiver inválido ou com tipos errados, ele é preservado e essa opção não é gravada.
 
 ### Compilar do código
 
@@ -162,7 +162,7 @@ O Pomar não envia dados para a rede, não tem telemetria e não verifica atuali
 
 **Teclado.** Para abrir o launcher, um processo auxiliar (`pomar.exe --key-helper`) instala um gancho de teclado global. Ele recebe todas as teclas, mas só reage à tecla Windows sozinha, a `Win+S`, `Win+Q` e `Ctrl+Esc` (que passam a abrir o launcher do Pomar em vez do Menu Iniciar ou da Pesquisa do Windows) e ao atalho configurado (padrão `Alt+Space`). O texto digitado não é gravado nem enviado: o auxiliar só informa ao Pomar "abrir/fechar" e guarda contagens e latências agregadas. Para devolver essas teclas ao Windows, use `"launcher": { "take_over_win_key": false }`; para desligar o launcher, `"launcher": { "enabled": false }`.
 
-**Arquivos criados** (nada é gravado fora destas pastas, exceto as mudanças de estado do Windows descritas acima):
+**Arquivos criados** (além das pastas abaixo, o instalador cria atalhos e chaves de registro do usuário, e o Pomar muda o estado do Windows descrito acima):
 
 | Local | O que guarda |
 | --- | --- |

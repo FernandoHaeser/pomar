@@ -31,7 +31,7 @@ Primeira release pública, publicada como pré-lançamento. Funciona e tem insta
 - Sem botão na barra de tarefas (só bandeja); a barra do Windows é ocultada e a restauração é tentada ao sair, em falha (vigia) e no próximo início.
 - Launcher com atalho global (intercepta a tecla Windows, Win+S, Win+Q e Ctrl+Esc por padrão; histórico local ligado por padrão) e preservação do layout dos ícones da área de trabalho. Veja a seção de privacidade do README.
 - Em execução há até três processos `pomar.exe` (principal, auxiliar do teclado e vigia).
-- Instalador e desinstalador próprios, por usuário, sem administrador, em português ou inglês, com modo silencioso (código de saída real). Só gravam em pasta vazia ou instalação anterior, pedem ao Pomar que saia em vez de encerrá-lo à força e incluem os avisos de terceiros (`THIRD-PARTY-NOTICES.txt`). Cada release traz o instalador, um `.zip` portátil e `SHA256SUMS.txt`.
+- Instalador e desinstalador próprios, por usuário, sem administrador, em português ou inglês, com modo silencioso (código de saída real). Só gravam a pasta de instalação em pasta vazia ou instalação anterior (atalhos, registro do usuário e `%APPDATA%\Pomar\config.json` ficam fora dela), pedem ao Pomar que saia em vez de encerrá-lo à força e incluem os avisos de terceiros (`THIRD-PARTY-NOTICES.txt`). Cada release traz o instalador, um `.zip` portátil e `SHA256SUMS.txt`.
 
 ### Limitações conhecidas
 
