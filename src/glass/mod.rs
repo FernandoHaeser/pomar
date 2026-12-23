@@ -416,6 +416,16 @@ fn degrade(q: Quality) -> Quality {
     }
 }
 
+const THEME_POLL: Duration = Duration::from_millis(400);
+
+fn resolve_dark(mode: &str, windows_dark: bool) -> bool {
+    match mode {
+        "dark" => true,
+        "light" => false,
+        _ => windows_dark,
+    }
+}
+
 fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dyn Fn(bool) + Send>) {
     let hwnd = HWND(handle as *mut c_void);
     let mut capture_surface: Option<Surface> = None;
@@ -576,7 +586,17 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
                 stable_captures = 0;
             }
         }
+        let mut theme_changed = false;
+        if windows_theme_checked.elapsed() > THEME_POLL {
+            windows_theme_checked = Instant::now();
+            let now_dark = crate::system::theme::is_dark();
+            if now_dark != windows_dark {
+                windows_dark = now_dark;
+                theme_changed = true;
+            }
+        }
         if hash != 0
+            && !theme_changed
             && hash == last_hash
             && !rect_changed
             && generation == last_generation
@@ -592,15 +612,7 @@ fn run(name: &'static str, handle: isize, control: Arc<Control>, on_mode: Box<dy
         last_opacity_sent = shown_opacity as i32;
 
         let pad = shape.pad.max(0) as usize;
-        if windows_theme_checked.elapsed() > Duration::from_millis(1500) {
-            windows_theme_checked = Instant::now();
-            windows_dark = crate::system::theme::is_dark();
-        }
-        dark = match settings.mode.as_str() {
-            "dark" => true,
-            "light" => false,
-            _ => windows_dark,
-        };
+        dark = resolve_dark(&settings.mode, windows_dark);
         if announced != Some(dark) {
             announced = Some(dark);
             on_mode(dark);
@@ -745,5 +757,23 @@ fn dump_png(dir: &std::path::Path, name: &str, width: u32, height: u32, bgra_pre
         if let Ok(mut writer) = encoder.write_header() {
             let _ = writer.write_image_data(&rgba);
         }
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn automatic_mode_follows_the_windows_theme_and_fixed_modes_ignore_it() {
+        assert!(resolve_dark("auto", true));
+        assert!(!resolve_dark("auto", false));
+        assert!(resolve_dark("dark", false));
+        assert!(!resolve_dark("light", true));
+    }
+
+    #[test]
+    fn theme_poll_is_fast_enough_to_feel_live() {
+        assert!(THEME_POLL <= Duration::from_millis(500));
     }
 }
