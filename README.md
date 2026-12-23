@@ -64,6 +64,7 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 - [x] Ícones extraídos dos apps, com desenhos próprios para calculadora, terminal, bloco de notas, configurações e pintura, e máscara arredondada nos ícones quadrados
 - [x] Apps fixados por atalhos `.lnk`/`.exe` e/ou lista no `config.json`; abertos e não fixados aparecem depois do separador, com indicador discreto de app aberto
 - [x] Fixar e desafixar: botão direito (**Manter no dock** / **Remover do dock**), arrastar o item para fora do dock, ou arrastar um atalho ou executável do Explorer para cima do dock; veja [docs/dock-fixar.md](docs/dock-fixar.md)
+- [x] Apps abertos e não fixados podem ser reordenados arrastando, e o dock se reorganiza sozinho quando apps abrem e fecham
 - [x] Clique abre o app ou traz a janela para frente; reserva da área de trabalho ou auto-ocultar
 
 **Barra superior**
@@ -213,6 +214,7 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `pinned_folder` | Pasta de atalhos que viram itens fixados |
 | `apps` | Lista de apps fixados (`name`, `path`, `args` e `aumid` para apps empacotados); o Pomar grava aqui ao fixar |
 | `pinned_order` | Ordem dos fixados, gravada ao arrastar |
+| `open_order` | Ordem dos apps abertos e não fixados, gravada ao arrastar e ao abrir ou fechar apps |
 | `unpinned` | Itens da `pinned_folder` removidos pelo usuário (o Pomar esconde, não apaga arquivos) |
 | `language` | `auto` (idioma do Windows), `pt-BR` ou `en`, para o menu do dock |
 | `hide_windows_taskbar` | Oculta a barra de tarefas do Windows enquanto o Pomar roda |

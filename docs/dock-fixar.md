@@ -18,7 +18,19 @@ O idioma do menu segue o idioma de exibição do Windows (português ou inglês)
 
 - `apps`: a lista de fixados, em ordem de inclusão. Cada entrada tem `name`, `path`, `args` e, quando o app é empacotado (MSIX ou da Microsoft Store), `aumid`.
 - `pinned_order`: a ordem escolhida ao arrastar. Itens novos entram no fim.
+- `open_order`: a ordem dos apps abertos e não fixados (veja a seção abaixo).
 - `unpinned`: chaves de apps que vêm da pasta `pinned_folder` e foram removidos pelo usuário. O Pomar nunca apaga arquivos da sua pasta de atalhos; ele só esconde o item. Fixar de novo remove a chave daqui.
+
+## Apps abertos e não fixados
+
+Os apps abertos que não estão fixados ficam depois do divisor e também podem ser reordenados arrastando, com os vizinhos deslizando como nos fixados. Regras:
+
+- A reordenação vale só dentro da zona dos abertos: soltar sobre a zona dos fixados não fixa o app nem o move para lá, o item para no primeiro lugar dos abertos. Para fixar, use o menu ou arraste para o dock um `.exe` ou `.lnk`.
+- Um app que abre entra no fim da lista dos abertos. Um app que fecha sai da lista e não deixa lugar reservado; se abrir de novo, volta para o fim.
+- A ordem escolhida não muda sozinha: abrir ou fechar outros apps só adiciona ou remove os próprios itens, sem reembaralhar o resto.
+- A ordem fica em `open_order` no `config.json`, com a mesma chave de identidade dos fixados (AppUserModelID ou caminho). Ao reiniciar o Pomar, os apps que continuam abertos mantêm a posição; quem não estiver aberto naquela hora é esquecido.
+- Fixar um app aberto o tira dessa lista (ele passa para os fixados); desafixar o coloca no fim dos abertos.
+- Um app com várias janelas conta como um item só; o item some quando a última janela fecha.
 
 ## Identidade de um app
 
