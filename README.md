@@ -104,8 +104,8 @@ A instalação é **por usuário**, em `%LOCALAPPDATA%\Programs\Pomar`, **sem ad
 Modo silencioso, para scripts:
 
 ```powershell
-.\pomar-setup-0.2.0.exe /S
-.\pomar-setup-0.2.0.exe /S /D=D:\Apps\Pomar /DESKTOP /NOSTARTUP /KEEPTASKBAR /LAUNCH
+.\pomar-setup-0.0.1-rc.1.exe /S
+.\pomar-setup-0.0.1-rc.1.exe /S /D=D:\Apps\Pomar /DESKTOP /NOSTARTUP /KEEPTASKBAR /LAUNCH
 ```
 
 | Opção | Efeito |

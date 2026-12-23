@@ -1600,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "pomar"
-version = "0.2.0"
+version = "0.0.1-rc.1"
 dependencies = [
  "base64",
  "embed-resource",
@@ -1614,7 +1614,7 @@ dependencies = [
 
 [[package]]
 name = "pomar-installer"
-version = "0.2.0"
+version = "0.0.1-rc.1"
 dependencies = [
  "embed-resource",
  "serde_json",
