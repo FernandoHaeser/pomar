@@ -19,6 +19,7 @@ mod launcher_window;
 mod log;
 mod menu;
 mod menu_window;
+mod open_order;
 mod pins;
 mod placement;
 mod popover;
@@ -549,6 +550,17 @@ impl App {
                     if let Err(e) = config::save_sections(&self.config_path, &self.config) {
                         log::write(&format!("could not save dock order: {e}"));
                     }
+                    self.shared.reload.store(true, Ordering::Relaxed);
+                }
+            }
+            Some("reorder_open") => {
+                let order: Vec<String> = value
+                    .get("order")
+                    .and_then(|v| v.as_array())
+                    .map(|list| list.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let changed = open_order::apply_request(&mut self.shared.open_order.lock().unwrap(), order);
+                if changed {
                     self.shared.reload.store(true, Ordering::Relaxed);
                 }
             }

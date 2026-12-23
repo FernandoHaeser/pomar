@@ -210,6 +210,7 @@ pub struct Config {
     pub show_pomar_item: bool,
     pub pinned_order: Vec<String>,
     pub unpinned: Vec<String>,
+    pub open_order: Vec<String>,
     pub language: String,
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
@@ -242,6 +243,7 @@ impl Default for Config {
             show_running_unpinned: true,
             show_pomar_item: true,
             pinned_order: Vec::new(),
+            open_order: Vec::new(),
             unpinned: Vec::new(),
             language: "auto".into(),
             schema_version: SCHEMA_VERSION,
@@ -319,6 +321,23 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     object.insert("pinned_order".into(), serde_json::to_value(&config.pinned_order).expect("order serializes"));
     object.insert("language".into(), config.language.clone().into());
     object.insert("schema_version".into(), config.schema_version.into());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_string_pretty(&root).expect("config serializes"))?;
+    std::fs::rename(temporary, path)
+}
+
+pub fn save_open_order(path: &Path, order: &[String]) -> std::io::Result<()> {
+    let mut root: serde_json::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .filter(|value: &serde_json::Value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    root.as_object_mut()
+        .expect("object")
+        .insert("open_order".into(), serde_json::to_value(order).expect("order serializes"));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -560,6 +579,21 @@ mod tests {
         assert_eq!(raw["custom"], 1);
         assert_eq!(raw["apps"][1]["aumid"], "V.B!App");
         assert!(raw["apps"][0].get("aumid").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn open_order_is_saved_without_touching_other_keys() {
+        let dir = std::env::temp_dir().join(format!("pomar-open-order-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"custom": 1, "pinned_order": ["x"]}"#).unwrap();
+        save_open_order(&path, &["a".to_string(), "b".to_string()]).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.open_order, ["a", "b"]);
+        assert_eq!(loaded.pinned_order, ["x"]);
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["custom"], 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

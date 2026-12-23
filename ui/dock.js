@@ -53,6 +53,7 @@
     reorder: null,
     pendingOrder: null,
     pendingUntil: 0,
+    pendingPinned: true,
     suppressClick: false,
     deferred: null,
   };
@@ -146,7 +147,7 @@
         }
         onActivate(index, image);
       });
-      if (item.pinned) button.addEventListener("pointerdown", (event) => startReorder(event, index));
+      button.addEventListener("pointerdown", (event) => startReorder(event, index));
       button.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -209,10 +210,10 @@
     return state.items.filter((item) => item.pinned).length;
   }
 
-  function slotPitch() {
-    if (state.slots.length > 1) {
-      const a = state.slots[0].element.getBoundingClientRect();
-      const b = state.slots[1].element.getBoundingClientRect();
+  function slotPitch(start) {
+    if (state.slots.length > start + 1) {
+      const a = state.slots[start].element.getBoundingClientRect();
+      const b = state.slots[start + 1].element.getBoundingClientRect();
       const pitch = state.vertical ? b.top - a.top : b.left - a.left;
       if (pitch > 0) return pitch;
     }
@@ -260,8 +261,10 @@
   function startReorder(event, index) {
     if (event.button !== 0 || state.resizing || state.reorder) return;
     const origin = axisValue(event);
-    const pitch = slotPitch();
-    const count = pinnedCount();
+    const pinnedItem = state.items[index].pinned;
+    const start = pinnedItem ? 0 : pinnedCount();
+    const count = pinnedItem ? start : state.items.length - start;
+    const pitch = slotPitch(start);
     const crossOrigin = state.vertical ? event.clientX : event.clientY;
     const drag = { index, origin, pitch, count, active: false, to: index, pointerId: event.pointerId, removing: false };
     const holder = event.currentTarget;
@@ -278,14 +281,14 @@
         state.slots[index].element.style.zIndex = "5";
         schedule();
       }
-      const lower = -index * pitch;
-      const upper = (count - 1 - index) * pitch;
+      const lower = (start - index) * pitch;
+      const upper = (start + count - 1 - index) * pitch;
       const clamped = Math.max(lower - pitch / 2, Math.min(upper + pitch / 2, offset));
       const crossOffset = crossNow;
       const position = state.settings.position;
-      drag.removing = DockGeometry.isRemoval(position, crossOffset, state.fit.icon);
-      drag.to = drag.removing ? index : DockGeometry.reorderTarget(index, clamped, pitch, count);
-      const lift = DockGeometry.outwardShift(position, crossOffset, state.fit.icon);
+      drag.removing = pinnedItem && DockGeometry.isRemoval(position, crossOffset, state.fit.icon);
+      drag.to = drag.removing ? index : start + DockGeometry.reorderTarget(index - start, clamped, pitch, count);
+      const lift = pinnedItem ? DockGeometry.outwardShift(position, crossOffset, state.fit.icon) : 0;
       state.slots.forEach((slot, i) => {
         if (i === index) placeSlot(slot, clamped, false, lift);
         else placeSlot(slot, DockGeometry.reorderShift(i, index, drag.to, pitch), true, 0);
@@ -307,14 +310,15 @@
       }
       setRemoving(state.slots[index], false);
       placeSlot(state.slots[index], (drag.to - index) * pitch, true, 0);
-      const ids = state.items.filter((item) => item.pinned).map((item) => item.id);
-      const order = DockGeometry.movedOrder(ids, index, drag.to);
+      const ids = state.items.filter((item) => item.pinned === pinnedItem).map((item) => item.id);
+      const order = DockGeometry.movedOrder(ids, index - start, drag.to - start);
       setTimeout(() => {
         state.reorder = null;
         if (drag.to !== index) {
           state.pendingOrder = order;
+          state.pendingPinned = pinnedItem;
           state.pendingUntil = Date.now() + 2500;
-          send({ type: "reorder", order });
+          send({ type: pinnedItem ? "reorder" : "reorder_open", order });
           render(applyPendingOrder(state.deferred ? state.deferred.items : state.items));
         } else {
           state.slots.forEach((slot) => {
@@ -358,7 +362,8 @@
       state.pendingOrder = null;
       return items;
     }
-    const pinned = items.filter((item) => item.pinned);
+    const group = state.pendingPinned;
+    const pinned = items.filter((item) => item.pinned === group);
     const current = pinned.map((item) => item.id);
     if (current.join("\n") === state.pendingOrder.join("\n")) {
       state.pendingOrder = null;
@@ -369,7 +374,7 @@
       return at < 0 ? Number.MAX_SAFE_INTEGER : at;
     };
     const sorted = pinned.slice().sort((a, b) => rank(a) - rank(b));
-    return sorted.concat(items.filter((item) => !item.pinned));
+    return group ? sorted.concat(items.filter((item) => !item.pinned)) : items.filter((item) => item.pinned).concat(sorted);
   }
 
   function makeGrip() {

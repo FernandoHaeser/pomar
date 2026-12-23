@@ -99,6 +99,7 @@ pub struct Shared {
     pub targets: Mutex<HashMap<String, Target>>,
     pub latest_json: Mutex<String>,
     pub reload: AtomicBool,
+    pub open_order: Mutex<Vec<String>>,
 }
 
 #[derive(Serialize, PartialEq, Clone)]
@@ -153,7 +154,8 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
     let mut icon_cache: HashMap<String, Option<String>> = HashMap::new();
     let mut last_settings: Option<Sections> = None;
     let mut last_json = String::new();
-    let mut order: Vec<String> = Vec::new();
+    *shared.open_order.lock().unwrap() = crate::apps::sanitize_order(config.open_order.clone());
+    let mut persisted_order = config.open_order.clone();
 
     loop {
         let changed = modified(&config_path) != config_time;
@@ -175,7 +177,22 @@ fn run(config_path: PathBuf, proxy: EventLoopProxy<UserEvent>, shared: Arc<Share
         }
 
         let windows = running::list(own_pid);
-        let (items, targets) = build_items(&config, &pinned, &windows, &mut icon_cache, &mut order);
+        let present = open_keys(&config, &pinned, &windows);
+        let order = {
+            let mut guard = shared.open_order.lock().unwrap();
+            crate::open_order::reconcile(&mut guard, &present);
+            guard.clone()
+        };
+        if order != persisted_order {
+            match config::save_open_order(&config_path, &order) {
+                Ok(()) => {
+                    persisted_order = order.clone();
+                    config_time = modified(&config_path);
+                }
+                Err(e) => crate::log::write(&format!("could not save open apps order: {e}")),
+            }
+        }
+        let (items, targets) = build_items(&config, &pinned, &windows, &mut icon_cache, &order);
         *shared.targets.lock().unwrap() = targets;
 
         let payload = Payload { items: &items };
@@ -229,7 +246,7 @@ fn build_items(
     pinned: &[PinnedApp],
     windows: &[running::RunningWindow],
     icon_cache: &mut HashMap<String, Option<String>>,
-    order: &mut Vec<String>,
+    order: &[String],
 ) -> (Vec<ItemView>, HashMap<String, Target>) {
     let mut items = Vec::new();
     let mut targets = HashMap::new();
@@ -257,20 +274,7 @@ fn build_items(
     }
 
     if config.show_running_unpinned {
-        let mut unpinned: Vec<&running::RunningWindow> = Vec::new();
-        for window in windows {
-            let is_pinned = pinned.iter().any(|p| window_matches(p, window.aumid.as_deref(), &window.exe_key));
-            let seen = unpinned.iter().any(|u| u.exe_key == window.exe_key);
-            if !is_pinned && !seen {
-                unpinned.push(window);
-            }
-        }
-        order.retain(|key| unpinned.iter().any(|u| &u.exe_key == key));
-        for window in &unpinned {
-            if !order.contains(&window.exe_key) {
-                order.push(window.exe_key.clone());
-            }
-        }
+        let unpinned = unpinned_windows(pinned, windows);
         for key in order.iter() {
             let Some(window) = unpinned.iter().find(|u| &u.exe_key == key) else {
                 continue;
@@ -296,6 +300,28 @@ fn build_items(
         }
     }
     (items, targets)
+}
+
+fn unpinned_windows<'a>(
+    pinned: &[PinnedApp],
+    windows: &'a [running::RunningWindow],
+) -> Vec<&'a running::RunningWindow> {
+    let mut unpinned: Vec<&running::RunningWindow> = Vec::new();
+    for window in windows {
+        let is_pinned = pinned.iter().any(|p| window_matches(p, window.aumid.as_deref(), &window.exe_key));
+        let seen = unpinned.iter().any(|u| u.exe_key == window.exe_key);
+        if !is_pinned && !seen {
+            unpinned.push(window);
+        }
+    }
+    unpinned
+}
+
+fn open_keys(config: &Config, pinned: &[PinnedApp], windows: &[running::RunningWindow]) -> Vec<String> {
+    if !config.show_running_unpinned {
+        return Vec::new();
+    }
+    unpinned_windows(pinned, windows).iter().map(|w| w.exe_key.clone()).collect()
 }
 
 fn unpinned_name(window: &running::RunningWindow) -> String {
