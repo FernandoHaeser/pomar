@@ -38,17 +38,52 @@ pub fn stop_running(dir: &Path, payload_exe: &[u8]) -> Result<(), String> {
     process::restore_with_embedded(payload_exe)
 }
 
+static WRITE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn replace_atomically(
+    dir: &Path,
+    name: &str,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let mut last = None;
+    for _ in 0..16 {
+        let sequence = WRITE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temporary = dir.join(format!(".{name}.{}.{sequence}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
+            Ok(mut file) => {
+                let outcome = write(&mut file).and_then(|_| file.sync_all());
+                drop(file);
+                let outcome = outcome.and_then(|_| std::fs::rename(&temporary, dir.join(name)));
+                if let Err(e) = outcome {
+                    let _ = std::fs::remove_file(&temporary);
+                    return Err(format!("write {name}: {e}"));
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(format!("write {name}: {e}")),
+        }
+    }
+    Err(format!("write {name}: {}", last.map(|e| e.to_string()).unwrap_or_default()))
+}
+
 pub fn write_files(dir: &Path, payload: &Payload, self_exe: &Path) -> Result<(), String> {
     if payload.exe.is_empty() {
         return Err("payload_missing".into());
     }
+    let expected = paths::canonical_key(dir);
     std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    std::fs::write(dir.join(EXE_NAME), payload.exe).map_err(|e| format!("write {EXE_NAME}: {e}"))?;
-    std::fs::write(dir.join(LICENSE_NAME), payload.license).map_err(|e| format!("write {LICENSE_NAME}: {e}"))?;
-    std::fs::write(dir.join(NOTICES_NAME), payload.notices).map_err(|e| format!("write {NOTICES_NAME}: {e}"))?;
+    paths::confirm_reserved_target(dir, &expected).map_err(String::from)?;
+    let put = |name: &str, bytes: &[u8]| replace_atomically(dir, name, |file| std::io::Write::write_all(file, bytes));
+    put(EXE_NAME, payload.exe)?;
+    put(LICENSE_NAME, payload.license.as_bytes())?;
+    put(NOTICES_NAME, payload.notices.as_bytes())?;
     let uninstaller = dir.join(UNINSTALLER_NAME);
-    if self_exe != uninstaller {
-        std::fs::copy(self_exe, &uninstaller).map_err(|e| format!("write {UNINSTALLER_NAME}: {e}"))?;
+    if !paths::same_location(self_exe, &uninstaller) {
+        replace_atomically(dir, UNINSTALLER_NAME, |file| {
+            let mut source = std::fs::File::open(self_exe)?;
+            std::io::copy(&mut source, file).map(|_| ())
+        })?;
     }
     Ok(())
 }
@@ -375,6 +410,29 @@ mod tests {
         assert_eq!(merge_hide_taskbar(&fresh, true), Ok(true));
         let created: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fresh).unwrap()).unwrap();
         assert_eq!(created["hide_windows_taskbar"], true);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn files_linked_to_other_locations_are_replaced_not_written_through() {
+        let root = temp_dir("write-through");
+        let dir = root.join("Pomar");
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = root.join("outside.txt");
+        std::fs::write(&outside, b"someone else").unwrap();
+        std::fs::hard_link(&outside, dir.join(NOTICES_NAME)).unwrap();
+        let payload = Payload { exe: b"exe", license: "lic", notices: "notices", version: "0" };
+        let self_exe = root.join("setup.exe");
+        std::fs::write(&self_exe, b"setup").unwrap();
+        write_files(&dir, &payload, &self_exe).unwrap();
+        assert_eq!(std::fs::read(&outside).unwrap(), b"someone else");
+        assert_eq!(std::fs::read(dir.join(NOTICES_NAME)).unwrap(), b"notices");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
         let _ = std::fs::remove_dir_all(root);
     }
 

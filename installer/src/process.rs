@@ -19,12 +19,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EXIT_WAIT: Duration = Duration::from_secs(20);
 const RESTORE_WAIT: Duration = Duration::from_secs(30);
 
-pub fn normalize(path: &str) -> String {
-    path.trim_start_matches(r"\\?\").replace('/', "\\").to_lowercase()
-}
-
 pub fn same_image(a: &str, b: &str) -> bool {
-    normalize(a) == normalize(b)
+    crate::paths::same_location(Path::new(a), Path::new(b))
 }
 
 fn image_path(pid: u32) -> Option<String> {
