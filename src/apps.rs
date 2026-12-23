@@ -71,7 +71,7 @@ pub fn resolve_pinned(config: &Config) -> Vec<PinnedApp> {
     pinned
 }
 
-pub fn apply_order(pinned: &mut Vec<PinnedApp>, order: &[String]) {
+pub fn apply_order(pinned: &mut [PinnedApp], order: &[String]) {
     if order.is_empty() {
         return;
     }
