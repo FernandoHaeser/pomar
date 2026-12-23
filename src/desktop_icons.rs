@@ -400,6 +400,19 @@ pub fn positions_hold(desktop: &dyn Desktop, saved: &Layout, targets: &[IconPosi
     })
 }
 
+pub fn finalize_outcome(outcome: Restored, confirmed: &[String], holds: impl FnOnce() -> bool) -> Restored {
+    match outcome {
+        Restored::Applied { expected, mismatched: 0 } if expected > 0 => {
+            if confirmed.len() != expected || !holds() {
+                downgraded(outcome)
+            } else {
+                outcome
+            }
+        }
+        other => other,
+    }
+}
+
 fn downgraded(outcome: Restored) -> Restored {
     match outcome {
         Restored::Applied { expected, mismatched: 0 } => Restored::Applied { expected: expected.max(1), mismatched: 1 },
@@ -439,13 +452,39 @@ pub fn restore_on(
     attempts: u32,
     pause: std::time::Duration,
 ) -> Restored {
-    let Some(mut current) = desktop.icons() else { return Restored::Unavailable };
-    let Some(flags) = desktop.flags() else { return Restored::Unavailable };
+    restore_on_confirming(desktop, saved, targets, attempts, pause).0
+}
+
+pub fn restore_on_confirming(
+    desktop: &dyn Desktop,
+    saved: &Layout,
+    targets: &[IconPosition],
+    attempts: u32,
+    pause: std::time::Duration,
+) -> (Restored, Vec<String>) {
+    let outcome = restore_on_inner(desktop, saved, targets, attempts, pause);
+    let confirmed = match outcome.0 {
+        Restored::Applied { mismatched: 0, .. } => outcome.1,
+        _ => Vec::new(),
+    };
+    (outcome.0, confirmed)
+}
+
+fn restore_on_inner(
+    desktop: &dyn Desktop,
+    saved: &Layout,
+    targets: &[IconPosition],
+    attempts: u32,
+    pause: std::time::Duration,
+) -> (Restored, Vec<String>) {
+    let names = |moves: &[(String, i32, i32)]| moves.iter().map(|(name, _, _)| name.clone()).collect::<Vec<_>>();
+    let Some(mut current) = desktop.icons() else { return (Restored::Unavailable, Vec::new()) };
+    let Some(flags) = desktop.flags() else { return (Restored::Unavailable, Vec::new()) };
     if targets.iter().any(|t| !current.iter().any(|(name, _)| *name == t.name)) {
         let Some(stable) =
             stable_reading(|| desktop.icons(), |a, b| sorted_names(a) == sorted_names(b), STABLE_READ_ATTEMPTS, pause)
         else {
-            return Restored::Unavailable;
+            return (Restored::Unavailable, Vec::new());
         };
         current = stable;
     }
@@ -456,26 +495,26 @@ pub fn restore_on(
         targets.iter().filter(|t| present.contains(t.name.as_str())).map(|t| (t.name.clone(), t.x, t.y)).collect();
     let failed = |count: usize| Restored::Applied { expected: count.max(1), mismatched: count.max(1) };
     if (current.is_empty() || moves.is_empty()) && !targets.is_empty() {
-        return Restored::Unavailable;
+        return (Restored::Unavailable, Vec::new());
     }
     if saved.auto_arrange {
         if flags & auto == 0 && !set_flag_with_retries(desktop, auto, auto) {
-            return failed(moves.len());
+            return (failed(moves.len()), Vec::new());
         }
-        return Restored::Applied { expected: 0, mismatched: 0 };
+        return (Restored::Applied { expected: 0, mismatched: 0 }, Vec::new());
     }
     if flags & auto != 0 && !set_flag_with_retries(desktop, auto, 0) {
-        return failed(moves.len());
+        return (failed(moves.len()), Vec::new());
     }
     if moves.is_empty() {
         let wanted = if saved.snap_to_grid { snap } else { 0 };
         if flags & snap != wanted && !set_flag_with_retries(desktop, snap, wanted) {
-            return failed(0);
+            return (failed(0), Vec::new());
         }
-        return Restored::Applied { expected: 0, mismatched: 0 };
+        return (Restored::Applied { expected: 0, mismatched: 0 }, Vec::new());
     }
     if flags & snap != 0 && !set_flag_with_retries(desktop, snap, 0) {
-        return failed(moves.len());
+        return (failed(moves.len()), Vec::new());
     }
     let mismatched_after = |desktop: &dyn Desktop, (tolerance_x, tolerance_y): (i32, i32)| -> usize {
         let Some(after) = desktop.icons() else { return moves.len() };
@@ -519,7 +558,7 @@ pub fn restore_on(
     if !flags_ok {
         mismatched = mismatched.max(1);
     }
-    Restored::Applied { expected: moves.len(), mismatched }
+    (Restored::Applied { expected: moves.len(), mismatched }, names(&moves))
 }
 
 struct ComDesktop {
@@ -602,13 +641,9 @@ pub fn restore_confirming(saved: &Layout) -> (Restored, Vec<String>) {
     set_list_area(list_area_for(work, saved.spacing_x));
     let targets = shifted(saved, work);
     let desktop = ComDesktop { view };
-    let mut outcome = restore_on(&desktop, saved, &targets, 3, std::time::Duration::from_millis(300));
-    let confirmed: Vec<String> = if outcome.confirmed() {
-        let listed = desktop.icons().unwrap_or_default();
-        targets.iter().filter(|t| listed.iter().any(|(name, _)| *name == t.name)).map(|t| t.name.clone()).collect()
-    } else {
-        Vec::new()
-    };
+    let (mut outcome, confirmed) =
+        restore_on_confirming(&desktop, saved, &targets, 3, std::time::Duration::from_millis(300));
+    outcome = finalize_outcome(outcome, &confirmed, || true);
     let mut after = POINT::default();
     if needs_spacing
         && unsafe { desktop.view.view.GetSpacing(&mut after) }.is_ok()
@@ -616,9 +651,7 @@ pub fn restore_confirming(saved: &Layout) -> (Restored, Vec<String>) {
     {
         set_spacing(saved.spacing_x, saved.spacing_y);
         std::thread::sleep(std::time::Duration::from_millis(300));
-        if !positions_hold(&desktop, saved, &targets, &confirmed) {
-            outcome = downgraded(outcome);
-        }
+        outcome = finalize_outcome(outcome, &confirmed, || positions_hold(&desktop, saved, &targets, &confirmed));
     }
     (outcome, confirmed)
 }
@@ -841,9 +874,7 @@ pub fn restore_stored(owner: Option<u32>) -> usize {
     }
     let (mut outcome, confirmed) = restore_confirming(&stored.layout);
     set_list_area(icon_area());
-    if outcome.confirmed() && !recheck_after_area_change(&stored.layout, &confirmed) {
-        outcome = downgraded(outcome);
-    }
+    outcome = finalize_outcome(outcome, &confirmed, || recheck_after_area_change(&stored.layout, &confirmed));
     if read_stored().is_none_or(|now| now.owner_pid != stored.owner_pid) {
         return outcome.moved();
     }
@@ -1378,6 +1409,58 @@ mod tests {
         let a_after = moved.icons.iter().find(|i| i.name == "a").unwrap();
         assert_eq!(shifted(&moved, [0, 0, 0, 0]).iter().find(|i| i.name == "a").unwrap().y, 100);
         assert_eq!(a_after.y, 130);
+    }
+
+    #[test]
+    fn the_confirmed_names_come_from_the_validated_moves_not_from_another_enumeration() {
+        let desktop = FakeDesktop::new(0, Some(named(&["a", "b", "c"])), true);
+        let targets = [target("a", 100, 100), target("b", 200, 200)];
+        let (outcome, confirmed) = restore_on_confirming(&desktop, &Layout::default(), &targets, 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 2, mismatched: 0 });
+        assert_eq!(confirmed, vec!["a".to_string(), "b".to_string()]);
+        let failing = FakeDesktop::new(0, Some(named(&["a", "b"])), false);
+        let (outcome, confirmed) = restore_on_confirming(&failing, &Layout::default(), &targets, 2, NO_PAUSE);
+        assert!(!outcome.confirmed());
+        assert!(confirmed.is_empty());
+    }
+
+    #[test]
+    fn an_incomplete_confirmed_set_never_authorises_deleting_the_copy() {
+        let ok = Restored::Applied { expected: 2, mismatched: 0 };
+        let both = vec!["a".to_string(), "b".to_string()];
+        assert!(finalize_outcome(ok, &both, || true).confirmed());
+        assert!(!finalize_outcome(ok, &both, || false).confirmed());
+        assert!(!finalize_outcome(ok, &[], || true).confirmed());
+        assert!(!finalize_outcome(ok, &["a".to_string()], || true).confirmed());
+        let none = Restored::Applied { expected: 0, mismatched: 0 };
+        assert!(finalize_outcome(none, &[], || false).confirmed());
+    }
+
+    #[test]
+    fn every_unreliable_final_reading_keeps_the_stored_file_through_the_whole_decision() {
+        let targets = [target("a", 100, 100), target("b", 200, 200)];
+        let readings: Vec<IconSnapshot> = vec![
+            Vec::new(),
+            named(&["c"]),
+            vec![("a".into(), (100, 100))],
+            vec![("a".into(), (140, 100)), ("b".into(), (200, 240))],
+        ];
+        for reading in readings {
+            let desktop = FakeDesktop::new(0, Some(named(&["a", "b"])), true);
+            let (outcome, confirmed) = restore_on_confirming(&desktop, &Layout::default(), &targets, 2, NO_PAUSE);
+            assert!(outcome.confirmed());
+            desktop.scripted_listings.borrow_mut().push_back(reading);
+            let decided = finalize_outcome(outcome, &confirmed, || {
+                positions_hold(&desktop, &Layout::default(), &targets, &confirmed)
+            });
+            assert!(after_restore(&sample_stored(), decided).is_some());
+        }
+        let desktop = FakeDesktop::new(0, Some(named(&["a", "b"])), true);
+        let (outcome, confirmed) = restore_on_confirming(&desktop, &Layout::default(), &targets, 2, NO_PAUSE);
+        let decided = finalize_outcome(outcome, &confirmed, || {
+            positions_hold(&desktop, &Layout::default(), &targets, &confirmed)
+        });
+        assert!(after_restore(&sample_stored(), decided).is_none());
     }
 
     #[test]
