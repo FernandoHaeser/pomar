@@ -388,6 +388,11 @@ pub fn restore_on(
     if flags & snap != 0 && !set_flag_with_retries(desktop, snap, 0) {
         return failed(moves.len());
     }
+    let tolerance = if saved.snap_to_grid {
+        POSITION_TOLERANCE.max(saved.spacing_x.max(saved.spacing_y) / 2)
+    } else {
+        POSITION_TOLERANCE
+    };
     let mismatched_after = |desktop: &dyn Desktop| -> usize {
         let Some(after) = desktop.icons() else { return moves.len() };
         let positions: HashMap<&str, (i32, i32)> = after.iter().map(|(n, p)| (n.as_str(), *p)).collect();
@@ -396,7 +401,7 @@ pub fn restore_on(
             .filter(|(name, x, y)| {
                 positions
                     .get(name.as_str())
-                    .is_none_or(|(px, py)| (px - x).abs() > POSITION_TOLERANCE || (py - y).abs() > POSITION_TOLERANCE)
+                    .is_none_or(|(px, py)| (px - x).abs() > tolerance || (py - y).abs() > tolerance)
             })
             .count()
     };
@@ -1038,6 +1043,15 @@ mod tests {
         assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 1 });
         assert!(!outcome.confirmed());
         assert_eq!(*desktop.flags.borrow() & SNAP, SNAP);
+    }
+
+    #[test]
+    fn with_snap_to_grid_a_landing_within_half_a_cell_counts_as_restored() {
+        let mut desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (5, 5))]), true);
+        desktop.snap_shifts_by = 10;
+        let layout = Layout { snap_to_grid: true, spacing_x: 77, spacing_y: 82, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
+        assert!(outcome.confirmed());
     }
 
     #[test]
