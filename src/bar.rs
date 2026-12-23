@@ -38,6 +38,10 @@ impl Bar {
         let px = |v: f64| (v * scale).round() as i32;
         let monitor = placement::primary_monitor();
         let height = px(settings.height as f64);
+        if !settings.auto_hide {
+            self.autohide = None;
+            self.offset.store(0, Ordering::Relaxed);
+        }
         let reserve = settings.reserve_work_area && !settings.auto_hide;
         let top = if reserve {
             self.appbar.reserve(monitor.full, height).top

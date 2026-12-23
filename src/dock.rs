@@ -166,6 +166,7 @@ impl Dock {
         } else {
             self.autohide = None;
             self.offset.store(0, Ordering::Relaxed);
+            self.shelf.set_opacity(255);
         }
         self.extent = (0, 0);
         self.shelf.clear_target();

@@ -128,6 +128,26 @@ pub struct GlassRemote {
     control: Arc<Control>,
 }
 
+#[cfg(test)]
+impl GlassRemote {
+    pub fn detached() -> GlassRemote {
+        GlassRemote {
+            control: Arc::new(Control {
+                settings: Mutex::new(GlassSettings::default()),
+                shape: Mutex::new(Shape { radius: 0.0, pad: 0, tint_strength: 1.0, veil: false }),
+                generation: AtomicU32::new(1),
+                stop: AtomicBool::new(false),
+                boost_until_ms: AtomicU32::new(0),
+                opacity: AtomicU32::new(255),
+                target: Mutex::new(None),
+                follow: AtomicIsize::new(0),
+                reveal: AtomicBool::new(false),
+                waker: Mutex::new(None),
+            }),
+        }
+    }
+}
+
 impl GlassRemote {
     pub fn set_opacity(&self, opacity: u8) {
         self.control.opacity.store(opacity as u32, Ordering::Relaxed);

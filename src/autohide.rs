@@ -13,6 +13,8 @@ const ANIMATION_MS: f32 = 360.0;
 
 pub struct AutoHide {
     stop: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    face: isize,
 }
 
 pub struct Target {
@@ -31,7 +33,8 @@ impl AutoHide {
     pub fn start(target: Target) -> AutoHide {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        std::thread::spawn(move || {
+        let face_handle = target.face;
+        let worker = std::thread::spawn(move || {
             let Target { face, shelf, geometry, offset, edge, hold, glass, full_opacity, reveal_delay_ms } = target;
             let mut inside_since: Option<Instant> = None;
             let mut last_alpha = 255u8;
@@ -77,13 +80,19 @@ impl AutoHide {
                 }
             }
         });
-        AutoHide { stop }
+        AutoHide { stop, worker: Some(worker), face: face_handle }
     }
 }
 
 impl Drop for AutoHide {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        unsafe {
+            let _ = SetLayeredWindowAttributes(HWND(self.face as *mut std::ffi::c_void), COLORREF(0), 255, LWA_ALPHA);
+        }
     }
 }
 
@@ -156,6 +165,27 @@ fn cursor_in_zone(cursor: POINT, geometry: &Geometry, shown: bool, edge: Edge) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_waits_for_the_worker_so_it_cannot_move_the_window_afterwards() {
+        let offset = Arc::new(AtomicI32::new(0));
+        let hide = AutoHide::start(Target {
+            face: 0,
+            shelf: 0,
+            geometry: Arc::new(Mutex::new(Geometry::default())),
+            offset: offset.clone(),
+            edge: Edge::Top,
+            hold: Arc::new(AtomicBool::new(false)),
+            glass: GlassRemote::detached(),
+            full_opacity: 255,
+            reveal_delay_ms: 0,
+        });
+        std::thread::sleep(Duration::from_millis(40));
+        drop(hide);
+        offset.store(77, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(offset.load(Ordering::Relaxed), 77);
+    }
 
     #[test]
     fn fade_is_opaque_when_shown_and_gone_before_fully_hidden() {
