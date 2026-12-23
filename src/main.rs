@@ -200,7 +200,22 @@ impl App {
         ));
     }
 
+    fn refresh_open_glass(&self) {
+        let glass = &self.config.glass;
+        self.popover.glass.set_settings(glass.clone());
+        if let Some(settings) = self.settings.as_ref() {
+            settings.glass.set_settings(glass.clone());
+        }
+        if let Some(launcher) = self.launcher.as_ref() {
+            launcher.glass.set_settings(glass.clone());
+        }
+        if let Some(menu) = self.menu.as_ref() {
+            menu.glass.set_settings(glass.clone());
+        }
+    }
+
     fn relayout_all(&mut self) {
+        self.refresh_open_glass();
         self.push_dock_settings();
         self.relayout_dock();
         if self.config.bar.enabled {
