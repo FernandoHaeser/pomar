@@ -213,6 +213,14 @@ struct Created {
     desktop: bool,
 }
 
+fn remove_run_value_for(dir: &Path) -> bool {
+    let exe = dir.join(EXE_NAME).to_string_lossy().to_string();
+    if registry::get_string(registry::RUN_KEY, paths::APP_NAME).is_some_and(|value| value.contains(&exe)) {
+        return registry::delete_value(registry::RUN_KEY, paths::APP_NAME);
+    }
+    true
+}
+
 fn folder_is_new(dir: &Path) -> bool {
     !dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
 }
@@ -240,9 +248,11 @@ pub fn run_install(
 ) -> Result<(), String> {
     let _lock = process::setup_lock()?;
     let fresh = folder_is_new(dir);
+    let expected_key = paths::canonical_key(dir);
     let mut created = Created::default();
     let result = install_steps(dir, options, payload, self_exe, report, &mut created);
-    if result.is_err() && fresh {
+    if result.is_err() && fresh && paths::confirm_reserved_target(dir, &expected_key).is_ok() {
+        remove_run_value_for(dir);
         if roll_back_files(dir, &created) {
             if installed_dir().is_some_and(|known| paths::same_location(&known, dir)) {
                 registry::delete_key(registry::UNINSTALL_KEY);
@@ -427,6 +437,10 @@ pub fn run_uninstall(
     report(Step::Files, 35);
     remove_installed_files(dir, keep_uninstaller)?;
 
+    if !remove_run_value_for(dir) {
+        return Err("registry_failed".into());
+    }
+
     report(Step::Shortcuts, 55);
     let exe = dir.join(EXE_NAME);
     let mut clean = remove_owned_shortcut(paths::start_menu_shortcut(), &exe);
@@ -444,12 +458,6 @@ pub fn run_uninstall(
     }
 
     report(Step::Registry, 88);
-    let run_value = exe.to_string_lossy().to_string();
-    if registry::get_string(registry::RUN_KEY, paths::APP_NAME).is_some_and(|value| value.contains(&run_value))
-        && !registry::delete_value(registry::RUN_KEY, paths::APP_NAME)
-    {
-        return Err("registry_failed".into());
-    }
     if !keep_uninstaller && !registry::delete_key(registry::UNINSTALL_KEY) {
         return Err("registry_failed".into());
     }
