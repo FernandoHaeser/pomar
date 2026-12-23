@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  POMAR_REQUIRE_NODE: "1"
+
+jobs:
+  check:
+    name: check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Require Node
+        shell: pwsh
+        run: |
+          node --version
+          if ($LASTEXITCODE -ne 0) { throw "node is required" }
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup default stable
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build release
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p pomar
+          if ($LASTEXITCODE -ne 0) { throw "cargo build pomar failed" }
+          $env:POMAR_REQUIRE_PAYLOAD = "1"
+          cargo build --release --locked -p pomar-installer
+          if ($LASTEXITCODE -ne 0) { throw "cargo build installer failed" }
+
+  msrv:
+    name: msrv
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install Rust 1.92
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --no-self-update
+          rustup default 1.92.0
+          rustc --version
+      - name: Test
+        run: cargo test --workspace --locked

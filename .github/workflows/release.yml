@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  POMAR_REQUIRE_NODE: "1"
+
+jobs:
+  release:
+    name: release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Check that the tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $manifest = Get-Content Cargo.toml -Raw
+          if ($manifest -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "version not found in Cargo.toml" }
+          $expected = "v$($Matches[1])"
+          if ($env:GITHUB_REF_NAME -cne $expected) { throw "tag $env:GITHUB_REF_NAME does not match Cargo.toml version $expected" }
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build release, installer and zip
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+      - name: Check release files
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $expected = @("SHA256SUMS.txt", "pomar-$version-windows-x64.zip", "pomar-setup-$version.exe") | Sort-Object
+          $actual = @(Get-ChildItem dist -File | ForEach-Object { $_.Name }) | Sort-Object
+          if (($actual -join "|") -cne ($expected -join "|")) { throw "unexpected files in dist: $($actual -join ', ')" }
+          foreach ($name in $expected) { if ((Get-Item (Join-Path dist $name)).Length -lt 100000 -and $name -ne "SHA256SUMS.txt") { throw "$name is too small" } }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist/pomar-$version-windows-x64.zip"))
+          try { $entries = @($zip.Entries | ForEach-Object { $_.FullName }) | Sort-Object } finally { $zip.Dispose() }
+          $wanted = @("LICENSE", "README.md", "THIRD-PARTY-NOTICES.txt", "pomar.exe") | Sort-Object
+          if (($entries -join "|") -cne ($wanted -join "|")) { throw "unexpected zip entries: $($entries -join ', ')" }
+          $sums = @(Get-Content dist/SHA256SUMS.txt)
+          if ($sums.Count -ne 2) { throw "SHA256SUMS.txt must have exactly two lines" }
+          $names = @($sums | ForEach-Object { ($_ -split "\s+", 2)[1] } | Sort-Object)
+          $wantedNames = @("pomar-$version-windows-x64.zip", "pomar-setup-$version.exe") | Sort-Object
+          if (($names -join "|") -cne ($wantedNames -join "|")) { throw "SHA256SUMS.txt must list each package exactly once" }
+          foreach ($line in $sums) {
+            $hash, $name = $line -split "\s+", 2
+            $actualHash = (Get-FileHash (Join-Path dist $name) -Algorithm SHA256).Hash.ToLower()
+            if ($actualHash -ne $hash) { throw "checksum mismatch for $name" }
+          }
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          $expectedNames = Get-ChildItem dist -File | ForEach-Object { $_.Name }
+          $prerelease = $tag -match '-(rc|beta|alpha)(\.|$)'
+          $flags = if ($prerelease) { @("--prerelease", "--latest=false") } else { @("--prerelease=false") }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag @flags
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
+            gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+            $assets = gh release view $tag --json assets --jq ".assets[].name"
+            if ($LASTEXITCODE -ne 0) { throw "gh release view failed" }
+            foreach ($asset in $assets) {
+              if ($expectedNames -cnotcontains $asset) {
+                gh release delete-asset $tag $asset --yes
+                if ($LASTEXITCODE -ne 0) { throw "could not remove extra asset $asset" }
+              }
+            }
+          } else {
+            gh release create $tag @files --title "Pomar $tag" --generate-notes @flags
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }

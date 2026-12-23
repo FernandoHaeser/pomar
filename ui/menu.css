@@ -1,0 +1,77 @@
+html,
+body {
+  overflow: hidden;
+}
+
+#menu {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 212px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  opacity: 0;
+  transform: scale(0.97);
+  transform-origin: 50% 100%;
+  transition: opacity 0.1s ease-out, transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+
+#menu.open {
+  opacity: 1;
+  transform: none;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px 0 8px;
+  border-radius: 7px;
+  color: var(--fg);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.entry.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.entry .check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  visibility: hidden;
+}
+
+.entry.checked .check {
+  visibility: visible;
+}
+
+.divider {
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--card-line);
+}
+
+.heading {
+  padding: 4px 8px 2px 30px;
+  color: var(--fg-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #menu {
+    transform: none;
+    transition: opacity 0.05s linear;
+  }
+}

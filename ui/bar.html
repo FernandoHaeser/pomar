@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-mode="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Pomar Bar</title>
+  <link rel="stylesheet" href="shared.css">
+  <link rel="stylesheet" href="bar.css">
+</head>
+<body>
+  <div id="bar">
+    <div class="group left">
+      <button class="item logo" id="menu-logo" aria-label="Pomar menu"><svg viewBox="120 40 272 440" width="11" height="17" aria-hidden="true"><path d="M304 156 C313 192 338.2 238.1 359.4 288.9 A112 112 0 1 1 152.6 288.9 C173.8 238.1 199 192 208 156 A52 52 0 0 1 304 156 Z" fill="currentColor"/><path d="M256 128 C256 108 260 92 270 78" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round"/><path d="M264 94 C246 54 200 46 168 62 C176 106 224 124 264 94 Z" fill="currentColor"/></svg></button>
+      <button class="item strong" id="menu-app"><span id="app-name">Desktop</span></button>
+      <button class="item" id="menu-window">Window</button>
+    </div>
+    <div class="group right">
+      <button class="item icon-item" id="st-wifi" aria-label="Wi-Fi"></button>
+      <button class="item icon-item" id="st-bluetooth" aria-label="Bluetooth"></button>
+      <button class="item icon-item" id="st-battery" aria-label="Battery"></button>
+      <button class="item icon-item" id="st-volume" aria-label="Sound"></button>
+      <button class="item icon-item" id="st-search" aria-label="Search"></button>
+      <button class="item icon-item" id="st-cc" aria-label="Control Center"></button>
+      <button class="item clock" id="st-clock"><span id="clock-date"></span><span id="clock-time"></span></button>
+    </div>
+  </div>
+  <script src="icons.js"></script>
+  <script src="bar-routes.js"></script>
+  <script src="bar.js"></script>
+</body>
+</html>

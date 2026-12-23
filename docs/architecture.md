@@ -90,3 +90,31 @@ MVP: um tema escuro com tinta configurável (`tint`). Estrutura pronta para v1: 
 - IPC aceita apenas mensagens JSON com `type` conhecido; `activate` só recebe ids que existem na lista atual (não executa caminho vindo da UI).
 - O que é aberto sai do config do próprio usuário; não há execução de texto arbitrário vindo da página.
 - Config é dado do usuário e não é executada como código.
+
+
+## Fase 2: vidro, barra e Central de Controle
+
+```
+src/
+  glass/       material de vidro: captura (BitBlt), desfoque, SDF, refração, especular, sombra; janela em camadas e thread por superfície
+  bar.rs       barra superior: appbar no topo, geometria, auto-ocultar
+  popover.rs   painel de vidro (Central de Controle e menus): posição, fade, fechar ao clicar fora ou Esc
+  ui.rs        servidor do protocolo pomar://, criação das janelas WebView2, origem do IPC, CSP
+  system/      leitura e ação: radios (Wi-Fi, Bluetooth), wifi (WLAN), audio, brightness, theme (tema e notificações), power, focus (app em foco)
+ui/            dock.*, bar.*, popover.*, shared.css, icons.js
+```
+
+- **Cada superfície de vidro** (dock, barra, painel) é um par: uma janela Win32 em camadas, que recebe o vidro pronto, e uma janela WebView2 transparente por cima, com o conteúdo. As duas ficam fora da captura (`WDA_EXCLUDEFROMCAPTURE`).
+- **Thread de vidro:** a cada 330 ms (33 ms durante animação) copia a região atrás da janela, calcula um hash, e só redesenha se o fundo, o tamanho ou os ajustes mudaram. Desfoca em meia resolução, sombreia cada pixel (refração perto da borda, saturação, tinta, especular, sombra) e entrega com `UpdateLayeredWindow`. O brilho médio do fundo decide `dark`/`light` (com histerese) e avisa a interface.
+- **Qualidade `auto`:** mede o tempo de sombreamento (sem a captura) e desce de `high` para `balanced` e `simple` se a média passar de `glass.frame_budget_ms`.
+- **Sistema:** uma thread MTA (`system::worker`) lê o estado e executa ações enviadas pela interface. Ações vão por JSON (`{type:"action", action, value}`) e passam por `system::parse_action`, que só aceita ações conhecidas. Páginas de Configurações abrem por nomes conhecidos (`system::settings_uri`), nunca por URI vinda da interface.
+- **Depuração:** `--capturable` (janelas visíveis para capturas de tela), `--backdrop <png>` (usa uma imagem como fundo do vidro), `--dump-glass <pasta>` (salva o vidro renderizado), `--stats` (tempos no log), `--probe [--do <json>]` (estado e ação sem interface).
+
+## Rodada 2: barra de tarefas, bandeja, ajustes e instalador
+
+- **Sem botão na barra de tarefas.** O `tao` deixa `WS_EX_APPWINDOW` ligado nas janelas de vidro; `make_face` o limpa (`WS_EX_TOOLWINDOW` fica). A presença do app é só o ícone da bandeja (`tray.rs`, janela oculta própria com `Shell_NotifyIconW`).
+- **Barra de tarefas do Windows (`taskbar.rs`).** Primeiro tenta `SHAppBarMessage(ABM_SETSTATE)` com auto-ocultar. Se a área de trabalho não mudar em cerca de 1,2 s (acontece no build 26300 testado), cai para `ShowWindow(SW_HIDE)` em `Shell_TrayWnd` e `Shell_SecondaryTrayWnd`, reaplicado a cada 500 ms. O estado original vai para `%LOCALAPPDATA%\Pomar\taskbar-state.json`. A restauração acontece ao sair, no hook de pânico, por um processo vigia (`--taskbar-watchdog <pid>`) quando o pai morre, e no início seguinte (`restore_if_stuck`). Limite: com a janela da barra oculta, o Explorer ainda reserva a faixa dela; janelas maximizadas param nela.
+- **Ajustes ao vivo.** `App` guarda a `Config`; a janela de Configurações envia `set{key,value}`, `config::apply_setting` valida e limita, o layout é refeito e a gravação é adiada 350 ms (`save_sections` mescla no JSON existente, preservando `apps` e chaves desconhecidas, com escrita atômica). Mudanças vindas do arquivo são comparadas com o último estado gravado para não reverter um arrasto.
+- **Dock em 3 bordas.** `appbar::Edge` tem 4 bordas; `placement::compute_dock` e `autohide` tratam todas. O front usa `html[data-edge]` para o layout vertical. A alça (`.sep`) redimensiona os ícones por arrasto.
+- **Barra superior.** Material `veil`: sem refração, borda ou sombra, tinta leve e queda vertical de alfa; a opacidade vem de `bar.opacity`.
+- **Instalador (`installer/`).** Crate `pomar-installer`, binário `pomar-setup`. O `build.rs` embute `target/release/pomar.exe` (ou `POMAR_PAYLOAD`). A interface é HTML em WebView2 (protocolo `setup://`), janela sem moldura com acrílico DWM. Mesmo exe vira desinstalador (`/uninstall`), copiando-se para `%TEMP%` para poder apagar a própria pasta, e agenda a remoção da cópia. Registro apenas em `HKCU` (`Uninstall\Pomar`, `Run\Pomar`). Ferramentas do sistema (`taskkill`, `cmd`) são chamadas pelo caminho absoluto em `System32`.

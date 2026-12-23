@@ -35,9 +35,18 @@ O Pomar é implementação independente. Práticas:
 4. Contribuidores declaram, no PR, que o trabalho é próprio e que não copiaram material de produtos de código fechado. Um `CONTRIBUTING.md` com essa declaração (DCO ou texto próprio) entra antes de abrir para contribuições externas.
 5. Ideias de interface (um dock embaixo, ampliação ao passar o mouse, indicador de app aberto) são conceitos comuns de usabilidade que existem em docks desde antes dos produtos atuais; a implementação, o visual e o texto aqui são próprios.
 
+## Visual e arte (fase 2)
+
+- O requisito de visual "similar ao do macOS atual" é lido como **mesma linguagem visual e comportamento** (vidro translúcido com refração e realce, barra superior, painel de controles com pílulas e sliders), implementado com código e arte próprios.
+- Não usamos ícones, fontes (SF), wallpapers, sons, logotipos nem nomes de produtos da Apple. Os ícones da barra e da Central de Controle foram desenhados à mão em SVG (`ui/icons.js`); o logotipo da barra é a pera do Pomar (`ui/logo.svg`); a fonte é Inter ou, na falta, a do sistema (Segoe UI Variable). Os wallpapers de teste são gerados por `scripts/make-wallpapers.ps1`.
+- Nomes de recursos: "Do Not Disturb" e "Airplane Mode" são termos genéricos também usados pelo Windows. "Control Center" e "menu bar" aparecem só como descrição de categoria; o Pomar não usa "Dock", "Spotlight" ou "Control Center" como nome de produto.
+- Nada do Yadokari foi consultado ou usado.
+- O ícone `.ico` do executável é o `branding/logo/favicon.ico` do próprio Pomar.
+
 ## APIs do sistema
 
-- Todas as APIs usadas são documentadas pela Microsoft (appbar, DWM blur-behind com região, EnumWindows, IShellItemImageFactory, ShellExecute).
+- Todas as APIs usadas são documentadas pela Microsoft (appbar, janelas em camadas com `UpdateLayeredWindow`, `SetWindowDisplayAffinity`, `BitBlt`, EnumWindows, IShellItemImageFactory, ShellExecute, WinRT `Windows.Devices.Radios`/`Enumeration`/`Bluetooth`, WLAN API, Core Audio, registro do usuário `HKCU`). Brilho de tela interna usa WMI (`root\wmi`) por um PowerShell filho sem janela.
+- Dependência de build nova: `embed-resource` (MIT) para embutir o ícone e a versão no `.exe`.
 - WebView2 Runtime é distribuído pela Microsoft sob os termos próprios dela. O Pomar não o redistribui.
 
 ## Dependências (licenças)
@@ -50,9 +59,22 @@ O Pomar é implementação independente. Práticas:
 | `serde`, `serde_json` | MIT OR Apache-2.0 |
 | `png` | MIT OR Apache-2.0 |
 | `base64` | MIT OR Apache-2.0 |
+| `embed-resource` (build) | MIT |
 
-Reverificar as licenças a cada alteração de dependências (por exemplo com `cargo deny check licenses`, ainda não configurado).
+Os avisos e textos de licença das dependências que realmente vão no executável e no instalador ficam em `THIRD-PARTY-NOTICES.txt`, gerado por `scripts/generate-third-party-notices.py` (também incluído no zip e instalado ao lado do programa). Regere o arquivo a cada alteração de dependências; um teste confere os componentes principais.
 
 ## Privacidade
 
-O Pomar não coleta telemetria nem usa rede. Logs ficam apenas no disco do usuário.
+O Pomar não coleta telemetria nem envia dados. A lista de redes Wi-Fi e de dispositivos Bluetooth é lida localmente e só aparece no painel; não é gravada nem registrada em log. As páginas da interface têm política CSP restritiva e o IPC só aceita mensagens da origem `pomar://`. O estado de memória do modo avião fica em `%LOCALAPPDATA%\Pomar\airplane.json`.
+
+## Ícones próprios dos apps padrão
+
+Os ícones de Calculadora, Terminal, Bloco de Notas, Configurações e Paint exibidos no dock (`assets/icons/*.svg`) são desenhos originais do projeto, licenciados em Apache-2.0 junto com o código. Eles substituem o ícone do executável só nesses apps; os demais continuam usando o ícone do próprio executável, que o Windows entrega via `IShellItemImageFactory`. Ícones quadrados sem canto transparente ganham máscara arredondada em tempo de execução.
+
+## Rodada 2: APIs, dados e instalador
+
+- APIs públicas e documentadas: `SHAppBarMessage`, `SystemParametersInfo`, `ShowWindow` em janelas do shell (`Shell_TrayWnd`), `Shell_NotifyIconW`, `DwmSetWindowAttribute` (acrílico e cantos) e `IShellLinkW`. Ocultar a janela da barra de tarefas não é um recurso documentado para isso, é um recurso do sistema de janelas; por isso o estado é sempre restaurado e há `--restore-taskbar`.
+- Registro: só `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Pomar` e `...\Uninstall\Pomar`, removidos na desinstalação. Nenhuma escrita em `HKLM`, nenhum serviço, nenhum driver.
+- O instalador não coleta nem envia dados; não há rede. Instalação por usuário, sem elevação. A licença Apache-2.0 é mostrada e embutida (`LICENSE.txt`).
+- Ícones de calculadora, terminal, bloco de notas, configurações e pintura são desenhos próprios (`assets/icons/*.svg`), sem relação com ícones da Microsoft ou da Apple.
+- A imagem de referência de terceiros usada para comparar o visual foi só olhada; não está no repositório e nenhum pixel dela foi copiado.
