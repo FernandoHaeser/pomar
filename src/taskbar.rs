@@ -228,6 +228,12 @@ fn start_keeper() {
                     }
                 }
             }
+            if !spawn_watchdog() {
+                crate::log::write("the taskbar watchdog is gone and could not be restarted; restoring the taskbar");
+                KEEP_HIDDEN.store(false, Ordering::Relaxed);
+                restore_taskbar_now();
+                break;
+            }
             reclaim_hidden_tray_area();
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
@@ -420,6 +426,15 @@ pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std
     false
 }
 
+fn restore_taskbar_now() {
+    if let Some(saved) = read_saved() {
+        let restored = restore_shell(&RealShell, &saved, 10, std::time::Duration::from_millis(150));
+        if restored {
+            clear_saved();
+        }
+    }
+}
+
 fn apply_restore(saved: &Saved) -> bool {
     KEEP_HIDDEN.store(false, Ordering::Relaxed);
     if restore_shell(&RealShell, saved, 10, std::time::Duration::from_millis(150)) {
@@ -547,38 +562,119 @@ pub fn restore_if_stuck() -> bool {
     repaired
 }
 
-static WATCHDOG_SPAWNED: AtomicBool = AtomicBool::new(false);
+static WATCHDOG: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+fn ready_event_name(parent_pid: u32) -> windows::core::HSTRING {
+    windows::core::HSTRING::from(format!("Local\\PomarWatchdogReady-{parent_pid}"))
+}
+
+pub fn ensure_watchdog(
+    slot: &mut Option<std::process::Child>,
+    launch: &mut dyn FnMut() -> Option<std::process::Child>,
+    ready: &mut dyn FnMut(&mut std::process::Child) -> bool,
+) -> bool {
+    if let Some(child) = slot.as_mut() {
+        if matches!(child.try_wait(), Ok(None)) {
+            return true;
+        }
+        *slot = None;
+    }
+    let Some(mut child) = launch() else { return false };
+    if ready(&mut child) && matches!(child.try_wait(), Ok(None)) {
+        *slot = Some(child);
+        return true;
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
+pub fn wait_for_signal(
+    event: windows::Win32::Foundation::HANDLE,
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> bool {
+    use windows::Win32::Foundation::WAIT_OBJECT_0;
+    let started = std::time::Instant::now();
+    while started.elapsed() < timeout {
+        if unsafe { WaitForSingleObject(event, 50) } == WAIT_OBJECT_0 {
+            return true;
+        }
+        if !matches!(child.try_wait(), Ok(None)) {
+            return false;
+        }
+    }
+    false
+}
 
 fn spawn_watchdog() -> bool {
     use std::os::windows::process::CommandExt;
-    if WATCHDOG_SPAWNED.load(Ordering::Relaxed) {
-        return true;
-    }
+    use windows::Win32::System::Threading::CreateEventW;
+    let mut slot = WATCHDOG.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Ok(exe) = std::env::current_exe() else { return false };
-    let spawned = std::process::Command::new(exe)
+    let pid = std::process::id();
+    let Ok(event) = (unsafe { CreateEventW(None, true, false, &ready_event_name(pid)) }) else { return false };
+    let mut launch = || match std::process::Command::new(&exe)
         .arg("--taskbar-watchdog")
-        .arg(std::process::id().to_string())
+        .arg(pid.to_string())
         .creation_flags(CREATE_NO_WINDOW.0 | DETACHED_PROCESS.0)
-        .spawn();
-    match spawned {
-        Ok(_) => {
-            WATCHDOG_SPAWNED.store(true, Ordering::Relaxed);
-            true
-        }
+        .spawn()
+    {
+        Ok(child) => Some(child),
         Err(e) => {
             crate::log::write(&format!("could not start the taskbar watchdog: {e}"));
-            false
+            None
         }
+    };
+    let mut ready = |child: &mut std::process::Child| {
+        let confirmed = wait_for_signal(event, child, std::time::Duration::from_secs(5));
+        if !confirmed {
+            crate::log::write("the taskbar watchdog did not confirm that it is watching this process");
+        }
+        confirmed
+    };
+    let result = ensure_watchdog(&mut slot, &mut launch, &mut ready);
+    unsafe {
+        let _ = CloseHandle(event);
     }
+    result
 }
 
 pub fn watchdog(parent_pid: u32) {
-    unsafe {
-        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) {
-            WaitForSingleObject(handle, u32::MAX);
+    use windows::Win32::Foundation::ERROR_INVALID_PARAMETER;
+    use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let handle = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) } {
+        Ok(handle) => handle,
+        Err(e) if e.code() == windows::core::HRESULT::from_win32(ERROR_INVALID_PARAMETER.0) => {
+            recover_after_exit(parent_pid);
+            return;
+        }
+        Err(_) => return,
+    };
+    let signaled = unsafe {
+        match OpenEventW(EVENT_MODIFY_STATE, false, &ready_event_name(parent_pid)) {
+            Ok(event) => {
+                let ok = SetEvent(event).is_ok();
+                let _ = CloseHandle(event);
+                ok
+            }
+            Err(_) => false,
+        }
+    };
+    if !signaled {
+        unsafe {
             let _ = CloseHandle(handle);
         }
+        return;
     }
+    unsafe {
+        WaitForSingleObject(handle, u32::MAX);
+        let _ = CloseHandle(handle);
+    }
+    recover_after_exit(parent_pid);
+}
+
+fn recover_after_exit(parent_pid: u32) {
     if let Some(saved) = read_saved()
         && saved.owner_pid == parent_pid
     {
@@ -688,6 +784,65 @@ mod tests {
         assert_eq!(visible_strip(MONITOR, shown), 48);
         let gone = Area { left: 0, top: 1080, right: 1920, bottom: 1128 };
         assert_eq!(visible_strip(MONITOR, gone), 0);
+    }
+
+    fn cmd(args: &[&str]) -> Option<std::process::Child> {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        std::process::Command::new(format!("{root}\\System32\\cmd.exe")).args(args).spawn().ok()
+    }
+
+    #[test]
+    fn a_watchdog_that_never_confirms_is_killed_and_not_remembered() {
+        let mut slot = None;
+        let mut launch = || cmd(&["/C", "ping", "-n", "30", "127.0.0.1", ">nul"]);
+        let mut never = |_: &mut std::process::Child| false;
+        assert!(!ensure_watchdog(&mut slot, &mut launch, &mut never));
+        assert!(slot.is_none());
+    }
+
+    #[test]
+    fn a_watchdog_that_dies_after_confirming_is_replaced_instead_of_trusted() {
+        let mut slot = None;
+        let mut launch = || cmd(&["/C", "exit", "0"]);
+        let mut wait_then_confirm = |child: &mut std::process::Child| {
+            let _ = child.wait();
+            true
+        };
+        assert!(!ensure_watchdog(&mut slot, &mut launch, &mut wait_then_confirm));
+        let mut confirm = |_: &mut std::process::Child| true;
+        let mut launch_long = || cmd(&["/C", "ping", "-n", "30", "127.0.0.1", ">nul"]);
+        assert!(ensure_watchdog(&mut slot, &mut launch_long, &mut confirm));
+        let first = slot.as_ref().map(|c| c.id());
+        let mut unexpected = || -> Option<std::process::Child> { panic!("a living watchdog must be reused") };
+        assert!(ensure_watchdog(&mut slot, &mut unexpected, &mut confirm));
+        assert_eq!(slot.as_ref().map(|c| c.id()), first);
+        if let Some(child) = slot.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let mut relaunch = || cmd(&["/C", "ping", "-n", "30", "127.0.0.1", ">nul"]);
+        assert!(ensure_watchdog(&mut slot, &mut relaunch, &mut confirm));
+        if let Some(child) = slot.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    #[test]
+    fn the_signal_wait_requires_the_event_and_a_living_child() {
+        use windows::Win32::System::Threading::{CreateEventW, SetEvent};
+        let event = unsafe { CreateEventW(None, true, false, None) }.unwrap();
+        let mut child = cmd(&["/C", "ping", "-n", "30", "127.0.0.1", ">nul"]).unwrap();
+        assert!(!wait_for_signal(event, &mut child, std::time::Duration::from_millis(200)));
+        unsafe {
+            let _ = SetEvent(event);
+        }
+        assert!(wait_for_signal(event, &mut child, std::time::Duration::from_millis(200)));
+        let _ = child.kill();
+        let _ = child.wait();
+        unsafe {
+            let _ = CloseHandle(event);
+        }
     }
 
     use std::cell::RefCell;
