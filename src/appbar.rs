@@ -45,7 +45,10 @@ impl Appbar {
         unsafe {
             let mut data = self.data(monitor);
             if !self.registered {
-                crate::taskbar::arm_work_guard();
+                if !crate::taskbar::arm_work_guard() {
+                    crate::log::write("work area guard unavailable; not reserving screen space");
+                    return monitor;
+                }
                 SHAppBarMessage(ABM_NEW, &mut data);
                 self.registered = true;
             }

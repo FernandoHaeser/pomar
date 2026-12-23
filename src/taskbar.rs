@@ -181,19 +181,20 @@ pub fn reclaim_tray_area(work: Area, monitor: Area, tray: Area) -> Area {
     result
 }
 
-fn set_work_area(work: [i32; 4]) {
+fn set_work_area(work: [i32; 4]) -> bool {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
         SPI_SETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     };
     let mut rect = RECT { left: work[0], top: work[1], right: work[2], bottom: work[3] };
     unsafe {
-        let _ = SystemParametersInfoW(
+        SystemParametersInfoW(
             SPI_SETWORKAREA,
             0,
             Some(&mut rect as *mut _ as *mut _),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
+        )
+        .is_ok()
     }
 }
 
@@ -215,8 +216,8 @@ pub fn reclaim_hidden_tray_area() {
         Area { left: monitor.left, top: monitor.top, right: monitor.right, bottom: monitor.bottom },
         Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     );
-    if wanted.array() != work {
-        set_work_area(wanted.array());
+    if wanted.array() != work && !set_work_area(wanted.array()) {
+        crate::log::write("could not restore the work area");
     }
 }
 
@@ -349,15 +350,18 @@ fn area_below_tray(ignore_visibility: bool) -> [i32; 4] {
     full.array()
 }
 
-fn force_clean_work_area() {
+fn force_clean_work_area() -> bool {
     let wanted = clean_work_area();
     for _ in 0..6 {
         if crate::desktop_icons::work_area() == wanted {
-            return;
+            return true;
         }
-        set_work_area(wanted);
+        if !set_work_area(wanted) {
+            crate::log::write("SPI_SETWORKAREA failed while cleaning the work area");
+        }
         std::thread::sleep(std::time::Duration::from_millis(80));
     }
+    crate::desktop_icons::work_area() == wanted
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -374,13 +378,17 @@ fn read_guard() -> Option<WorkGuard> {
     serde_json::from_str(&std::fs::read_to_string(guard_path()).ok()?).ok()
 }
 
-pub fn arm_work_guard() {
-    let Ok(text) = serde_json::to_string(&WorkGuard { owner_pid: std::process::id() }) else { return };
+pub fn arm_work_guard() -> bool {
+    let Ok(text) = serde_json::to_string(&WorkGuard { owner_pid: std::process::id() }) else { return false };
     if let Err(e) = write_atomically(&guard_path(), &text) {
         crate::log::write(&format!("could not record the work area guard: {e}"));
-        return;
+        return false;
     }
-    spawn_watchdog();
+    if !spawn_watchdog() {
+        let _ = std::fs::remove_file(guard_path());
+        return false;
+    }
+    true
 }
 
 fn release_work_guard(only_owner: Option<u32>) -> bool {
@@ -388,7 +396,10 @@ fn release_work_guard(only_owner: Option<u32>) -> bool {
     if only_owner.is_some_and(|pid| pid != guard.owner_pid) {
         return false;
     }
-    force_clean_work_area();
+    if !force_clean_work_area() {
+        crate::log::write("could not verify the work area; the guard was kept");
+        return false;
+    }
     let _ = std::fs::remove_file(guard_path());
     true
 }
@@ -401,7 +412,7 @@ pub trait Shell {
     fn autohide(&self) -> Option<bool>;
     fn set_tray_visible(&self, visible: bool);
     fn tray_visible(&self) -> bool;
-    fn clean_work_area(&self);
+    fn clean_work_area(&self) -> bool;
 }
 
 struct RealShell;
@@ -429,13 +440,14 @@ impl Shell for RealShell {
         all_trays_visible()
     }
 
-    fn clean_work_area(&self) {
-        force_clean_work_area();
+    fn clean_work_area(&self) -> bool {
+        force_clean_work_area()
     }
 }
 
 pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std::time::Duration) -> bool {
     for attempt in 0..attempts {
+        let mut work_ok = true;
         if shell.autohide().is_some_and(|current| current != saved.restore_autohide) {
             shell.set_autohide(saved.restore_autohide);
         }
@@ -443,11 +455,13 @@ pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std
             if !shell.tray_visible() {
                 shell.set_tray_visible(true);
             }
-            shell.clean_work_area();
+            if !shell.clean_work_area() {
+                work_ok = false;
+            }
         }
         let autohide_ok = shell.autohide() == Some(saved.restore_autohide);
         let tray_ok = !saved.hidden_by_window || shell.tray_visible();
-        if autohide_ok && tray_ok {
+        if autohide_ok && tray_ok && work_ok {
             return true;
         }
         if attempt + 1 < attempts {
@@ -567,6 +581,20 @@ pub fn hide() -> bool {
         }
     }
     hidden
+}
+
+pub fn reapply_hide() -> bool {
+    let Some(saved) = read_saved().filter(|saved| saved.owner_pid == std::process::id()) else { return hide() };
+    let record = Saved { hidden_by_window: false, ..saved };
+    hide_sequence(
+        &RealShell,
+        record,
+        &mut |saved| write_saved(saved).is_ok(),
+        &mut spawn_watchdog,
+        &mut autohide_took_effect,
+        &mut clear_saved,
+        &mut start_keeper,
+    )
 }
 
 pub fn restore() {
@@ -888,6 +916,7 @@ mod tests {
         cleaned: RefCell<u32>,
         unavailable_reads: RefCell<u32>,
         ignore_turning_off: bool,
+        work_clean: RefCell<bool>,
     }
 
     impl FakeShell {
@@ -900,6 +929,7 @@ mod tests {
                 cleaned: RefCell::new(0),
                 unavailable_reads: RefCell::new(0),
                 ignore_turning_off: false,
+                work_clean: RefCell::new(true),
             }
         }
     }
@@ -934,8 +964,9 @@ mod tests {
             *self.tray.borrow()
         }
 
-        fn clean_work_area(&self) {
+        fn clean_work_area(&self) -> bool {
             *self.cleaned.borrow_mut() += 1;
+            *self.work_clean.borrow()
         }
     }
 
@@ -1064,6 +1095,37 @@ mod tests {
         *shell.unavailable_reads.borrow_mut() = 2;
         assert!(restore_shell(&shell, &record(false, false), 5, NO_PAUSE));
         assert_eq!(shell.autohide(), Some(false));
+    }
+
+    #[test]
+    fn restoration_fails_while_the_work_area_cannot_be_cleaned() {
+        let shell = FakeShell::new(true, false, 0);
+        *shell.work_clean.borrow_mut() = false;
+        assert!(!restore_shell(&shell, &record(true, false), 3, NO_PAUSE));
+        assert_eq!(*shell.cleaned.borrow(), 3);
+        *shell.work_clean.borrow_mut() = true;
+        assert!(restore_shell(&shell, &record(true, false), 3, NO_PAUSE));
+    }
+
+    #[test]
+    fn a_hide_can_be_reapplied_from_the_existing_record_after_the_shell_restarted() {
+        let shell = FakeShell::new(false, true, 0);
+        let mut writes = 0;
+        let hidden = hide_sequence(
+            &shell,
+            record(false, true),
+            &mut |saved| {
+                writes += 1;
+                saved.restore_autohide
+            },
+            &mut || true,
+            &mut || true,
+            &mut || {},
+            &mut || {},
+        );
+        assert!(hidden);
+        assert_eq!(writes, 1);
+        assert_eq!(shell.autohide(), Some(true));
     }
 
     #[test]

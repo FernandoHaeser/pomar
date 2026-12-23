@@ -298,10 +298,10 @@ impl App {
         if wanted == self.taskbar_hidden {
             return;
         }
-        self.taskbar_hidden = wanted;
         if wanted {
-            taskbar::hide();
+            self.taskbar_hidden = taskbar::hide();
         } else {
+            self.taskbar_hidden = false;
             taskbar::restore();
         }
         delayed(&self.proxy, 700, || UserEvent::Relayout);
@@ -1077,6 +1077,9 @@ impl App {
             }
             Event::UserEvent(UserEvent::DockDrop(paths)) => self.pin_dropped(&paths),
             Event::UserEvent(UserEvent::ShellRestarted) => {
+                if self.config.hide_windows_taskbar {
+                    self.taskbar_hidden = taskbar::reapply_hide();
+                }
                 self.dock.release();
                 self.bar.release();
                 self.relayout_all();
@@ -1246,9 +1249,7 @@ fn main() {
         desktop_icons::begin();
     }
     desktop_icons::start_keeper(icons_enabled.clone());
-    if hide_taskbar {
-        taskbar::hide();
-    }
+    let hide_taskbar = hide_taskbar && taskbar::hide();
 
     let monitor_at_start = placement::primary_monitor();
     let backdrop = cli_flag_value("--backdrop").and_then(|path| {
