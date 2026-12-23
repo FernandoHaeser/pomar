@@ -63,9 +63,9 @@ fn read_saved() -> Option<Saved> {
     serde_json::from_str(&text).ok()
 }
 
-struct RecordLock(windows::Win32::Foundation::HANDLE);
+pub struct NamedLock(windows::Win32::Foundation::HANDLE);
 
-impl Drop for RecordLock {
+impl Drop for NamedLock {
     fn drop(&mut self) {
         unsafe {
             let _ = windows::Win32::System::Threading::ReleaseMutex(self.0);
@@ -74,18 +74,30 @@ impl Drop for RecordLock {
     }
 }
 
-fn record_lock() -> Option<RecordLock> {
+pub fn named_lock(name: &windows::core::HSTRING, timeout_ms: u32) -> Option<NamedLock> {
     use windows::Win32::Foundation::WAIT_OBJECT_0;
     use windows::Win32::System::Threading::CreateMutexW;
     unsafe {
-        let handle = CreateMutexW(None, false, w!("Local\\PomarRecordLock")).ok()?;
-        let status = WaitForSingleObject(handle, 5000);
+        let handle = CreateMutexW(None, false, name).ok()?;
+        let status = WaitForSingleObject(handle, timeout_ms);
         if status == WAIT_OBJECT_0 || status.0 == 0x80 {
-            Some(RecordLock(handle))
+            Some(NamedLock(handle))
         } else {
             let _ = CloseHandle(handle);
             None
         }
+    }
+}
+
+fn record_lock() -> Option<NamedLock> {
+    named_lock(&windows::core::HSTRING::from("Local\\PomarRecordLock"), 5000)
+}
+
+fn read_record<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Result<Option<T>, ()> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<T>(&text).map(Some).map_err(|_| ()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
     }
 }
 
@@ -111,19 +123,19 @@ fn write_saved(saved: &Saved) -> std::io::Result<()> {
 
 pub fn clear_saved_if_unchanged(path: &std::path::Path, expected: &Saved) -> bool {
     let Some(_lock) = record_lock() else { return false };
-    let current = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Saved>(&text).ok());
-    match current {
-        Some(now) if now != *expected => false,
-        _ => std::fs::remove_file(path).is_ok(),
+    match read_record::<Saved>(path) {
+        Err(()) => false,
+        Ok(Some(now)) if now != *expected => false,
+        Ok(_) => std::fs::remove_file(path).is_ok(),
     }
 }
 
 pub fn remove_guard_if_owned_by(path: &std::path::Path, owner: u32) -> bool {
     let Some(_lock) = record_lock() else { return false };
-    let current = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<WorkGuard>(&text).ok());
-    match current {
-        Some(now) if now.owner_pid != owner => false,
-        _ => std::fs::remove_file(path).is_ok(),
+    match read_record::<WorkGuard>(path) {
+        Err(()) => false,
+        Ok(Some(now)) if now.owner_pid != owner => false,
+        Ok(_) => std::fs::remove_file(path).is_ok(),
     }
 }
 
@@ -1079,6 +1091,32 @@ mod tests {
         drop(lock);
         assert!(!racing.join().unwrap());
         assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_record_is_never_deleted_by_the_compare_and_clear_helpers() {
+        let dir = std::env::temp_dir().join(format!("pomar-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = Saved { restore_autohide: false, owner_pid: 10, hidden_by_window: false, original_work: None };
+        let path = dir.join("taskbar-state.json");
+        std::fs::write(&path, "{ half written").unwrap();
+        assert!(!clear_saved_if_unchanged(&path, &old));
+        assert!(path.exists());
+        let guard = dir.join("work-guard.json");
+        std::fs::write(&guard, "[]").unwrap();
+        assert!(!remove_guard_if_owned_by(&guard, 10));
+        assert!(guard.exists());
+        let locked = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::remove_file(&path).unwrap();
+            std::fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap()
+        };
+        assert!(!clear_saved_if_unchanged(&path, &old));
+        drop(locked);
+        assert!(clear_saved_if_unchanged(&path, &old));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
