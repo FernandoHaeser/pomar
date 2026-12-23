@@ -519,7 +519,9 @@ pub fn hide_sequence(
         return false;
     }
     if !spawn_guard() {
-        clear();
+        if restore_shell(shell, &record, RESTORE_ATTEMPTS, RESTORE_PAUSE) {
+            clear();
+        }
         return false;
     }
     shell.set_autohide(true);
@@ -1094,6 +1096,42 @@ mod tests {
         assert!(!hidden);
         assert!(cleared);
         assert!(shell.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_reapply_without_a_watchdog_shows_the_hidden_tray_before_dropping_the_record() {
+        let shell = FakeShell::new(false, false, 0);
+        let mut cleared = false;
+        let hidden = hide_sequence(
+            &shell,
+            record(false, false),
+            &mut |_| true,
+            &mut || false,
+            &mut || true,
+            &mut || cleared = true,
+            &mut || {},
+        );
+        assert!(!hidden);
+        assert!(*shell.tray.borrow());
+        assert!(cleared);
+    }
+
+    #[test]
+    fn a_reapply_without_a_watchdog_keeps_the_record_when_the_tray_cannot_be_shown() {
+        let shell = FakeShell::new(false, false, 0);
+        *shell.tray_locked.borrow_mut() = true;
+        let mut cleared = false;
+        let hidden = hide_sequence(
+            &shell,
+            record(false, false),
+            &mut |_| true,
+            &mut || false,
+            &mut || true,
+            &mut || cleared = true,
+            &mut || {},
+        );
+        assert!(!hidden);
+        assert!(!cleared);
     }
 
     #[test]
