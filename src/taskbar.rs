@@ -82,6 +82,22 @@ fn write_saved(saved: &Saved) -> std::io::Result<()> {
     write_atomically(&state_path(), &text)
 }
 
+pub fn clear_saved_if_unchanged(path: &std::path::Path, expected: &Saved) -> bool {
+    let current = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Saved>(&text).ok());
+    match current {
+        Some(now) if now != *expected => false,
+        _ => std::fs::remove_file(path).is_ok(),
+    }
+}
+
+pub fn remove_guard_if_owned_by(path: &std::path::Path, owner: u32) -> bool {
+    let current = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<WorkGuard>(&text).ok());
+    match current {
+        Some(now) if now.owner_pid != owner => false,
+        _ => std::fs::remove_file(path).is_ok(),
+    }
+}
+
 fn clear_saved() {
     let _ = std::fs::remove_file(state_path());
 }
@@ -400,7 +416,7 @@ fn release_work_guard(only_owner: Option<u32>) -> bool {
         crate::log::write("could not verify the work area; the guard was kept");
         return false;
     }
-    let _ = std::fs::remove_file(guard_path());
+    remove_guard_if_owned_by(&guard_path(), guard.owner_pid);
     true
 }
 
@@ -451,16 +467,14 @@ pub fn restore_shell(shell: &dyn Shell, saved: &Saved, attempts: u32, pause: std
         if shell.autohide().is_some_and(|current| current != saved.restore_autohide) {
             shell.set_autohide(saved.restore_autohide);
         }
-        if saved.hidden_by_window {
-            if !shell.tray_visible() {
-                shell.set_tray_visible(true);
-            }
-            if !shell.clean_work_area() {
-                work_ok = false;
-            }
+        if !shell.tray_visible() {
+            shell.set_tray_visible(true);
+        }
+        if saved.hidden_by_window && !shell.clean_work_area() {
+            work_ok = false;
         }
         let autohide_ok = shell.autohide() == Some(saved.restore_autohide);
-        let tray_ok = !saved.hidden_by_window || shell.tray_visible();
+        let tray_ok = shell.tray_visible();
         if autohide_ok && tray_ok && work_ok {
             return true;
         }
@@ -483,7 +497,7 @@ fn restore_taskbar_now() {
 fn apply_restore(saved: &Saved) -> bool {
     stop_keeper();
     if restore_shell(&RealShell, saved, RESTORE_ATTEMPTS, RESTORE_PAUSE) {
-        clear_saved();
+        clear_saved_if_unchanged(&state_path(), saved);
         true
     } else {
         crate::log::write("could not verify the taskbar restoration; the recovery record was kept");
@@ -555,6 +569,7 @@ pub fn hide() -> bool {
                 }
             }
             Plan::Hide { restore_autohide } => {
+                stop_keeper();
                 let record = Saved {
                     restore_autohide,
                     owner_pid: std::process::id(),
@@ -584,6 +599,7 @@ pub fn hide() -> bool {
 }
 
 pub fn reapply_hide() -> bool {
+    stop_keeper();
     let Some(saved) = read_saved().filter(|saved| saved.owner_pid == std::process::id()) else { return hide() };
     let record = Saved { hidden_by_window: false, ..saved };
     hide_sequence(
@@ -917,6 +933,7 @@ mod tests {
         unavailable_reads: RefCell<u32>,
         ignore_turning_off: bool,
         work_clean: RefCell<bool>,
+        tray_locked: RefCell<bool>,
     }
 
     impl FakeShell {
@@ -930,6 +947,7 @@ mod tests {
                 unavailable_reads: RefCell::new(0),
                 ignore_turning_off: false,
                 work_clean: RefCell::new(true),
+                tray_locked: RefCell::new(false),
             }
         }
     }
@@ -957,6 +975,9 @@ mod tests {
 
         fn set_tray_visible(&self, visible: bool) {
             self.log.borrow_mut().push(format!("tray={visible}"));
+            if *self.tray_locked.borrow() {
+                return;
+            }
             *self.tray.borrow_mut() = visible;
         }
 
@@ -986,10 +1007,46 @@ mod tests {
     }
 
     #[test]
-    fn restoring_without_the_window_flag_does_not_touch_the_tray_window() {
+    fn restoring_leaves_a_visible_tray_alone() {
         let shell = FakeShell::new(true, true, 0);
         assert!(restore_shell(&shell, &record(false, false), 3, NO_PAUSE));
         assert!(!shell.log.borrow().iter().any(|entry| entry.starts_with("tray=")));
+    }
+
+    #[test]
+    fn a_tray_hidden_by_the_old_thread_is_shown_even_when_the_record_says_it_was_not() {
+        let shell = FakeShell::new(false, false, 0);
+        assert!(restore_shell(&shell, &record(false, false), 3, NO_PAUSE));
+        assert!(shell.tray_visible());
+        assert!(shell.log.borrow().iter().any(|entry| entry == "tray=true"));
+    }
+
+    #[test]
+    fn restoration_is_not_confirmed_while_a_tray_cannot_be_shown() {
+        let shell = FakeShell::new(false, false, 0);
+        *shell.tray_locked.borrow_mut() = true;
+        assert!(!restore_shell(&shell, &record(false, false), 3, NO_PAUSE));
+    }
+
+    #[test]
+    fn a_stale_watchdog_does_not_clear_a_record_written_by_a_newer_owner() {
+        let dir = std::env::temp_dir().join(format!("pomar-generation-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("taskbar-state.json");
+        let old = Saved { restore_autohide: false, owner_pid: 10, hidden_by_window: false, original_work: None };
+        let new = Saved { owner_pid: 20, ..old };
+        std::fs::write(&path, serde_json::to_string(&new).unwrap()).unwrap();
+        assert!(!clear_saved_if_unchanged(&path, &old));
+        assert!(path.exists());
+        assert!(clear_saved_if_unchanged(&path, &new));
+        assert!(!path.exists());
+        let guard = dir.join("work-guard.json");
+        std::fs::write(&guard, serde_json::to_string(&WorkGuard { owner_pid: 20 }).unwrap()).unwrap();
+        assert!(!remove_guard_if_owned_by(&guard, 10));
+        assert!(guard.exists());
+        assert!(remove_guard_if_owned_by(&guard, 20));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
