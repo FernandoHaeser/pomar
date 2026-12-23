@@ -388,12 +388,7 @@ pub fn restore_on(
     if flags & snap != 0 && !set_flag_with_retries(desktop, snap, 0) {
         return failed(moves.len());
     }
-    let tolerance = if saved.snap_to_grid {
-        POSITION_TOLERANCE.max(saved.spacing_x.max(saved.spacing_y) / 2)
-    } else {
-        POSITION_TOLERANCE
-    };
-    let mismatched_after = |desktop: &dyn Desktop| -> usize {
+    let mismatched_after = |desktop: &dyn Desktop, tolerance: i32| -> usize {
         let Some(after) = desktop.icons() else { return moves.len() };
         let positions: HashMap<&str, (i32, i32)> = after.iter().map(|(n, p)| (n.as_str(), *p)).collect();
         moves
@@ -409,7 +404,7 @@ pub fn restore_on(
     for attempt in 0..attempts {
         if desktop.position(&moves) {
             std::thread::sleep(pause);
-            mismatched = mismatched_after(desktop);
+            mismatched = mismatched_after(desktop, POSITION_TOLERANCE);
         }
         if mismatched == 0 {
             break;
@@ -419,11 +414,17 @@ pub fn restore_on(
         }
     }
     if saved.snap_to_grid {
+        let exact_before_snap = mismatched == 0;
         let snapped = set_flag_with_retries(desktop, snap, snap);
         if desktop.position(&moves) {
             std::thread::sleep(pause);
         }
-        mismatched = mismatched_after(desktop);
+        let tolerance = if exact_before_snap {
+            POSITION_TOLERANCE.max(saved.spacing_x.max(saved.spacing_y) / 2)
+        } else {
+            POSITION_TOLERANCE
+        };
+        mismatched = mismatched_after(desktop, tolerance);
         if !snapped {
             mismatched = mismatched.max(1);
         }
@@ -1052,6 +1053,15 @@ mod tests {
         let layout = Layout { snap_to_grid: true, spacing_x: 77, spacing_y: 82, ..Default::default() };
         let outcome = restore_on(&desktop, &layout, &[target("a", 100, 100)], 2, NO_PAUSE);
         assert!(outcome.confirmed());
+    }
+
+    #[test]
+    fn a_failed_move_that_leaves_the_icon_in_a_neighbouring_cell_is_not_confirmed() {
+        let desktop = FakeDesktop::new(SNAP, Some(vec![("a".into(), (1425, 100))]), false);
+        let layout = Layout { snap_to_grid: true, spacing_x: 77, spacing_y: 82, ..Default::default() };
+        let outcome = restore_on(&desktop, &layout, &[target("a", 1386, 100)], 2, NO_PAUSE);
+        assert_eq!(outcome, Restored::Applied { expected: 1, mismatched: 1 });
+        assert!(after_restore(&sample_stored(), outcome).is_some());
     }
 
     #[test]
