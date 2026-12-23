@@ -63,6 +63,7 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 - [x] Linha separadora que serve de alça: arraste para redimensionar os ícones; botão direito abre auto-ocultar, ampliação e posição
 - [x] Ícones extraídos dos apps, com desenhos próprios para calculadora, terminal, bloco de notas, configurações e pintura, e máscara arredondada nos ícones quadrados
 - [x] Apps fixados por atalhos `.lnk`/`.exe` e/ou lista no `config.json`; abertos e não fixados aparecem depois do separador, com indicador discreto de app aberto
+- [x] Fixar e desafixar: botão direito (**Manter no dock** / **Remover do dock**), arrastar o item para fora do dock, ou arrastar um atalho ou executável do Explorer para cima do dock; veja [docs/dock-fixar.md](docs/dock-fixar.md)
 - [x] Clique abre o app ou traz a janela para frente; reserva da área de trabalho ou auto-ocultar
 
 **Barra superior**
@@ -210,7 +211,10 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `bar.reserve_work_area` / `bar.auto_hide` | Reserva a área no topo, ou esconde a barra até o cursor tocar a borda de cima |
 | `bar.show_battery_percent` | Mostra o percentual ao lado do ícone da bateria |
 | `pinned_folder` | Pasta de atalhos que viram itens fixados |
-| `apps` | Lista de apps fixados (`name`, `path`, `args`) |
+| `apps` | Lista de apps fixados (`name`, `path`, `args` e `aumid` para apps empacotados); o Pomar grava aqui ao fixar |
+| `pinned_order` | Ordem dos fixados, gravada ao arrastar |
+| `unpinned` | Itens da `pinned_folder` removidos pelo usuário (o Pomar esconde, não apaga arquivos) |
+| `language` | `auto` (idioma do Windows), `pt-BR` ou `en`, para o menu do dock |
 | `hide_windows_taskbar` | Oculta a barra de tarefas do Windows enquanto o Pomar roda |
 | `show_running_unpinned` | Mostra apps abertos que não estão fixados |
 
@@ -239,7 +243,7 @@ O plano completo, com a lista da v1, está em [docs/roadmap.md](docs/roadmap.md)
 
 O Pomar é alpha. Seja franco com você mesmo antes de usar como dock principal:
 
-- Apps da Microsoft Store são associados ao item fixado só pelo nome do executável; não há `AppUserModelID` ainda, então alguns aparecem como itens separados.
+- Apps da Microsoft Store e empacotados são fixados pelo `AppUserModelID` quando o item é fixado pelo menu ou arrastando o app aberto; atalhos soltos que apontam para `WindowsApps` guardam o caminho com versão. Veja [docs/dock-fixar.md](docs/dock-fixar.md).
 - A área transparente acima do dock captura cliques do mouse.
 - Só funciona no monitor primário (barra e dock).
 - O fundo do vidro vem de uma captura da tela (3 quadros por segundo em repouso, 30 em animação): janelas arrastadas por trás aparecem com pequeno atraso e vídeo protegido por DRM sai preto.
@@ -258,7 +262,7 @@ Para ver a interface sem rodar o app, abra `ui/dev/index.html` no navegador (dad
 
 ## Documentação
 
-[Pesquisa e stack](docs/research.md) · [Vidro líquido e controles do sistema](docs/research-liquid-glass.md) · [Relatório de testes](docs/test-report.md) · [Proteção da branch](docs/branch-protection.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Notas legais](docs/legal-notes.md) · [Identidade visual](branding/brand.md)
+[Pesquisa e stack](docs/research.md) · [Vidro líquido e controles do sistema](docs/research-liquid-glass.md) · [Relatório de testes](docs/test-report.md) · [Fixar apps no dock](docs/dock-fixar.md) · [Proteção da branch](docs/branch-protection.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Notas legais](docs/legal-notes.md) · [Identidade visual](branding/brand.md)
 
 ## Licença
 
