@@ -61,7 +61,7 @@ O Pomar é implementação independente. Práticas:
 | `base64` | MIT OR Apache-2.0 |
 | `embed-resource` (build) | MIT |
 
-Reverificar as licenças a cada alteração de dependências (por exemplo com `cargo deny check licenses`, ainda não configurado).
+Os avisos e textos de licença das dependências que realmente vão no executável e no instalador ficam em `THIRD-PARTY-NOTICES.txt`, gerado por `scripts/generate-third-party-notices.py` (também incluído no zip e instalado ao lado do programa). Regere o arquivo a cada alteração de dependências; um teste confere os componentes principais.
 
 ## Privacidade
 

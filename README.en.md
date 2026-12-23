@@ -10,7 +10,7 @@
 
 ## What it is
 
-Pomar is a free, open source **app dock for Windows 11**: a glass shelf at the bottom of the screen whose icons grow under the cursor, with running-app indicators and click-to-open or click-to-focus. It is written in Rust, runs as a single ordinary process, and **injects nothing into Explorer**: it only uses public Windows APIs.
+Pomar is a free, open source **app dock for Windows 11**: a glass shelf at the bottom of the screen whose icons grow under the cursor, with running-app indicators and click-to-open or click-to-focus. It is written in Rust, runs as ordinary processes with no service or driver (up to three `pomar.exe`: the main one, a helper for the global keyboard shortcut, and a watchdog that restores the Windows taskbar if the main one hangs or is killed), and **injects nothing into Explorer**: it only uses public Windows APIs.
 
 <p align="center">
   <img alt="The Pomar dock with the cursor over Terminal" src="docs/img/scene-dune.png" width="720">
@@ -36,7 +36,7 @@ Download `pomar-setup-<version>.exe` from [Releases](../../releases) and run it.
 
 Pomar has no taskbar button, only a tray icon. By default it hides the Windows taskbar while running and restores it on exit, on crash and at the next start (`pomar.exe --restore-taskbar` to do it by hand; `--keep-taskbar` or the Settings option to keep it).
 
-To uninstall, use Installed apps, or run `uninstall.exe` from the install folder (`/S` for silent, `/REMOVESETTINGS` to also delete `%APPDATA%\Pomar`). The uninstaller closes Pomar and restores the Windows taskbar. The installer and the executable are not code-signed, so SmartScreen may warn.
+To uninstall, use Installed apps, or run `uninstall.exe` from the install folder (`/S` for silent, with an exit code that reflects the real result; `/REMOVESETTINGS` to also delete `config.json` and its copies in `%APPDATA%\Pomar`, keeping the `Pinned` folder). The uninstaller asks Pomar to quit and waits for the Windows taskbar restoration; if Pomar does not close it stops without removing anything. The installer only writes to an empty folder or a previous Pomar install. The installer and the executable are not code-signed, so SmartScreen may warn.
 
 ## Known limitations
 
@@ -47,6 +47,16 @@ To uninstall, use Installed apps, or run `uninstall.exe` from the install folder
 - The glass background comes from a screen capture (3 fps idle, 30 fps animating): DRM-protected video renders black.
 - The transparent area above the dock captures mouse clicks.
 - Installer and executable are unsigned.
+
+## Privacy and intercepted keys
+
+Pomar has no telemetry, update checker or network traffic of its own; the launcher web search only opens your browser when you pick that result.
+
+- **Keyboard.** A helper process (`pomar.exe --key-helper`) installs a global keyboard hook to open the launcher. The hook sees all keys but only acts on the Windows key alone, `Win+S`, `Win+Q`, `Ctrl+Esc` (these open Pomar's launcher instead of Start or Windows Search) and the configured hotkey (default `Alt+Space`). Typed text is never stored or sent. Give the keys back to Windows with `"launcher": { "take_over_win_key": false }`; turn the launcher off with `"launcher": { "enabled": false }`.
+- **Files created:** `%APPDATA%\Pomar\config.json` (and `.bak`); under `%LOCALAPPDATA%\Pomar`: `launcher-usage.json` (launcher history, **on by default**, includes paths of items you opened), `winsearch.ps1`, recovery copies (`taskbar-state.json`, `work-guard.json`, `desktop-icons.json` with desktop icon names and positions), `airplane.json`, `pomar.log` and the `WebView2` cache.
+- **Launcher history:** run "Clear Launcher History" in the launcher or delete `launcher-usage.json`; set `"launcher": { "remember_history": false }` to stop recording (old history then no longer affects result ranking, but the file stays until you delete it).
+- **System changes that persist after Pomar exits:** Control Center actions (Wi-Fi, Bluetooth, dark/light theme, volume, brightness, notifications) change Windows settings on purpose and are not undone.
+- **Recovery is best effort:** the taskbar and desktop icons are restored on exit, by the watchdog and at the next start; if every Pomar process is killed or the PC loses power, the taskbar can stay hidden until Pomar runs again (or `pomar.exe --restore-taskbar`).
 
 ## Build and run
 

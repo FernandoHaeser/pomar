@@ -20,7 +20,7 @@
 
 Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma prateleira de vidro embaixo, com ícones que crescem quando o mouse passa, uma **barra de menu** no topo (app em foco, relógio, status) e uma **Central de Controle** para ligar e desligar Wi-Fi, Bluetooth, modo avião, Não Perturbar e tema escuro, e ajustar brilho e volume.
 
-É **gratuito e de código aberto** (Apache-2.0), escrito em Rust, e **não injeta nada no Explorer**: roda como um programa comum, em um processo só, usando apenas APIs públicas do Windows.
+É **gratuito e de código aberto** (Apache-2.0), escrito em Rust, e **não injeta nada no Explorer**: roda como um programa comum, sem serviço nem driver, usando apenas APIs públicas do Windows. Em execução aparecem até três processos `pomar.exe`: o principal, um auxiliar que cuida do atalho de teclado global e um vigia que restaura a barra de tarefas se o principal travar ou for encerrado.
 
 > **Release candidate 0.0.1-rc.1 (pré-lançamento).** Dock, barra, Central de Controle, Configurações e instalador funcionam e são usáveis, mas esta versão ainda está em teste e pode ter falhas. Há limitações conhecidas (veja [abaixo](#limitações-conhecidas)) e o que mudou está no [CHANGELOG](CHANGELOG.md). Baixe o instalador na página de [Releases](../../releases), onde esta versão aparece marcada como pré-lançamento.
 
@@ -79,16 +79,16 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 **Sistema**
 
 - [x] Sem botão na barra de tarefas: só um ícone na bandeja (Configurações, mostrar/ocultar dock, iniciar com o Windows, pasta de configuração, sair)
-- [x] Oculta a barra de tarefas do Windows enquanto roda e a restaura ao sair, em falha e no próximo início
+- [x] Oculta a barra de tarefas do Windows enquanto roda e tenta restaurá-la ao sair, em falha (pelo vigia) e no próximo início; veja os [limites da recuperação](#limitações-conhecidas)
+- [x] Launcher (padrão `Alt+Space`) com apps, comandos, ajustes e arquivos; veja [Privacidade e teclas interceptadas](#privacidade-e-teclas-interceptadas)
 - [x] Janela de Configurações em vidro, com aplicação ao vivo
 - [x] Instalador próprio, por usuário, sem administrador, com modo silencioso e desinstalador
 - [x] Config recarregada automaticamente ao salvar
 
 **Planejado (roadmap):**
 
-- [ ] Reordenar e fixar/desafixar arrastando
 - [ ] Apps da Microsoft Store, vários monitores, região de clique dinâmica
-- [ ] Captura de fundo mais barata (Windows.Graphics.Capture), launcher com atalho global, visão de janelas e tema de janelas (módulos opcionais)
+- [ ] Captura de fundo mais barata (Windows.Graphics.Capture), visão de janelas e tema de janelas (módulos opcionais)
 
 ## Instalação
 
@@ -120,7 +120,7 @@ Modo silencioso, para scripts:
 | `/LAUNCH` | Abre o Pomar ao terminar |
 | `/lang=pt` ou `/lang=en` | Idioma da janela |
 
-**Desinstalar:** "Aplicativos instalados" do Windows, ou `uninstall.exe` na pasta do app (`/S` para silencioso, `/REMOVESETTINGS` para apagar também `%APPDATA%\Pomar`). O desinstalador fecha o Pomar e devolve a barra de tarefas do Windows ao estado original. A pasta de instalação só perde os arquivos que o instalador criou.
+**Desinstalar:** "Aplicativos instalados" do Windows, ou `uninstall.exe` na pasta do app (`/S` para silencioso; o código de saída reflete o resultado real; `/REMOVESETTINGS` para apagar também o `config.json` e suas cópias em `%APPDATA%\Pomar`, mantendo a pasta `Pinned`). O desinstalador pede ao Pomar que saia e espera a restauração da barra de tarefas; se o Pomar não fechar, ele para sem remover nada e pede que você o feche. A pasta de instalação só perde os arquivos que o instalador criou, e o instalador só grava em uma pasta vazia ou em uma instalação anterior do Pomar.
 
 ### Compilar do código
 
@@ -154,7 +154,28 @@ Na primeira execução é criado `%APPDATA%\Pomar\config.json` com apps padrão.
 
 **O que ele acrescenta:** o dock embaixo e a barra de menu no topo, que reservam espaço na área de trabalho (as janelas maximizadas não ficam atrás deles). Para ficar com o visual de um Mac, ative "Ocultar automaticamente a barra de tarefas" nas configurações do Windows. Para ficar só com o dock, use `"bar": { "enabled": false }` no `config.json` ou `--no-bar`. Se a barra de tarefas estiver na lateral, a barra superior começa depois dela.
 
-**Para desfazer:** feche o Pomar e reative a barra de tarefas se a tiver ocultado. Ele não grava nada no sistema além do próprio `config.json`, do log, do cache do WebView2 em `%LOCALAPPDATA%\Pomar` e, durante o modo avião, de `airplane.json`. As ações da Central de Controle (Wi-Fi, Bluetooth, tema, volume, brilho, notificações) alteram o estado do Windows e permanecem depois que o Pomar fecha.
+**Para desfazer:** feche o Pomar e reative a barra de tarefas se a tiver ocultado. As ações da Central de Controle (Wi-Fi, Bluetooth, tema claro/escuro, volume, brilho, notificações) alteram o estado do Windows de propósito e **permanecem depois que o Pomar fecha**: o Pomar não as desfaz. Os arquivos que o Pomar cria estão listados em [Privacidade e teclas interceptadas](#privacidade-e-teclas-interceptadas).
+
+## Privacidade e teclas interceptadas
+
+O Pomar não envia dados para a rede, não tem telemetria e não verifica atualizações. A busca na web do launcher só abre o navegador, quando você escolhe esse resultado. O Windows e o WebView2 podem ter tráfego próprio, que o Pomar não controla.
+
+**Teclado.** Para abrir o launcher, um processo auxiliar (`pomar.exe --key-helper`) instala um gancho de teclado global. Ele recebe todas as teclas, mas só reage à tecla Windows sozinha, a `Win+S`, `Win+Q` e `Ctrl+Esc` (que passam a abrir o launcher do Pomar em vez do Menu Iniciar ou da Pesquisa do Windows) e ao atalho configurado (padrão `Alt+Space`). O texto digitado não é gravado nem enviado: o auxiliar só informa ao Pomar "abrir/fechar" e guarda contagens e latências agregadas. Para devolver essas teclas ao Windows, use `"launcher": { "take_over_win_key": false }`; para desligar o launcher, `"launcher": { "enabled": false }`.
+
+**Arquivos criados** (nada é gravado fora destas pastas, exceto as mudanças de estado do Windows descritas acima):
+
+| Local | O que guarda |
+| --- | --- |
+| `%APPDATA%\Pomar\config.json` (e `.bak`) | Suas preferências, apps fixados e ordem |
+| `%APPDATA%\Pomar\Pinned` | Atalhos que você colocar lá (opcional) |
+| `%LOCALAPPDATA%\Pomar\launcher-usage.json` | Histórico do launcher: identificadores (inclusive caminhos de arquivos e programas) dos itens que você abriu, com contagem e data. **Ligado por padrão.** |
+| `%LOCALAPPDATA%\Pomar\winsearch.ps1` | Script usado para consultar o índice do Windows Search (arquivos) |
+| `%LOCALAPPDATA%\Pomar\taskbar-state.json`, `work-guard.json`, `desktop-icons.json` | Cópias de recuperação: estado da barra de tarefas, área útil e posição dos ícones da área de trabalho (nomes e posições) |
+| `%LOCALAPPDATA%\Pomar\airplane.json` | Estado anterior de Wi-Fi e Bluetooth durante o modo avião |
+| `%LOCALAPPDATA%\Pomar\pomar.log` | Log de diagnóstico (comandos de janela, erros) |
+| `%LOCALAPPDATA%\Pomar\WebView2` | Cache do WebView2 das janelas do Pomar |
+
+**Histórico do launcher.** Para apagar: comando "Clear Launcher History" no launcher, ou apague `launcher-usage.json`. Para não registrar: `"launcher": { "remember_history": false }` (nesse modo, nada novo é gravado, a lista de recentes some e o histórico antigo deixa de influenciar a ordem dos resultados; o arquivo antigo continua no disco até você apagá-lo). A opção `"search_files": false` desliga a busca de arquivos.
 
 ## Configuração
 
@@ -260,6 +281,8 @@ Esta é uma release candidate. Seja franco com você mesmo antes de usar como do
 - O comportamento com a tela de bloqueio não foi validado.
 - Só foi validado no Windows 11.
 - O instalador e o executável não são assinados: o SmartScreen pode avisar.
+- A restauração da barra de tarefas e dos ícones é um esforço, não uma garantia: ela acontece ao sair, pelo vigia se o Pomar travar ou for encerrado e no próximo início, mas se todos os processos do Pomar forem encerrados à força ou o computador desligar de repente, a barra pode continuar oculta até a próxima execução do Pomar (ou `pomar.exe --restore-taskbar`). A posição dos ícones da área de trabalho é restaurada na grade do Explorer: com "Alinhar à grade" ligado, posições fora da grade podem ser ajustadas pelo Windows.
+- O Pomar pede ao Explorer, não ao usuário, que reserve a área útil: outra barra de aplicativos nas bordas pode ter a área recalculada pelo Windows ao sair.
 
 ## Como contribuir
 
