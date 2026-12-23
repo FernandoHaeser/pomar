@@ -130,6 +130,9 @@ impl Dock {
                     offset: self.offset.clone(),
                     edge,
                     hold: self.hold.clone(),
+                    glass: self.shelf.remote(),
+                    full_opacity: 255,
+                    reveal_delay_ms: settings.auto_hide_delay_ms,
                 }));
             }
         } else {

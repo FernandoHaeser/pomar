@@ -176,7 +176,11 @@ impl App {
         *self.popover.bar_rect.lock().unwrap() = self.bar.geometry.lock().unwrap().shelf;
         let _ = self.bar_webview.evaluate_script(&format!(
             "window.pomar && window.pomar.config({})",
-            serde_json::json!({ "battery_percent": self.config.bar.show_battery_percent })
+            serde_json::json!({
+                "battery_percent": self.config.bar.show_battery_percent,
+                "clock_24h": self.config.bar.clock_24h,
+                "show_date": self.config.bar.show_date,
+            })
         ));
     }
 
@@ -352,6 +356,7 @@ impl App {
                 "show_running_unpinned": self.config.show_running_unpinned,
             },
             "autostart": autostart::is_enabled(),
+            "minimize_animation": system::animations::minimize_enabled(),
         })
         .to_string()
     }
@@ -683,6 +688,10 @@ impl App {
                 Some("autostart") => {
                     let wanted = value.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
                     autostart::set_enabled(wanted);
+                }
+                Some("minimize_animation") => {
+                    let wanted = value.get("value").and_then(|v| v.as_bool()).unwrap_or(true);
+                    system::animations::set_minimize(wanted);
                 }
                 Some("config_folder") => launch::open_folder(&self.config_dir),
                 _ => {}

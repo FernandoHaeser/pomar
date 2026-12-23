@@ -129,6 +129,12 @@ pub struct GlassRemote {
 }
 
 impl GlassRemote {
+    pub fn set_opacity(&self, opacity: u8) {
+        self.control.opacity.store(opacity as u32, Ordering::Relaxed);
+        self.control.boost_until_ms.store(now_ms() + 200, Ordering::Relaxed);
+        self.control.wake();
+    }
+
     pub fn set_target(&self, rect: RECT) {
         *self.control.target.lock().unwrap() = Some(rect);
         self.control.generation.fetch_add(1, Ordering::Relaxed);

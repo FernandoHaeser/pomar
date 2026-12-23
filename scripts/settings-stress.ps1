@@ -115,20 +115,24 @@ for ($k = 0; $k -lt 3; $k++) {
 [SS]::Scan($Pad)
 $left = [SS]::Face.L
 $top = [SS]::Face.T
+[SS]::Click($left + 90, $top + 123)
+Start-Sleep -Milliseconds 200
 for ($r = 0; $r -lt 25; $r++) {
-    [SS]::Drag($left + 296, $top + 157, $left + 470, $top + 157, 4)
-    [SS]::Drag($left + 470, $top + 157, $left + 296, $top + 157, 4)
+    [SS]::Drag($left + 535, $top + 201, $left + 670, $top + 201, 4)
+    [SS]::Drag($left + 670, $top + 201, $left + 535, $top + 201, 4)
 }
 Check "after-blur-slider-bursts" $true
+[SS]::Click($left + 90, $top + 157)
+Start-Sleep -Milliseconds 200
 for ($r = 0; $r -lt 8; $r++) {
-    [SS]::Drag($left + 296, $top + 321, $left + 470, $top + 321, 6)
+    [SS]::Drag($left + 535, $top + 166, $left + 670, $top + 166, 6)
     Start-Sleep -Milliseconds 120
-    [SS]::Drag($left + 470, $top + 321, $left + 296, $top + 321, 6)
+    [SS]::Drag($left + 670, $top + 166, $left + 535, $top + 166, 6)
     Start-Sleep -Milliseconds 120
 }
 Start-Sleep -Milliseconds 600
 Check "after-icon-size-resize-with-window-open" $true
-for ($r = 0; $r -lt 40; $r++) { [SS]::Click($left + 505, $top + 590) }
+for ($r = 0; $r -lt 40; $r++) { [SS]::Click($left + 703, $top + 471) }
 Start-Sleep -Milliseconds 400
 Check "after-toggle-burst" $true
 for ($r = 0; $r -lt 3; $r++) {

@@ -293,3 +293,7 @@ html[data-edge="right"] #label.visible {
     transform: translate(0, 0) scale(1, 1);
   }
 }
+
+html[data-indicators="off"] .dot {
+  display: none;
+}

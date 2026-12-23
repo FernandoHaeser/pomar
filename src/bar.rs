@@ -58,6 +58,9 @@ impl Bar {
                     offset: self.offset.clone(),
                     edge: Edge::Top,
                     hold: self.hold.clone(),
+                    glass: self.glass.remote(),
+                    full_opacity: (settings.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    reveal_delay_ms: settings.auto_hide_delay_ms,
                 }));
             }
         } else {

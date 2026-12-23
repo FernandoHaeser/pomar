@@ -16,8 +16,8 @@ use wry::{WebContext, WebView};
 
 pub const SETTINGS_PAD: f64 = 30.0;
 pub const SETTINGS_RADIUS: f64 = 28.0;
-pub const SETTINGS_WIDTH: f64 = 560.0;
-pub const SETTINGS_HEIGHT: f64 = 720.0;
+pub const SETTINGS_WIDTH: f64 = 760.0;
+pub const SETTINGS_HEIGHT: f64 = 600.0;
 
 pub struct SettingsWindow {
     pub window: Window,

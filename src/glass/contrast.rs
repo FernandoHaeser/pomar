@@ -75,7 +75,7 @@ mod tests {
             let level = step as f32 / 20.0;
             let backdrop = [level; 3];
             let alpha = min_tint_alpha(backdrop, true, 0.22);
-            assert!(alpha >= 0.22 && alpha <= MAX_TINT_ALPHA);
+            assert!((0.22..=MAX_TINT_ALPHA).contains(&alpha));
             let result = mix(backdrop, DARK_TINT, alpha);
             assert!(contrast_ratio(result, TEXT_ON_DARK) >= 4.5, "level {level}");
         }

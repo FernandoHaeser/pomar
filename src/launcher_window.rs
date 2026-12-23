@@ -140,7 +140,6 @@ impl LauncherWindow {
         let shared_height = self.glass_height.clone();
         let handle = face.0 as isize;
         let shrinking = height < previous_face_height;
-        let flags = flags;
         std::thread::spawn(move || {
             let started = Instant::now();
             let duration = Duration::from_millis(HEIGHT_ANIMATION_MS);

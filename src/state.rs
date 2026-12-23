@@ -104,6 +104,9 @@ pub struct SettingsView {
     pub headroom: u32,
     pub side_margin: u32,
     pub max_length: f64,
+    pub magnify: bool,
+    pub show_indicators: bool,
+    pub launch_animation: bool,
     pub position: String,
 }
 
@@ -176,12 +179,15 @@ pub fn settings_view(dock: &DockSettings, max_length: f64) -> SettingsView {
     SettingsView {
         position: dock.position.clone(),
         icon_size: dock.icon_size,
-        max_scale: dock.max_scale,
+        max_scale: if dock.magnify { dock.max_scale } else { 1.0 },
         magnify_radius: dock.magnify_radius,
         shelf_height: dock.shelf_height(),
         headroom: dock.headroom(),
         side_margin: dock.side_margin(),
         max_length,
+        magnify: dock.magnify,
+        show_indicators: dock.show_indicators,
+        launch_animation: dock.launch_animation,
     }
 }
 

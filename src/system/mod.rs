@@ -1,3 +1,4 @@
+pub mod animations;
 pub mod audio;
 pub mod brightness;
 pub mod focus;

@@ -55,12 +55,119 @@
   transform: scale(0.9);
 }
 
+#search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 32px;
+  margin-bottom: 12px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--card-line);
+}
+
+#search-icon {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  color: var(--fg-dim);
+}
+
+#search-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#search {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#search::placeholder {
+  color: var(--fg-faint);
+}
+
+#body {
+  display: flex;
+  flex: 1;
+  gap: 14px;
+  min-height: 0;
+}
+
+#sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 168px;
+}
+
+#sidebar button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: var(--fg);
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.16s ease;
+}
+
+#sidebar button:hover {
+  background: var(--hover);
+}
+
+#sidebar button.on {
+  background: var(--card-hover);
+  box-shadow: inset 0 0 0 1px var(--card-line);
+}
+
+#sidebar svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+
+#sidebar.searching button {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 #content {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  margin: 0 -8px;
-  padding: 0 8px 4px;
+  padding: 0 2px 4px 0;
   scrollbar-width: none;
+}
+
+.empty {
+  margin: 40px 0;
+  text-align: center;
+  color: var(--fg-faint);
 }
 
 #content::-webkit-scrollbar {
@@ -115,7 +222,7 @@ h2:first-child {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 230px;
+  width: 190px;
 }
 
 .range output {
@@ -234,4 +341,11 @@ input[type="range"]:active::-webkit-slider-thumb {
 
 html[data-mode="light"] {
   --seg-on: rgba(255, 255, 255, 0.9);
+}
+
+.row[hidden],
+h2[hidden],
+.group[hidden],
+.empty[hidden] {
+  display: none;
 }

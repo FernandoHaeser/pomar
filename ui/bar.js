@@ -1,7 +1,7 @@
 (() => {
   const root = document.documentElement;
   const el = (id) => document.getElementById(id);
-  const settings = { battery_percent: true };
+  const settings = { battery_percent: true, clock_24h: false, show_date: true };
   let system = null;
   let activeView = "";
   let lastClicked = "";
@@ -65,7 +65,12 @@
     const now = new Date();
     const locale = navigator.language || "en-US";
     el("clock-date").textContent = now.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
-    el("clock-time").textContent = now.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+    el("clock-date").hidden = !settings.show_date;
+    el("clock-time").textContent = now.toLocaleTimeString(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: !settings.clock_24h,
+    });
     const wait = 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 50;
     clearTimeout(renderClock.timer);
     renderClock.timer = setTimeout(renderClock, wait);
@@ -88,6 +93,7 @@
     config(next) {
       Object.assign(settings, next);
       renderStatus();
+      renderClock();
     },
     setPopover(view) {
       activeView = view;

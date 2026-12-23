@@ -56,6 +56,7 @@
     state.settings = settings;
     state.vertical = settings.position === "left" || settings.position === "right";
     root.dataset.edge = settings.position;
+    root.dataset.indicators = settings.show_indicators === false ? "off" : "on";
     applyFit();
     state.reportedLength = 0;
     reportLayout();
@@ -222,7 +223,7 @@
 
   function onActivate(index, image) {
     const item = state.items[index];
-    if (!item.running) {
+    if (!item.running && state.settings.launch_animation !== false) {
       image.classList.remove("bouncing");
       void image.offsetWidth;
       image.classList.add("bouncing");

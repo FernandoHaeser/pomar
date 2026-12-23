@@ -12,6 +12,10 @@ pub struct DockSettings {
     pub position: String,
     pub reserve_work_area: bool,
     pub auto_hide: bool,
+    pub auto_hide_delay_ms: u32,
+    pub magnify: bool,
+    pub show_indicators: bool,
+    pub launch_animation: bool,
 }
 
 impl Default for DockSettings {
@@ -24,6 +28,10 @@ impl Default for DockSettings {
             position: "bottom".into(),
             reserve_work_area: false,
             auto_hide: false,
+            auto_hide_delay_ms: 150,
+            magnify: true,
+            show_indicators: true,
+            launch_animation: true,
         }
     }
 }
@@ -33,6 +41,7 @@ impl DockSettings {
         self.icon_size = self.icon_size.clamp(24, 128);
         self.max_scale = self.max_scale.clamp(1.0, 2.5);
         self.magnify_radius = self.magnify_radius.clamp(40.0, 400.0);
+        self.auto_hide_delay_ms = self.auto_hide_delay_ms.min(2000);
         self.margin = self.margin.min(200);
         if !["bottom", "left", "right"].contains(&self.position.as_str()) {
             self.position = "bottom".into();
@@ -101,7 +110,10 @@ pub struct BarSettings {
     pub opacity: f32,
     pub reserve_work_area: bool,
     pub auto_hide: bool,
+    pub auto_hide_delay_ms: u32,
     pub show_battery_percent: bool,
+    pub clock_24h: bool,
+    pub show_date: bool,
 }
 
 impl Default for BarSettings {
@@ -112,7 +124,10 @@ impl Default for BarSettings {
             opacity: 0.55,
             reserve_work_area: true,
             auto_hide: false,
+            auto_hide_delay_ms: 150,
             show_battery_percent: true,
+            clock_24h: false,
+            show_date: true,
         }
     }
 }
@@ -121,6 +136,7 @@ impl BarSettings {
     pub fn sanitized(mut self) -> Self {
         self.height = self.height.clamp(22, 48);
         self.opacity = self.opacity.clamp(0.0, 1.0);
+        self.auto_hide_delay_ms = self.auto_hide_delay_ms.min(2000);
         self
     }
 }
@@ -312,6 +328,17 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
         "dock.margin" => number.map(|v| config.dock.margin = v.round().clamp(0.0, 4096.0) as u32).is_some(),
         "dock.position" => text.map(|v| config.dock.position = v.to_string()).is_some(),
         "dock.auto_hide" => flag.map(|v| config.dock.auto_hide = v).is_some(),
+        "dock.auto_hide_delay_ms" => {
+            number.map(|v| config.dock.auto_hide_delay_ms = v.round().clamp(0.0, 2000.0) as u32).is_some()
+        }
+        "bar.auto_hide_delay_ms" => {
+            number.map(|v| config.bar.auto_hide_delay_ms = v.round().clamp(0.0, 2000.0) as u32).is_some()
+        }
+        "dock.magnify" => flag.map(|v| config.dock.magnify = v).is_some(),
+        "dock.show_indicators" => flag.map(|v| config.dock.show_indicators = v).is_some(),
+        "dock.launch_animation" => flag.map(|v| config.dock.launch_animation = v).is_some(),
+        "bar.clock_24h" => flag.map(|v| config.bar.clock_24h = v).is_some(),
+        "bar.show_date" => flag.map(|v| config.bar.show_date = v).is_some(),
         "dock.reserve_work_area" => flag.map(|v| config.dock.reserve_work_area = v).is_some(),
         "bar.enabled" => flag.map(|v| config.bar.enabled = v).is_some(),
         "bar.height" => number.map(|v| config.bar.height = v.round().clamp(0.0, 4096.0) as u32).is_some(),
@@ -372,6 +399,18 @@ pub fn migrate(config: &mut Config) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_dock_and_bar_flags_round_trip_and_default_on() {
+        let mut config = Config::default();
+        assert!(config.dock.magnify && config.dock.show_indicators && config.dock.launch_animation);
+        assert!(config.bar.show_date && !config.bar.clock_24h);
+        assert!(apply_setting(&mut config, "dock.magnify", &serde_json::json!(false)));
+        assert!(apply_setting(&mut config, "bar.clock_24h", &serde_json::json!(true)));
+        assert!(apply_setting(&mut config, "dock.auto_hide_delay_ms", &serde_json::json!(99999)));
+        assert!(!config.dock.magnify && config.bar.clock_24h);
+        assert_eq!(config.dock.auto_hide_delay_ms, 2000);
+    }
 
     #[test]
     fn legacy_config_migrates_dock_to_overlap_once() {
