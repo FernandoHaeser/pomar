@@ -40,7 +40,7 @@ Enquanto a afinidade está em 17, gravadores e capturas de tela não enxergam as
 ## Dock ausente em 0,9% das amostras (QA, 2026-12-23)
 
 - **Investigação:** a ausência vem exatamente do `WDA_EXCLUDEFROMCAPTURE` aplicado durante o `BitBlt`: o DWM leva um ou dois quadros para aplicar e remover a afinidade, e uma captura externa que cai nesse intervalo (cerca de 20 ms) não vê a janela. `BitBlt` sem a exclusão captura o próprio vidro (retroalimentação), e a captura só do contorno não detecta mudanças sob o vidro, então a exclusão não pode ser eliminada sem prejudicar o desfoque. Reapresentar a janela depois da captura não ajuda: o quadro perdido é o da própria captura externa.
-- **Mitigação aplicada:** com o fundo estável o intervalo de captura subiu de 1,5 s para 4 s, e a sondagem de tema do Windows passou a ocorrer a cada 400 ms sem capturar o fundo. A exposição esperada cai a cerca de 0,3% das amostras (proporcional ao número de capturas por segundo), medição não repetida.
+- **Mitigação aplicada:** com o fundo estável o intervalo de captura subiu de 1,5 s para 4 s, e a sondagem de tema do Windows passou a ocorrer a cada 400 ms sem capturar o fundo. Medido de novo com `scripts/frame-sequence.ps1 -NoTrigger` por 20 s: 10 de 2.872 amostras (0,35%) sem o ícone, contra 8 de 895 (0,89%) antes.
 - **Limite:** não é possível chegar a zero com esta técnica. A gravação da NVIDIA continua sem perda (verificada antes e depois).
 
 ## Como testar
