@@ -4,7 +4,10 @@ const ICONS: [(&[&str], &str); 6] = [
     (&["calc", "calculator", "calculatorapp"], include_str!("../assets/icons/calculator.svg")),
     (&["cmd", "wt", "windowsterminal", "powershell", "pwsh"], include_str!("../assets/icons/terminal.svg")),
     (&["notepad"], include_str!("../assets/icons/notepad.svg")),
-    (&["systemsettings", "ms-settings"], include_str!("../assets/icons/settings.svg")),
+    (
+        &["systemsettings", "ms-settings", "control", "immersivecontrolpanel"],
+        include_str!("../assets/icons/settings.svg"),
+    ),
     (&["pomar:settings"], include_str!("../assets/icons/pomar.svg")),
     (&["mspaint", "paint"], include_str!("../assets/icons/paint.svg")),
 ];
@@ -16,7 +19,10 @@ pub fn stem(path: &str) -> String {
 }
 
 pub fn builtin_icon(path: &str) -> Option<String> {
-    let stem = stem(path);
+    let mut stem = stem(path);
+    if stem.starts_with("ms-settings") {
+        stem = "ms-settings".to_string();
+    }
     let (_, svg) = ICONS.iter().find(|(names, _)| names.contains(&stem.as_str()))?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(svg.as_bytes());
     Some(format!("data:image/svg+xml;base64,{encoded}"))
@@ -32,6 +38,13 @@ mod tests {
         assert!(builtin_icon("C:\\WINDOWS\\System32\\CMD.EXE").is_some());
         assert!(builtin_icon("%WINDIR%\\notepad.exe").is_some());
         assert!(builtin_icon("C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe").is_some());
+    }
+
+    #[test]
+    fn windows_settings_variants_share_the_own_icon() {
+        assert_eq!(builtin_icon("ms-settings:display"), builtin_icon("ms-settings:"));
+        assert!(builtin_icon("ms-settings:display").is_some());
+        assert!(builtin_icon("C:\\Windows\\System32\\control.exe").is_some());
     }
 
     #[test]
