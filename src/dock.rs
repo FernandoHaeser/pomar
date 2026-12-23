@@ -56,6 +56,45 @@ pub fn edge_for(settings: &DockSettings) -> Edge {
     }
 }
 
+pub const GROW_MS: u64 = 240;
+const GROW_STEP_MS: u64 = 16;
+
+pub fn ease_out(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+pub fn lerp_rect(from: RECT, to: RECT, t: f64) -> RECT {
+    let mix = |a: i32, b: i32| (a as f64 + (b - a) as f64 * t).round() as i32;
+    RECT {
+        left: mix(from.left, to.left),
+        top: mix(from.top, to.top),
+        right: mix(from.right, to.right),
+        bottom: mix(from.bottom, to.bottom),
+    }
+}
+
+pub fn grows_along_the_edge(from: RECT, to: RECT, edge: Edge) -> bool {
+    if from == to {
+        return false;
+    }
+    match edge {
+        Edge::Left | Edge::Right => from.left == to.left && from.right == to.right,
+        _ => from.top == to.top && from.bottom == to.bottom,
+    }
+}
+
+struct GrowAnimation {
+    stop: Arc<AtomicBool>,
+    shown: Arc<Mutex<RECT>>,
+}
+
+impl Drop for GrowAnimation {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 pub struct Dock {
     pub shelf: GlassWindow,
     label: GlassWindow,
@@ -69,6 +108,9 @@ pub struct Dock {
     pub visible: bool,
     edge: Edge,
     extent: (i32, i32, i32),
+    final_rect: Option<RECT>,
+    grow: Option<GrowAnimation>,
+    edge_at_last_layout: Edge,
 }
 
 impl Dock {
@@ -87,6 +129,9 @@ impl Dock {
             visible: true,
             edge: Edge::Bottom,
             extent: (0, 0, 0),
+            final_rect: None,
+            grow: None,
+            edge_at_last_layout: Edge::Bottom,
         }
     }
 
@@ -171,9 +216,55 @@ impl Dock {
             self.shelf.set_opacity(255);
         }
         self.extent = (0, 0, 0);
-        self.shelf.clear_target();
-        placement::apply(self.face, self.shelf.hwnd, &computed, edge, self.offset.load(Ordering::Relaxed));
-        self.shelf.nudge();
+        let offset = self.offset.load(Ordering::Relaxed);
+        let wanted = placement::grown_glass_rect(&computed, edge, 0, 0, 0, offset);
+        let previous = self.final_rect.replace(wanted);
+        let running = self.grow.is_some();
+        let animate = !settings.auto_hide
+            && previous.is_some_and(|from| grows_along_the_edge(from, wanted, edge))
+            && edge == self.edge_at_last_layout;
+        self.edge_at_last_layout = edge;
+        if animate {
+            let from = self.grow.as_ref().map(|g| *g.shown.lock().unwrap()).or(previous).unwrap_or(wanted);
+            self.shelf.set_target(from);
+            placement::apply(self.face, self.shelf.hwnd, &computed, edge, offset);
+            self.start_grow(from, wanted);
+        } else if running && previous == Some(wanted) {
+            placement::apply(self.face, self.shelf.hwnd, &computed, edge, offset);
+        } else {
+            self.grow = None;
+            self.shelf.clear_target();
+            placement::apply(self.face, self.shelf.hwnd, &computed, edge, offset);
+            self.shelf.nudge();
+        }
+    }
+
+    fn start_grow(&mut self, from: RECT, to: RECT) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let shown = Arc::new(Mutex::new(from));
+        let remote = self.shelf.remote();
+        let flag = stop.clone();
+        let current = shown.clone();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(GROW_STEP_MS));
+                if flag.load(Ordering::Relaxed) {
+                    return;
+                }
+                let t = started.elapsed().as_millis() as f64 / GROW_MS as f64;
+                let rect = lerp_rect(from, to, ease_out(t));
+                *current.lock().unwrap() = rect;
+                remote.set_target(rect);
+                if t >= 1.0 {
+                    break;
+                }
+            }
+            if !flag.load(Ordering::Relaxed) {
+                remote.clear_target();
+            }
+        });
+        self.grow = Some(GrowAnimation { stop, shown });
     }
 
     pub fn set_extent(&mut self, before_css: f64, after_css: f64, rise_css: f64, scale: f64) {
@@ -184,6 +275,7 @@ impl Dock {
             return;
         }
         self.extent = (before, after, rise);
+        self.grow = None;
         let geometry = *self.geometry.lock().unwrap();
         let offset = self.offset.load(Ordering::Relaxed);
         if before <= 0 && after <= 0 && rise <= 0 {
@@ -258,6 +350,34 @@ impl Dock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grow_easing_starts_slow_to_stop_and_ends_exactly() {
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+        assert!(ease_out(0.5) > 0.8);
+        assert_eq!(ease_out(2.0), 1.0);
+    }
+
+    #[test]
+    fn rect_lerp_hits_both_ends_and_the_midpoint() {
+        let a = RECT { left: 100, top: 10, right: 300, bottom: 90 };
+        let b = RECT { left: 80, top: 10, right: 340, bottom: 90 };
+        assert_eq!(lerp_rect(a, b, 0.0), a);
+        assert_eq!(lerp_rect(a, b, 1.0), b);
+        assert_eq!(lerp_rect(a, b, 0.5), RECT { left: 90, top: 10, right: 320, bottom: 90 });
+    }
+
+    #[test]
+    fn only_length_changes_are_animated() {
+        let a = RECT { left: 100, top: 10, right: 300, bottom: 90 };
+        let longer = RECT { left: 80, top: 10, right: 320, bottom: 90 };
+        let thicker = RECT { left: 100, top: 0, right: 300, bottom: 90 };
+        assert!(grows_along_the_edge(a, longer, Edge::Bottom));
+        assert!(!grows_along_the_edge(a, a, Edge::Bottom));
+        assert!(!grows_along_the_edge(a, thicker, Edge::Bottom));
+        assert!(!grows_along_the_edge(a, longer, Edge::Left));
+    }
     use windows::Win32::Foundation::RECT;
 
     #[test]

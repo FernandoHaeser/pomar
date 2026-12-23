@@ -90,3 +90,11 @@ Capturas: `docs/img/round2-scene-dune.png` (dock e barra), `docs/img/round2-dock
 - **Contraste:** o segmento selecionado e os inativos das Configurações subiram para 14,5 e 8,8 (eram 2,92 e 3,4); teste unitário cobre claro e escuro.
 - **Win+X:** reposicionar dock e barra deixou de recolocá-las acima de menus do shell já abertos.
 - **Limites medidos:** rajadas da tecla Windows e dock ausente na captura estão em `docs/launcher.md` e `docs/capture-compat.md`. Bloqueio e desbloqueio de sessão não foram validados.
+
+## Terceira rodada do QA (23/12/2026): fluidez do dock
+
+O dock mudava de largura de uma vez quando um app abria ou fechava (item novo cortado por um quadro, vidro saltando). Agora o vidro cresce e encolhe em 240 ms com saída suave, os ícones existentes deslizam para a nova posição e o ícone novo entra com fade e escala. A animação só vale para mudança de comprimento ao longo da borda, com a mesma borda e sem auto-ocultar; qualquer outro reposicionamento continua imediato.
+
+Evidência por captura real (frames a cada 10 ms, 100%): abrir o Paint levou a borda esquerda do vidro de 204 para 180 px em cerca de 26 quadros, sem salto; fechar fez o caminho inverso em cerca de 15 quadros. Em 125% e 150% o dock em repouso aparece inteiro (último ícone, divisor e pontos de app aberto dentro do vidro), centralizado em 960 px e com a mesma margem inferior.
+
+Limite conhecido: a troca de escala do Windows reorganiza os ícones da área de trabalho; a restauração do layout salvo desfaz isso.

@@ -98,6 +98,7 @@
     }
     state.key = key;
     applyFit();
+    const before = measureSlots();
     row.textContent = "";
     state.slots = [];
     state.current = [];
@@ -142,12 +143,49 @@
         event.stopPropagation();
         send({ type: "contextmenu", id: state.items[index].id });
       });
-      state.slots.push({ element: slot, button, dot, index });
+      state.slots.push({ element: slot, button, dot, index, id: item.id });
       state.current.push(1);
       state.velocity.push(0);
     });
     if (!separatorAdded) row.appendChild(makeGrip());
+    animateRearrangement(before);
     reportLayout();
+  }
+
+  const REARRANGE_MS = 240;
+
+  function measureSlots() {
+    const positions = new Map();
+    state.slots.forEach((slot) => {
+      const rect = slot.element.getBoundingClientRect();
+      positions.set(slot.id, state.vertical ? rect.top : rect.left);
+    });
+    return positions;
+  }
+
+  function animateRearrangement(before) {
+    if (!before.size) return;
+    const moving = [];
+    state.slots.forEach((slot) => {
+      const rect = slot.element.getBoundingClientRect();
+      const now = state.vertical ? rect.top : rect.left;
+      if (!before.has(slot.id)) {
+        slot.element.classList.add("entering");
+        slot.element.addEventListener("animationend", () => slot.element.classList.remove("entering"), { once: true });
+        return;
+      }
+      const delta = before.get(slot.id) - now;
+      if (Math.abs(delta) < 0.5) return;
+      slot.element.style.transition = "none";
+      slot.element.style.transform = state.vertical ? "translateY(" + delta + "px)" : "translateX(" + delta + "px)";
+      moving.push(slot);
+    });
+    if (!moving.length) return;
+    void row.offsetWidth;
+    moving.forEach((slot) => {
+      slot.element.style.transition = "transform " + REARRANGE_MS + "ms cubic-bezier(0.2, 0.8, 0.3, 1)";
+      slot.element.style.transform = "";
+    });
   }
 
   const REORDER_THRESHOLD = 6;

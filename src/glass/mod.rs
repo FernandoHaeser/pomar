@@ -161,6 +161,13 @@ impl GlassRemote {
         self.control.boost_until_ms.store(now_ms() + 500, Ordering::Relaxed);
         self.control.wake();
     }
+
+    pub fn clear_target(&self) {
+        *self.control.target.lock().unwrap() = None;
+        self.control.generation.fetch_add(1, Ordering::Relaxed);
+        self.control.boost_until_ms.store(now_ms() + 300, Ordering::Relaxed);
+        self.control.wake();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
