@@ -45,6 +45,7 @@ impl Appbar {
         unsafe {
             let mut data = self.data(monitor);
             if !self.registered {
+                crate::taskbar::arm_work_guard();
                 SHAppBarMessage(ABM_NEW, &mut data);
                 self.registered = true;
             }

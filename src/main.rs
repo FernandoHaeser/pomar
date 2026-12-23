@@ -413,7 +413,7 @@ impl App {
     fn quit(&mut self, control_flow: &mut ControlFlow) {
         self.dock.release();
         self.bar.release();
-        taskbar::restore();
+        taskbar::finish();
         desktop_icons::finish();
         tray::remove();
         *control_flow = ControlFlow::Exit;
@@ -1013,7 +1013,7 @@ fn main() {
         return;
     }
     if cli_has("--restore-taskbar") {
-        taskbar::restore();
+        taskbar::finish();
         let moved = desktop_icons::restore_any();
         println!(
             "autohide={} tray_visible={} icons_restored={moved}",
@@ -1045,6 +1045,7 @@ fn main() {
     }
     let initial = config::load(&config_path).unwrap_or_default();
     taskbar::install_panic_restore();
+    taskbar::restore_if_stuck();
     let hide_taskbar = initial.hide_windows_taskbar && !cli_has("--keep-taskbar");
     let icons_enabled = Arc::new(std::sync::atomic::AtomicBool::new(initial.desktop.preserve_icons));
     if initial.desktop.preserve_icons {
@@ -1053,8 +1054,6 @@ fn main() {
     desktop_icons::start_keeper(icons_enabled.clone());
     if hide_taskbar {
         taskbar::hide();
-    } else {
-        taskbar::restore_if_stuck();
     }
 
     let monitor_at_start = placement::primary_monitor();

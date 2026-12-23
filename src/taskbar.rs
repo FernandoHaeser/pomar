@@ -221,14 +221,32 @@ fn start_keeper() {
     });
 }
 
-fn work_area_signature() -> (i32, i32, i32, i32) {
-    let work = crate::placement::primary_monitor().work;
-    (work.left, work.top, work.right, work.bottom)
+pub fn visible_strip(monitor: Area, tray: Area) -> i32 {
+    let width = tray.right.min(monitor.right) - tray.left.max(monitor.left);
+    let height = tray.bottom.min(monitor.bottom) - tray.top.max(monitor.top);
+    if width <= 0 || height <= 0 { 0 } else { width.min(height) }
 }
 
-fn autohide_took_effect(before: (i32, i32, i32, i32)) -> bool {
+const AUTOHIDE_STRIP_LIMIT: i32 = 6;
+
+fn tray_strip_thickness() -> i32 {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let Ok(tray) = (unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }) else { return 0 };
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(tray, &mut rect) }.is_err() {
+        return 0;
+    }
+    let monitor = crate::placement::primary_monitor().full;
+    visible_strip(
+        Area { left: monitor.left, top: monitor.top, right: monitor.right, bottom: monitor.bottom },
+        Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+    )
+}
+
+fn autohide_took_effect() -> bool {
     for _ in 0..24 {
-        if work_area_signature() != before {
+        if autohide_enabled() && tray_strip_thickness() <= AUTOHIDE_STRIP_LIMIT {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -236,13 +254,101 @@ fn autohide_took_effect(before: (i32, i32, i32, i32)) -> bool {
     false
 }
 
+pub fn subtract_tray_area(monitor: Area, tray: Area) -> Area {
+    let mut result = monitor;
+    let width = tray.right - tray.left;
+    let height = tray.bottom - tray.top;
+    let monitor_width = monitor.right - monitor.left;
+    let monitor_height = monitor.bottom - monitor.top;
+    let spans_height = height >= monitor_height - 2;
+    let spans_width = width >= monitor_width - 2;
+    if spans_height && width < monitor_width / 2 {
+        if tray.left <= monitor.left + 1 {
+            result.left = monitor.left + width;
+        } else if tray.right >= monitor.right - 1 {
+            result.right = monitor.right - width;
+        }
+    } else if spans_width && height < monitor_height / 2 {
+        if tray.top <= monitor.top + 1 {
+            result.top = monitor.top + height;
+        } else if tray.bottom >= monitor.bottom - 1 {
+            result.bottom = monitor.bottom - height;
+        }
+    }
+    result
+}
+
+fn clean_work_area() -> [i32; 4] {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let monitor = crate::placement::primary_monitor().full;
+    let full = Area { left: monitor.left, top: monitor.top, right: monitor.right, bottom: monitor.bottom };
+    if autohide_enabled() {
+        return full.array();
+    }
+    let Ok(tray) = (unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }) else { return full.array() };
+    let mut rect = RECT::default();
+    if unsafe { IsWindowVisible(tray) }.as_bool() && unsafe { GetWindowRect(tray, &mut rect) }.is_ok() {
+        return subtract_tray_area(
+            full,
+            Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+        )
+        .array();
+    }
+    full.array()
+}
+
+fn force_clean_work_area() {
+    let wanted = clean_work_area();
+    for _ in 0..6 {
+        if crate::desktop_icons::work_area() == wanted {
+            return;
+        }
+        set_work_area(wanted);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+struct WorkGuard {
+    owner_pid: u32,
+}
+
+fn guard_path() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+    PathBuf::from(base).join("Pomar").join("work-guard.json")
+}
+
+fn read_guard() -> Option<WorkGuard> {
+    serde_json::from_str(&std::fs::read_to_string(guard_path()).ok()?).ok()
+}
+
+pub fn arm_work_guard() {
+    let path = guard_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string(&WorkGuard { owner_pid: std::process::id() }) {
+        let _ = std::fs::write(path, text);
+    }
+    spawn_watchdog();
+}
+
+fn release_work_guard(only_owner: Option<u32>) -> bool {
+    let Some(guard) = read_guard() else { return false };
+    if only_owner.is_some_and(|pid| pid != guard.owner_pid) {
+        return false;
+    }
+    force_clean_work_area();
+    let _ = std::fs::remove_file(guard_path());
+    true
+}
+
 fn apply_restore(saved: &Saved) {
     KEEP_HIDDEN.store(false, Ordering::Relaxed);
     if saved.hidden_by_window {
         set_tray_visible(true);
-        if let Some(work) = saved.original_work {
-            set_work_area(work);
-        }
+        force_clean_work_area();
     } else {
         set_autohide(saved.restore_autohide);
     }
@@ -285,11 +391,9 @@ pub fn hide() -> bool {
                 };
                 write_saved(&record);
                 spawn_watchdog();
-                let before = work_area_signature();
                 set_autohide(true);
-                if !autohide_took_effect(before) {
+                if !autohide_took_effect() {
                     record.hidden_by_window = true;
-                    record.original_work = Some(crate::desktop_icons::work_area());
                     write_saved(&record);
                     set_tray_visible(false);
                     start_keeper();
@@ -308,18 +412,34 @@ pub fn restore() {
     }
 }
 
-pub fn restore_if_stuck() -> bool {
-    match read_saved() {
-        Some(saved) if !process_alive(saved.owner_pid) => {
-            apply_restore(&saved);
-            true
-        }
-        _ => false,
-    }
+pub fn finish() {
+    restore();
+    release_work_guard(None);
 }
+
+pub fn restore_if_stuck() -> bool {
+    let mut repaired = false;
+    if let Some(saved) = read_saved()
+        && !process_alive(saved.owner_pid)
+    {
+        apply_restore(&saved);
+        repaired = true;
+    }
+    if let Some(guard) = read_guard()
+        && !process_alive(guard.owner_pid)
+    {
+        repaired |= release_work_guard(Some(guard.owner_pid));
+    }
+    repaired
+}
+
+static WATCHDOG_SPAWNED: AtomicBool = AtomicBool::new(false);
 
 fn spawn_watchdog() {
     use std::os::windows::process::CommandExt;
+    if WATCHDOG_SPAWNED.swap(true, Ordering::Relaxed) {
+        return;
+    }
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe)
             .arg("--taskbar-watchdog")
@@ -341,12 +461,13 @@ pub fn watchdog(parent_pid: u32) {
     {
         apply_restore(&saved);
     }
+    release_work_guard(Some(parent_pid));
 }
 
 pub fn install_panic_restore() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        restore();
+        finish();
         previous(info);
     }));
 }
@@ -415,6 +536,35 @@ mod tests {
         let tray = Area { left: 0, top: 0, right: 48, bottom: 1080 };
         let free = Area { left: 0, top: 28, right: 1920, bottom: 1080 };
         assert_eq!(reclaim_tray_area(free, MONITOR, tray), free);
+    }
+
+    #[test]
+    fn subtracting_the_tray_ignores_reservations_left_by_other_bars() {
+        let left = Area { left: 0, top: 0, right: 48, bottom: 1080 };
+        assert_eq!(subtract_tray_area(MONITOR, left), Area { left: 48, top: 0, right: 1920, bottom: 1080 });
+        let bottom = Area { left: 0, top: 1032, right: 1920, bottom: 1080 };
+        assert_eq!(subtract_tray_area(MONITOR, bottom).bottom, 1032);
+        let right = Area { left: 1872, top: 0, right: 1920, bottom: 1080 };
+        assert_eq!(subtract_tray_area(MONITOR, right).right, 1872);
+        let top = Area { left: 0, top: 0, right: 1920, bottom: 48 };
+        assert_eq!(subtract_tray_area(MONITOR, top).top, 48);
+    }
+
+    #[test]
+    fn subtracting_then_reclaiming_returns_the_full_monitor() {
+        let tray = Area { left: 0, top: 0, right: 48, bottom: 1080 };
+        let work = subtract_tray_area(MONITOR, tray);
+        assert_eq!(reclaim_tray_area(work, MONITOR, tray), MONITOR);
+    }
+
+    #[test]
+    fn autohidden_tray_leaves_only_a_sliver_on_the_monitor() {
+        let sliver = Area { left: 0, top: 1078, right: 1920, bottom: 1128 };
+        assert_eq!(visible_strip(MONITOR, sliver), 2);
+        let shown = Area { left: 0, top: 1032, right: 1920, bottom: 1080 };
+        assert_eq!(visible_strip(MONITOR, shown), 48);
+        let gone = Area { left: 0, top: 1080, right: 1920, bottom: 1128 };
+        assert_eq!(visible_strip(MONITOR, gone), 0);
     }
 
     #[test]
