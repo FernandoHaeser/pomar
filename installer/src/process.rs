@@ -107,6 +107,7 @@ pub fn setup_lock_waiting(timeout: Duration) -> Result<SetupLock, String> {
 
 pub const INSTANCE_MUTEX: &str = "Local\\PomarSingleInstance";
 
+#[cfg(test)]
 pub fn live_owner_named(name: &str) -> Result<bool, String> {
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
@@ -121,10 +122,6 @@ pub fn live_owner_named(name: &str) -> Result<bool, String> {
         Err(e) if e.code() == windows::core::HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) => Ok(false),
         Err(_) => Err("process_check_failed".into()),
     }
-}
-
-pub fn live_owner() -> Result<bool, String> {
-    live_owner_named(INSTANCE_MUTEX)
 }
 
 pub fn request_exit(exe: &Path) -> bool {
@@ -202,10 +199,6 @@ pub fn claim_ownership_named(name: &str) -> Result<OwnerGuard, String> {
         }
         Ok(OwnerGuard(handle))
     }
-}
-
-pub fn claim_ownership() -> Result<OwnerGuard, String> {
-    claim_ownership_named(INSTANCE_MUTEX)
 }
 
 pub fn restore_exclusively(payload: &[u8], files: &[PathBuf], _guard: &OwnerGuard) -> Result<(), String> {
