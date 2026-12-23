@@ -8,12 +8,36 @@ use windows::core::HSTRING;
 pub const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 pub const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Pomar";
 
+#[cfg(test)]
+fn test_scope() -> String {
+    format!("Software\\PomarInstallerTests\\{}-{:?}", std::process::id(), std::thread::current().id())
+        .replace(['(', ')'], "")
+}
+
+#[cfg(test)]
+fn scoped(subkey: &str) -> String {
+    format!("{}\\{subkey}", test_scope())
+}
+
+#[cfg(not(test))]
+fn scoped(subkey: &str) -> String {
+    subkey.to_string()
+}
+
+#[cfg(test)]
+pub fn purge_test_scope() {
+    use windows::Win32::System::Registry::RegDeleteTreeW;
+    unsafe {
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(test_scope()));
+    }
+}
+
 fn create(subkey: &str) -> Option<HKEY> {
     unsafe {
         let mut key = HKEY::default();
         let status = RegCreateKeyExW(
             HKEY_CURRENT_USER,
-            &HSTRING::from(subkey),
+            &HSTRING::from(scoped(subkey)),
             None,
             None,
             REG_OPTION_NON_VOLATILE,
@@ -50,7 +74,7 @@ pub fn set_dword(subkey: &str, name: &str, value: u32) -> bool {
 pub fn get_string(subkey: &str, name: &str) -> Option<String> {
     unsafe {
         let mut key = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(subkey), None, KEY_READ, &mut key) != ERROR_SUCCESS {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(scoped(subkey)), None, KEY_READ, &mut key) != ERROR_SUCCESS {
             return None;
         }
         let name = HSTRING::from(name);
@@ -74,7 +98,9 @@ pub fn get_string(subkey: &str, name: &str) -> Option<String> {
 pub fn delete_value(subkey: &str, name: &str) -> bool {
     unsafe {
         let mut key = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(subkey), None, KEY_SET_VALUE, &mut key) != ERROR_SUCCESS {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(scoped(subkey)), None, KEY_SET_VALUE, &mut key)
+            != ERROR_SUCCESS
+        {
             return true;
         }
         let status = RegDeleteValueW(key, &HSTRING::from(name));
@@ -85,7 +111,7 @@ pub fn delete_value(subkey: &str, name: &str) -> bool {
 
 pub fn delete_key(subkey: &str) -> bool {
     unsafe {
-        let status = RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(subkey));
+        let status = RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(scoped(subkey)));
         status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND
     }
 }

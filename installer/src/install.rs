@@ -33,9 +33,43 @@ pub struct Payload<'a> {
     pub version: &'a str,
 }
 
-pub fn stop_running(dir: &Path, payload_exe: &[u8]) -> Result<(), String> {
+pub struct Environment {
+    pub local_data: Option<PathBuf>,
+    pub roaming_config: Option<PathBuf>,
+    pub start_menu: Option<PathBuf>,
+    pub desktop: Option<PathBuf>,
+    pub instance_mutex: String,
+    pub setup_lock: String,
+}
+
+impl Environment {
+    pub fn current() -> Environment {
+        Environment {
+            local_data: paths::local_data_dir(),
+            roaming_config: paths::roaming_config_dir(),
+            start_menu: paths::start_menu_shortcut(),
+            desktop: paths::desktop_shortcut(),
+            instance_mutex: process::INSTANCE_MUTEX.to_string(),
+            setup_lock: process::SETUP_LOCK.to_string(),
+        }
+    }
+}
+
+pub fn stop_running(
+    environment: &Environment,
+    dir: &Path,
+    payload_exe: &[u8],
+) -> Result<Option<process::OwnerGuard>, String> {
     process::stop_installed(&dir.join(EXE_NAME))?;
-    process::restore_with_embedded(payload_exe).map(|_| ())
+    match process::claim_ownership_named(&environment.instance_mutex) {
+        Ok(guard) => {
+            let files = process::recovery_files_in(environment.local_data.as_deref());
+            process::restore_exclusively(payload_exe, &files, &guard)?;
+            Ok(Some(guard))
+        }
+        Err(e) if e == "other_instance_running" => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 static WRITE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -210,17 +244,34 @@ pub fn refuse_other_destination(dir: &Path, registered: Option<&Path>) -> Result
     if paths::same_location(known, dir) {
         return Ok(());
     }
-    let regular = |name: &str| {
-        let file = known.join(name);
-        file.is_file() && !paths::is_reparse_point(&file)
-    };
-    if regular(EXE_NAME) || regular(UNINSTALLER_NAME) {
-        return Err("already_installed_elsewhere".into());
+    let mut unknown = false;
+    for name in [EXE_NAME, UNINSTALLER_NAME] {
+        match executable_presence(&known.join(name)) {
+            Presence::Present => return Err("already_installed_elsewhere".into()),
+            Presence::Unknown => unknown = true,
+            Presence::Absent => {}
+        }
     }
-    if !location_is_confirmed_gone(known) {
+    if unknown || !location_is_confirmed_gone(known) {
         return Err("installed_elsewhere_unavailable".into());
     }
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Presence {
+    Present,
+    Absent,
+    Unknown,
+}
+
+fn executable_presence(file: &Path) -> Presence {
+    match std::fs::symlink_metadata(file) {
+        Ok(meta) if meta.is_file() => Presence::Present,
+        Ok(_) => Presence::Absent,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Presence::Absent,
+        Err(_) => Presence::Unknown,
+    }
 }
 
 fn location_is_confirmed_gone(known: &Path) -> bool {
@@ -309,7 +360,7 @@ fn install_steps(
     created: &mut Created,
 ) -> Result<(), String> {
     report(Step::Stop, 5);
-    stop_running(dir, payload.exe)?;
+    let _ownership = stop_running(&Environment::current(), dir, payload.exe)?;
 
     report(Step::Files, 20);
     write_files(dir, payload, self_exe)?;
@@ -411,16 +462,9 @@ pub fn finalize_uninstall(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn remove_local_data(dir: &Path) -> bool {
-    remove_local_data_with(dir, process::live_owner() != Ok(false))
-}
-
-fn remove_local_data_with(dir: &Path, other_owner_alive: bool) -> bool {
+pub fn remove_local_data(dir: &Path, _ownership: &process::OwnerGuard) -> bool {
     if !dir.exists() {
         return true;
-    }
-    if other_owner_alive {
-        return false;
     }
     if paths::chain_has_redirect(dir) {
         return false;
@@ -466,41 +510,58 @@ pub fn run_uninstall(
     keep_uninstaller: bool,
     report: &mut dyn FnMut(Step, u8),
 ) -> Result<(), String> {
-    let _lock = process::setup_lock()?;
+    uninstall_in(&Environment::current(), dir, remove_settings, payload_exe, keep_uninstaller, report)
+}
+
+pub fn uninstall_in(
+    environment: &Environment,
+    dir: &Path,
+    remove_settings: bool,
+    payload_exe: &[u8],
+    keep_uninstaller: bool,
+    report: &mut dyn FnMut(Step, u8),
+) -> Result<(), String> {
+    let _lock = process::setup_lock_named(&environment.setup_lock)?;
     if !dir.join(UNINSTALLER_NAME).exists() && !dir.join(EXE_NAME).exists() {
         return Err("not_installed".into());
     }
     report(Step::Stop, 10);
     process::stop_installed(&dir.join(EXE_NAME))?;
-    let ownership = process::claim_ownership()?;
-    process::restore_exclusively(payload_exe, &ownership)?;
+    let ownership = process::claim_ownership_named(&environment.instance_mutex)?;
+    let recovery = process::recovery_files_in(environment.local_data.as_deref());
+    process::restore_exclusively(payload_exe, &recovery, &ownership)?;
 
-    report(Step::Files, 35);
-    remove_installed_files(dir, keep_uninstaller)?;
-
+    report(Step::Shortcuts, 30);
     if !remove_run_value_for(dir) {
         return Err("registry_failed".into());
     }
-
-    report(Step::Shortcuts, 55);
     let exe = dir.join(EXE_NAME);
-    let mut clean = remove_owned_shortcut(paths::start_menu_shortcut(), &exe);
-    clean &= remove_owned_shortcut(paths::desktop_shortcut(), &exe);
+    let mut clean = remove_owned_shortcut(environment.start_menu.clone(), &exe);
+    clean &= remove_owned_shortcut(environment.desktop.clone(), &exe);
 
-    report(Step::Settings, 70);
-    if let Some(local) = paths::local_data_dir() {
-        clean &= remove_local_data(&local);
+    report(Step::Settings, 50);
+    if let Some(local) = &environment.local_data {
+        clean &= remove_local_data(local, &ownership);
     }
-    if remove_settings && let Some(config) = paths::roaming_config_dir() {
-        clean &= self::remove_settings(&config);
+    if remove_settings && let Some(config) = &environment.roaming_config {
+        clean &= self::remove_settings(config);
     }
     if !clean {
         return Err("files_locked".into());
     }
 
+    report(Step::Files, 70);
+    remove_installed_files(dir, true)?;
+
     report(Step::Registry, 88);
-    if !keep_uninstaller && !registry::delete_key(registry::UNINSTALL_KEY) {
-        return Err("registry_failed".into());
+    if !keep_uninstaller {
+        if !registry::delete_key(registry::UNINSTALL_KEY) {
+            return Err("registry_failed".into());
+        }
+        if !remove_known_files(dir, &[UNINSTALLER_NAME]) {
+            return Err("files_locked".into());
+        }
+        let _ = std::fs::remove_dir(dir);
     }
 
     report(Step::Done, 100);
@@ -601,6 +662,27 @@ mod tests {
         assert_eq!(refuse_other_destination(&second, None), Ok(()));
         std::fs::remove_file(first.join(EXE_NAME)).unwrap();
         assert_eq!(refuse_other_destination(&second, Some(&first)), Ok(()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_executable_that_cannot_be_inspected_is_not_treated_as_absent() {
+        let root = temp_dir("presence-unknown");
+        let known = root.join("A");
+        std::fs::create_dir_all(&known).unwrap();
+        let exe = known.join(EXE_NAME);
+        std::fs::write(&exe, b"x").unwrap();
+        let denied = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(&exe).unwrap()
+        };
+        assert_eq!(executable_presence(&exe), Presence::Present);
+        assert_eq!(executable_presence(&known.join("missing.exe")), Presence::Absent);
+        assert_eq!(
+            refuse_other_destination(&root.join("B"), Some(&known)),
+            Err("already_installed_elsewhere".to_string())
+        );
+        drop(denied);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -814,19 +896,106 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn test_environment(root: &Path, tag: &str) -> Environment {
+        Environment {
+            local_data: Some(root.join("local")),
+            roaming_config: Some(root.join("roaming")),
+            start_menu: Some(root.join("start").join("Pomar.lnk")),
+            desktop: Some(root.join("desktop").join("Pomar.lnk")),
+            instance_mutex: format!("Local\\PomarInstallerTest-{}-{tag}", std::process::id()),
+            setup_lock: format!("Local\\PomarInstallerTestLock-{}-{tag}", std::process::id()),
+        }
+    }
+
+    struct RegistryScope;
+
+    impl Drop for RegistryScope {
+        fn drop(&mut self) {
+            registry::purge_test_scope();
+        }
+    }
+
+    fn seed_install(root: &Path, environment: &Environment) -> (PathBuf, RegistryScope) {
+        let dir = root.join("app");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [EXE_NAME, UNINSTALLER_NAME, LICENSE_NAME, NOTICES_NAME] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let local = environment.local_data.as_ref().unwrap();
+        std::fs::create_dir_all(local.join("WebView2").join("EBWebView")).unwrap();
+        std::fs::write(local.join("WebView2").join("EBWebView").join("data"), b"x").unwrap();
+        std::fs::write(local.join("pomar.log"), b"log").unwrap();
+        let roaming = environment.roaming_config.as_ref().unwrap();
+        std::fs::create_dir_all(roaming).unwrap();
+        std::fs::write(roaming.join("config.json"), b"{}").unwrap();
+        assert!(register_uninstaller(&dir, "0", 1));
+        assert_eq!(installed_dir(), Some(dir.clone()));
+        (dir, RegistryScope)
+    }
+
     #[test]
-    fn local_data_and_recovery_records_survive_while_another_instance_is_alive() {
-        let root = temp_dir("local-live-owner");
+    fn a_full_uninstall_with_the_webview_folder_present_completes_and_removes_the_key() {
+        for keep_uninstaller in [false, true] {
+            let root = temp_dir(&format!("uninstall-full-{keep_uninstaller}"));
+            let environment = test_environment(&root, &format!("full-{keep_uninstaller}"));
+            let (dir, _scope) = seed_install(&root, &environment);
+            let result = uninstall_in(&environment, &dir, true, b"", keep_uninstaller, &mut |_, _| {});
+            assert_eq!(result, Ok(()), "keep_uninstaller={keep_uninstaller}");
+            let local = environment.local_data.as_ref().unwrap();
+            assert!(!local.exists());
+            assert!(!environment.roaming_config.as_ref().unwrap().join("config.json").exists());
+            assert!(!dir.join(EXE_NAME).exists());
+            assert_eq!(dir.join(UNINSTALLER_NAME).exists(), keep_uninstaller);
+            assert_eq!(installed_dir().is_some(), keep_uninstaller);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn a_second_uninstall_after_the_first_completed_reports_not_installed() {
+        let root = temp_dir("uninstall-twice");
+        let environment = test_environment(&root, "twice");
+        let (dir, _scope) = seed_install(&root, &environment);
+        assert_eq!(uninstall_in(&environment, &dir, false, b"", false, &mut |_, _| {}), Ok(()));
+        assert_eq!(
+            uninstall_in(&environment, &dir, false, b"", false, &mut |_, _| {}),
+            Err("not_installed".to_string())
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_failing_cleanup_leaves_the_executables_the_uninstaller_and_the_key_in_place_for_a_retry() {
+        let root = temp_dir("uninstall-retry");
+        let environment = test_environment(&root, "retry");
+        let (dir, _scope) = seed_install(&root, &environment);
+        let local = environment.local_data.clone().unwrap();
+        let locked = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(local.join("pomar.log")).unwrap()
+        };
+        let first = uninstall_in(&environment, &dir, false, b"", false, &mut |_, _| {});
+        assert_eq!(first, Err("files_locked".to_string()));
+        for name in [EXE_NAME, UNINSTALLER_NAME, LICENSE_NAME, NOTICES_NAME] {
+            assert!(dir.join(name).exists(), "{name}");
+        }
+        assert_eq!(installed_dir(), Some(dir.clone()));
+        drop(locked);
+        assert_eq!(uninstall_in(&environment, &dir, false, b"", false, &mut |_, _| {}), Ok(()));
+        assert_eq!(installed_dir(), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn pending_recovery_records_survive_the_local_cleanup() {
+        let root = temp_dir("local-pending");
         for name in ["taskbar-state.json", "work-guard.json", "desktop-icons.json", "pomar.log"] {
             std::fs::write(root.join(name), b"{}").unwrap();
         }
-        std::fs::create_dir_all(root.join("WebView2")).unwrap();
-        assert!(!remove_local_data_with(&root, true));
-        for name in ["taskbar-state.json", "work-guard.json", "desktop-icons.json", "pomar.log"] {
-            assert!(root.join(name).exists(), "{name}");
-        }
-        assert!(root.join("WebView2").exists());
-        assert!(remove_local_data_with(&root, false));
+        let guard =
+            process::claim_ownership_named(&format!("Local\\PomarInstallerTest-{}-pending", std::process::id()))
+                .unwrap();
+        let _ = remove_local_data(&root, &guard);
         assert!(!root.join("pomar.log").exists());
         for name in ["taskbar-state.json", "work-guard.json", "desktop-icons.json"] {
             assert!(root.join(name).exists(), "{name} is a pending recovery record");
@@ -836,25 +1005,41 @@ mod tests {
 
     #[test]
     fn uninstall_is_refused_before_any_deletion_while_another_instance_is_alive() {
-        use windows::Win32::System::Threading::CreateMutexW;
         let root = temp_dir("uninstall-live-owner");
-        if process::live_owner() != Ok(false) {
-            let _ = std::fs::remove_dir_all(root);
-            return;
-        }
-        for name in [EXE_NAME, UNINSTALLER_NAME, LICENSE_NAME, NOTICES_NAME] {
-            std::fs::write(root.join(name), b"x").unwrap();
-        }
-        let mutex =
-            unsafe { CreateMutexW(None, false, &windows::core::HSTRING::from("Local\\PomarSingleInstance")) }.unwrap();
-        let result = run_uninstall(&root, false, b"", false, &mut |_, _| {});
-        unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(mutex);
-        }
+        let environment = test_environment(&root, "live-owner");
+        let (dir, _scope) = seed_install(&root, &environment);
+        let other = process::claim_ownership_named(&environment.instance_mutex).unwrap();
+        let result = uninstall_in(&environment, &dir, false, b"", false, &mut |_, _| {});
+        drop(other);
         assert_eq!(result, Err("other_instance_running".to_string()));
         for name in [EXE_NAME, UNINSTALLER_NAME, LICENSE_NAME, NOTICES_NAME] {
-            assert!(root.join(name).exists(), "{name}");
+            assert!(dir.join(name).exists(), "{name}");
         }
+        assert!(environment.local_data.as_ref().unwrap().join("pomar.log").exists());
+        assert_eq!(installed_dir(), Some(dir));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn install_recovery_skips_when_another_instance_owns_the_records_and_holds_the_guard_otherwise() {
+        let root = temp_dir("install-ownership");
+        let environment = test_environment(&root, "install-ownership");
+        let dir = root.join("app");
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = environment.local_data.clone().unwrap();
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("taskbar-state.json"), b"{}").unwrap();
+        let other = process::claim_ownership_named(&environment.instance_mutex).unwrap();
+        assert!(stop_running(&environment, &dir, b"").unwrap().is_none());
+        assert!(local.join("taskbar-state.json").exists());
+        drop(other);
+        assert_eq!(stop_running(&environment, &dir, b"").err(), Some("recovery_failed".to_string()));
+        assert_eq!(process::live_owner_named(&environment.instance_mutex), Ok(false));
+        std::fs::remove_file(local.join("taskbar-state.json")).unwrap();
+        let guard = stop_running(&environment, &dir, b"").unwrap();
+        assert!(guard.is_some());
+        assert_eq!(process::live_owner_named(&environment.instance_mutex), Ok(true));
+        drop(guard);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -871,7 +1056,10 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success());
-        assert!(!remove_local_data_with(&root, false));
+        let guard =
+            process::claim_ownership_named(&format!("Local\\PomarInstallerTest-{}-junction", std::process::id()))
+                .unwrap();
+        assert!(!remove_local_data(&root, &guard));
         assert!(outside.join("precious.txt").exists());
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(root);
@@ -885,7 +1073,9 @@ mod tests {
         std::fs::create_dir_all(root.join("WebView2").join("inner")).unwrap();
         std::fs::write(root.join("WebView2").join("inner").join("x"), b"x").unwrap();
         std::fs::write(root.join("precious.txt"), b"keep").unwrap();
-        remove_local_data_with(&root, false);
+        let guard =
+            process::claim_ownership_named(&format!("Local\\PomarInstallerTest-{}-plain", std::process::id())).unwrap();
+        remove_local_data(&root, &guard);
         assert!(!root.join("pomar.log").exists());
         assert!(!root.join("WebView2").exists());
         assert_eq!(std::fs::read(root.join("precious.txt")).unwrap(), b"keep");

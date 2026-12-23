@@ -75,11 +75,17 @@ impl Drop for SetupLock {
     }
 }
 
+pub const SETUP_LOCK: &str = "Local\\PomarSetupLock";
+
 pub fn setup_lock() -> Result<SetupLock, String> {
+    setup_lock_named(SETUP_LOCK)
+}
+
+pub fn setup_lock_named(name: &str) -> Result<SetupLock, String> {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     unsafe {
-        let handle = CreateMutexW(None, false, &HSTRING::from("Local\\PomarSetupLock")).map_err(|_| "setup_busy")?;
+        let handle = CreateMutexW(None, false, &HSTRING::from(name)).map_err(|_| "setup_busy")?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
             return Err("setup_busy".into());
@@ -99,11 +105,12 @@ pub fn setup_lock_waiting(timeout: Duration) -> Result<SetupLock, String> {
     }
 }
 
-pub fn live_owner() -> Result<bool, String> {
+pub const INSTANCE_MUTEX: &str = "Local\\PomarSingleInstance";
+
+pub fn live_owner_named(name: &str) -> Result<bool, String> {
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-    let opened =
-        unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from("Local\\PomarSingleInstance")) };
+    let opened = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name)) };
     match opened {
         Ok(handle) => {
             unsafe {
@@ -114,6 +121,10 @@ pub fn live_owner() -> Result<bool, String> {
         Err(e) if e.code() == windows::core::HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) => Ok(false),
         Err(_) => Err("process_check_failed".into()),
     }
+}
+
+pub fn live_owner() -> Result<bool, String> {
+    live_owner_named(INSTANCE_MUTEX)
 }
 
 pub fn request_exit(exe: &Path) -> bool {
@@ -161,8 +172,8 @@ pub fn stop_installed(exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn recovery_files() -> Vec<PathBuf> {
-    let Some(local) = crate::paths::local_data_dir() else { return Vec::new() };
+pub fn recovery_files_in(local: Option<&Path>) -> Vec<PathBuf> {
+    let Some(local) = local else { return Vec::new() };
     ["taskbar-state.json", "desktop-icons.json", "work-guard.json"].iter().map(|n| local.join(n)).collect()
 }
 
@@ -180,12 +191,11 @@ impl Drop for OwnerGuard {
     }
 }
 
-pub fn claim_ownership() -> Result<OwnerGuard, String> {
+pub fn claim_ownership_named(name: &str) -> Result<OwnerGuard, String> {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     unsafe {
-        let handle = CreateMutexW(None, true, &HSTRING::from("Local\\PomarSingleInstance"))
-            .map_err(|_| "process_check_failed".to_string())?;
+        let handle = CreateMutexW(None, true, &HSTRING::from(name)).map_err(|_| "process_check_failed".to_string())?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
             return Err("other_instance_running".into());
@@ -194,24 +204,15 @@ pub fn claim_ownership() -> Result<OwnerGuard, String> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Recovery {
-    Done,
-    Skipped,
+pub fn claim_ownership() -> Result<OwnerGuard, String> {
+    claim_ownership_named(INSTANCE_MUTEX)
 }
 
-pub fn restore_with_embedded(payload: &[u8]) -> Result<Recovery, String> {
-    if live_owner()? {
-        return Ok(Recovery::Skipped);
-    }
-    restore_files_with_embedded(payload, &recovery_files()).map(|_| Recovery::Done)
+pub fn restore_exclusively(payload: &[u8], files: &[PathBuf], _guard: &OwnerGuard) -> Result<(), String> {
+    restore_files_with_embedded(payload, files)
 }
 
-pub fn restore_exclusively(payload: &[u8], _guard: &OwnerGuard) -> Result<(), String> {
-    restore_files_with_embedded(payload, &recovery_files())
-}
-
-pub fn restore_files_with_embedded(payload: &[u8], files: &[PathBuf]) -> Result<(), String> {
+fn restore_files_with_embedded(payload: &[u8], files: &[PathBuf]) -> Result<(), String> {
     if !any_exists(files) {
         return Ok(());
     }
@@ -280,43 +281,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    fn test_mutex(tag: &str) -> String {
+        format!("Local\\PomarInstallerTest-{}-proc-{tag}", std::process::id())
+    }
+
     #[test]
-    fn a_live_owner_is_detected_through_the_single_instance_mutex_and_recovery_is_skipped() {
+    fn a_live_owner_is_detected_through_the_named_mutex() {
         use windows::Win32::System::Threading::CreateMutexW;
-        let before = live_owner();
-        if before == Ok(true) {
-            return;
-        }
-        assert_eq!(before, Ok(false));
-        let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from("Local\\PomarSingleInstance")) }.unwrap();
-        assert_eq!(live_owner(), Ok(true));
-        assert_eq!(restore_with_embedded(b""), Ok(Recovery::Skipped));
-        assert_eq!(claim_ownership().err(), Some("other_instance_running".to_string()));
+        let name = test_mutex("live-owner");
+        assert_eq!(live_owner_named(&name), Ok(false));
+        let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(name.as_str())) }.unwrap();
+        assert_eq!(live_owner_named(&name), Ok(true));
+        assert_eq!(claim_ownership_named(&name).err(), Some("other_instance_running".to_string()));
         unsafe {
             let _ = CloseHandle(mutex);
         }
-        assert_eq!(live_owner(), Ok(false));
+        assert_eq!(live_owner_named(&name), Ok(false));
     }
 
     #[test]
     fn claimed_ownership_blocks_other_instances_until_released() {
-        if live_owner() != Ok(false) {
-            return;
-        }
-        let guard = claim_ownership().unwrap();
-        assert_eq!(live_owner(), Ok(true));
-        assert_eq!(claim_ownership().err(), Some("other_instance_running".to_string()));
+        let name = test_mutex("claimed");
+        let guard = claim_ownership_named(&name).unwrap();
+        assert_eq!(live_owner_named(&name), Ok(true));
+        assert_eq!(claim_ownership_named(&name).err(), Some("other_instance_running".to_string()));
         drop(guard);
-        assert_eq!(live_owner(), Ok(false));
+        assert_eq!(live_owner_named(&name), Ok(false));
+        assert!(claim_ownership_named(&name).is_ok());
+    }
+
+    #[test]
+    fn exclusive_restore_with_pending_records_and_no_payload_fails_while_holding_the_guard() {
+        let name = test_mutex("restore");
+        let dir = std::env::temp_dir().join(format!("pomar-exclusive-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = recovery_files_in(Some(&dir));
+        std::fs::write(&files[0], "{}").unwrap();
+        let guard = claim_ownership_named(&name).unwrap();
+        assert_eq!(restore_exclusively(b"", &files, &guard), Err("recovery_failed".to_string()));
+        assert!(files[0].exists());
+        assert_eq!(live_owner_named(&name), Ok(true));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn the_setup_lock_serializes_install_and_uninstall() {
-        let first = setup_lock().unwrap();
-        assert_eq!(setup_lock().err(), Some("setup_busy".to_string()));
-        assert!(setup_lock_waiting(Duration::from_millis(300)).is_err());
+        let name = test_mutex("setup-lock");
+        let first = setup_lock_named(&name).unwrap();
+        assert_eq!(setup_lock_named(&name).err(), Some("setup_busy".to_string()));
         drop(first);
-        assert!(setup_lock().is_ok());
+        assert!(setup_lock_named(&name).is_ok());
     }
 
     #[test]
