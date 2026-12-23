@@ -14,13 +14,13 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput,
-    UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
+    SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW,
-    PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN,
-    WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT, MSG,
+    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP,
+    WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::PWSTR;
 
@@ -114,6 +114,8 @@ static PROXY: OnceLock<Mutex<Option<EventLoopProxy<UserEvent>>>> = OnceLock::new
 static TRACKER: Mutex<WinTracker> = Mutex::new(WinTracker::new());
 static LAUNCHER_VISIBLE: AtomicBool = AtomicBool::new(false);
 static LAUNCHER_LAST_VISIBLE_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
+static DISMISSING: AtomicBool = AtomicBool::new(false);
 static LAST_MASK_MS: AtomicU64 = AtomicU64::new(0);
 static SWALLOWED_KEY: AtomicU32 = AtomicU32::new(0);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -187,10 +189,48 @@ pub fn mask_due(now: u64, last: u64) -> bool {
     now.saturating_sub(last) >= MASK_INTERVAL_MS
 }
 
-pub const START_GRACE_MS: u64 = 600;
+pub const START_GRACE_MS: u64 = 1500;
+pub const DISMISS_RETRY_DELAYS_MS: [u64; 7] = [0, 60, 120, 200, 320, 500, 800];
 
-pub fn start_menu_should_be_dismissed(visible: bool, last_visible_ms: u64, now: u64, takeover: bool) -> bool {
-    takeover && (visible || now.saturating_sub(last_visible_ms) <= START_GRACE_MS)
+pub fn start_menu_should_be_dismissed(
+    visible: bool,
+    last_visible_ms: u64,
+    last_toggle_ms: u64,
+    now: u64,
+    takeover: bool,
+) -> bool {
+    takeover
+        && (visible
+            || now.saturating_sub(last_visible_ms) <= START_GRACE_MS
+            || now.saturating_sub(last_toggle_ms) <= START_GRACE_MS)
+}
+
+fn foreground_is_start_host() -> bool {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+    }
+    pid != 0 && pid != std::process::id() && image_of(pid).is_some_and(|image| is_start_host(&image))
+}
+
+fn dismiss_start_menu() {
+    if DISMISSING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        for (index, delay) in DISMISS_RETRY_DELAYS_MS.iter().enumerate() {
+            std::thread::sleep(std::time::Duration::from_millis(*delay));
+            if !foreground_is_start_host() {
+                if index > 0 {
+                    break;
+                }
+                continue;
+            }
+            crate::log::write("start menu dismissed after launcher toggle");
+            inject(Injection::Escape);
+        }
+        DISMISSING.store(false, Ordering::SeqCst);
+    });
 }
 
 pub fn is_start_host(image: &str) -> bool {
@@ -210,7 +250,8 @@ unsafe extern "system" fn foreground_proc(
     let takeover = SETTINGS.lock().unwrap().as_ref().is_some_and(|s| s.enabled && s.take_over_win_key);
     let visible = LAUNCHER_VISIBLE.load(Ordering::Relaxed);
     let last = LAUNCHER_LAST_VISIBLE_MS.load(Ordering::Relaxed);
-    if !start_menu_should_be_dismissed(visible, last, now_ms(), takeover) {
+    let last_toggle = LAST_TOGGLE_MS.load(Ordering::Relaxed);
+    if !start_menu_should_be_dismissed(visible, last, last_toggle, now_ms(), takeover) {
         return;
     }
     let mut pid = 0u32;
@@ -221,8 +262,7 @@ unsafe extern "system" fn foreground_proc(
         return;
     }
     if image_of(pid).is_some_and(|image| is_start_host(&image)) {
-        crate::log::write("start menu dismissed after launcher toggle");
-        inject(Injection::Escape);
+        dismiss_start_menu();
     }
 }
 
@@ -392,6 +432,7 @@ pub fn run_helper() {
 }
 
 fn notify_toggle() {
+    LAST_TOGGLE_MS.store(now_ms(), Ordering::Relaxed);
     if HELPER_MODE.load(Ordering::Relaxed) {
         use std::io::Write;
         let mut out = std::io::stdout().lock();
@@ -496,11 +537,17 @@ fn modifier_held() -> bool {
 enum Injection {
     Mask,
     Escape,
+    WinUp(u16),
 }
 
 static INJECTOR: OnceLock<mpsc::Sender<Injection>> = OnceLock::new();
 
+static MASKS_PENDING: AtomicU32 = AtomicU32::new(0);
+
 fn inject(command: Injection) {
+    if command == Injection::Mask {
+        MASKS_PENDING.fetch_add(1, Ordering::SeqCst);
+    }
     let sender = INJECTOR.get_or_init(|| {
         let (sender, receiver) = mpsc::channel::<Injection>();
         std::thread::spawn(move || {
@@ -526,6 +573,7 @@ fn injection_inputs(command: Injection) -> Vec<INPUT> {
     match command {
         Injection::Mask => vec![own_key(MASK_KEY, KEYBD_EVENT_FLAGS(0)), own_key(MASK_KEY, KEYEVENTF_KEYUP)],
         Injection::Escape => vec![own_key(0x1B, KEYBD_EVENT_FLAGS(0)), own_key(0x1B, KEYEVENTF_KEYUP)],
+        Injection::WinUp(vk) => vec![own_key(vk, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY)],
     }
 }
 
@@ -534,6 +582,13 @@ fn perform_injection(command: Injection) {
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
+    if command == Injection::Mask {
+        MASKS_PENDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub fn win_up_must_wait_for_mask(pending_masks: u32) -> bool {
+    pending_masks > 0
 }
 
 fn key_held(key: VIRTUAL_KEY) -> bool {
@@ -596,6 +651,10 @@ unsafe fn handle_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
                     if action == WinAction::SwallowTap {
                         notify_toggle();
                     }
+                    if win_up_must_wait_for_mask(MASKS_PENDING.load(Ordering::SeqCst)) {
+                        inject(Injection::WinUp(info.vkCode as u16));
+                        return LRESULT(1);
+                    }
                 }
             } else if up && SWALLOWED_KEY.load(Ordering::Relaxed) == info.vkCode {
                 SWALLOWED_KEY.store(0, Ordering::Relaxed);
@@ -619,10 +678,32 @@ mod tests {
 
     #[test]
     fn start_menu_is_dismissed_only_around_the_launcher_and_with_takeover() {
-        assert!(start_menu_should_be_dismissed(true, 0, 10_000, true));
-        assert!(start_menu_should_be_dismissed(false, 9_700, 10_000, true));
-        assert!(!start_menu_should_be_dismissed(false, 1_000, 10_000, true));
-        assert!(!start_menu_should_be_dismissed(true, 0, 10_000, false));
+        assert!(start_menu_should_be_dismissed(true, 0, 0, 10_000, true));
+        assert!(start_menu_should_be_dismissed(false, 9_000, 0, 10_000, true));
+        assert!(start_menu_should_be_dismissed(false, 0, 9_000, 10_000, true));
+        assert!(!start_menu_should_be_dismissed(false, 1_000, 1_000, 10_000, true));
+        assert!(!start_menu_should_be_dismissed(true, 0, 0, 10_000, false));
+    }
+
+    #[test]
+    fn win_release_is_held_back_only_while_a_mask_is_still_queued() {
+        assert!(win_up_must_wait_for_mask(1));
+        assert!(!win_up_must_wait_for_mask(0));
+    }
+
+    #[test]
+    fn win_up_injection_is_extended_and_marked() {
+        let inputs = injection_inputs(Injection::WinUp(VK_LWIN.0));
+        assert_eq!(inputs.len(), 1);
+        let ki = unsafe { inputs[0].Anonymous.ki };
+        assert_eq!(ki.dwExtraInfo, OWN_INPUT_MARK);
+        assert!(ki.dwFlags.contains(KEYEVENTF_KEYUP) && ki.dwFlags.contains(KEYEVENTF_EXTENDEDKEY));
+    }
+
+    #[test]
+    fn dismissal_retries_cover_a_slow_start_menu() {
+        assert!(DISMISS_RETRY_DELAYS_MS.iter().sum::<u64>() >= 1_500);
+        assert_eq!(DISMISS_RETRY_DELAYS_MS[0], 0);
     }
 
     #[test]
