@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -201,6 +202,7 @@ pub struct Config {
     pub pinned_order: Vec<String>,
     pub unpinned: Vec<String>,
     pub open_order: Vec<String>,
+    pub icon_overrides: BTreeMap<String, String>,
     pub language: String,
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
@@ -235,6 +237,7 @@ impl Default for Config {
             pinned_order: Vec::new(),
             open_order: Vec::new(),
             unpinned: Vec::new(),
+            icon_overrides: BTreeMap::new(),
             language: "auto".into(),
             schema_version: SCHEMA_VERSION,
         }

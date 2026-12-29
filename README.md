@@ -238,6 +238,7 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `apps` | Lista de apps fixados (`name`, `path`, `args` e `aumid` para apps empacotados); o Pomar grava aqui ao fixar |
 | `pinned_order` | Ordem dos fixados, gravada ao arrastar |
 | `open_order` | Ordem dos apps abertos e não fixados, gravada ao arrastar e ao abrir ou fechar apps |
+| `icon_overrides` | Ícone próprio por app: mapa da chave do app (caminho do executável em minúsculas, ou `aumid:<id>`) para um arquivo `.png`, `.svg` ou `.ico` com caminho absoluto de disco local, até 1 MiB. Arquivo ausente ou inválido volta ao ícone extraído e a causa vai para o `pomar.log`; remover a entrada devolve o ícone original sem reiniciar |
 | `unpinned` | Itens da `pinned_folder` removidos pelo usuário (o Pomar esconde, não apaga arquivos) |
 | `language` | `auto` (idioma do Windows), `pt-BR` ou `en`, para o menu do dock |
 | `hide_windows_taskbar` | Oculta a barra de tarefas do Windows enquanto o Pomar roda |

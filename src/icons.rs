@@ -1,3 +1,4 @@
+use crate::icon_source::{self, OverrideError, OverrideKind, ResolvedOverride};
 use base64::Engine;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
@@ -15,6 +16,25 @@ pub fn icon_data_uri(path: &str) -> Option<String> {
     let png = icon_png(path)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(png);
     Some(format!("data:image/png;base64,{encoded}"))
+}
+
+pub fn override_data_uri(resolved: &ResolvedOverride) -> Result<String, OverrideError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&resolved.path)
+        .and_then(|file| file.take(icon_source::MAX_OVERRIDE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| OverrideError::Unreadable)?;
+    if bytes.len() as u64 > icon_source::MAX_OVERRIDE_BYTES {
+        return Err(OverrideError::TooLarge(bytes.len() as u64));
+    }
+    if !icon_source::content_matches(resolved.kind, &bytes) {
+        return Err(OverrideError::BadContent(resolved.kind));
+    }
+    if resolved.kind == OverrideKind::Ico {
+        return icon_data_uri(&resolved.path.to_string_lossy()).ok_or(OverrideError::BadContent(OverrideKind::Ico));
+    }
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{};base64,{encoded}", icon_source::mime_type(resolved.kind)))
 }
 
 fn icon_png(path: &str) -> Option<Vec<u8>> {
