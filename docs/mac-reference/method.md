@@ -110,3 +110,8 @@ The settle time of 0.9 s is longer than the spring needs, so measurements are at
 ## Plan impact
 
 The plan's R3 and R4 move from "not verified" to "verified with limits". F1-T3 can proceed with this method, provided it reports AX scale and rendered scale separately and keeps the result as a report.
+
+## Related reports
+
+- `magnification.md` and `magnification.csv`: the magnification curve measured with this method (F1-T3).
+- `timings.md`: reveal and hide timings, with the instrument resolution stated per row (F1-T4). It adds a second instrument to the video one: a Dock tile position read through Accessibility in a loop, timestamped with the same clock as the pointer events (9.3 ms steps).
