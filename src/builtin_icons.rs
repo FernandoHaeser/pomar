@@ -79,6 +79,16 @@ pub fn builtin_glyph(path: &str, aumid: Option<&str>) -> Option<String> {
     Some(svg_data_uri(entry.svg))
 }
 
+fn is_shortcut(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("lnk"))
+}
+
+pub fn builtin_glyph_for_item(launch_path: &str, exe_key: &str, aumid: Option<&str>) -> Option<String> {
+    let identity = if is_shortcut(launch_path) { exe_key } else { launch_path };
+    let identity = if is_shortcut(identity) { "" } else { identity };
+    builtin_glyph(identity, aumid)
+}
+
 pub fn generic_glyph() -> String {
     svg_data_uri(GENERIC_GLYPH)
 }
@@ -274,5 +284,40 @@ mod tests {
     fn glyph_and_colored_icons_are_different_assets() {
         assert_ne!(builtin_glyph("calc.exe", None), builtin_icon("calc.exe"));
         assert!(generic_glyph().starts_with("data:image/svg+xml;base64,"));
+    }
+
+    #[test]
+    fn a_pinned_shortcut_gets_the_glyph_of_its_resolved_target() {
+        let shortcut = "C:\\Users\\me\\Pinned\\Calculadora.lnk";
+        let via_target = builtin_glyph_for_item(shortcut, "c:\\windows\\system32\\calc.exe", None);
+        assert_eq!(via_target, builtin_glyph("C:\\Windows\\System32\\calc.exe", None));
+        assert!(via_target.is_some());
+        let powershell = builtin_glyph_for_item(
+            "C:\\Pinned\\Windows PowerShell.LNK",
+            "c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe",
+            None,
+        );
+        assert_eq!(powershell, builtin_glyph("powershell.exe", None));
+        assert!(powershell.is_some());
+    }
+
+    #[test]
+    fn a_shortcut_name_never_decides_the_glyph() {
+        assert_eq!(builtin_glyph_for_item("C:\\Pinned\\cmd.lnk", "c:\\tools\\other.exe", None), None);
+        assert_eq!(builtin_glyph_for_item("C:\\Pinned\\cmd.lnk", "c:\\pinned\\cmd.lnk", None), None);
+    }
+
+    #[test]
+    fn plain_executables_and_package_ids_keep_resolving() {
+        assert_eq!(
+            builtin_glyph_for_item("C:\\Windows\\notepad.exe", "c:\\windows\\notepad.exe", None),
+            builtin_glyph("notepad.exe", None)
+        );
+        let package = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        assert_eq!(
+            builtin_glyph_for_item("C:\\Pinned\\Calc.lnk", "aumid:x", Some(package)),
+            builtin_glyph("", Some(package))
+        );
+        assert!(builtin_glyph("", Some(package)).is_some());
     }
 }

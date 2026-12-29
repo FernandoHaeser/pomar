@@ -354,7 +354,7 @@ impl IconSources for CacheSources<'_> {
     }
 
     fn first_party_glyph(&mut self) -> Option<String> {
-        crate::builtin_icons::builtin_glyph(self.path, self.aumid)
+        crate::builtin_icons::builtin_glyph_for_item(self.path, self.exe_key, self.aumid)
     }
 
     fn extracted(&mut self) -> Option<Extracted> {
@@ -728,5 +728,20 @@ mod tests {
         cache.prune();
         assert!(cache.entries.is_empty());
         assert_eq!(cache.glyphs.len(), 0);
+    }
+
+    #[test]
+    fn glass_style_pinned_shortcut_to_a_system_app_gets_its_glyph() {
+        let mut cache = IconCache::default();
+        let chosen = item_icon(
+            &mut cache,
+            &glass_config(),
+            "c:\\windows\\system32\\calc.exe",
+            None,
+            "C:\\Users\\me\\Pinned\\Calculadora.lnk",
+        );
+        assert_eq!(chosen.mode, IconMode::Glyph);
+        assert_eq!(chosen.icon, crate::builtin_icons::builtin_glyph("calc.exe", None));
+        assert!(cache.entries.is_empty());
     }
 }
