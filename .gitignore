@@ -2,3 +2,4 @@ target/
 shots/
 node_modules/
 dist/
+themes/local/
