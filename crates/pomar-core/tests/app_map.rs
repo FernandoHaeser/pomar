@@ -1,6 +1,6 @@
 use pomar_core::app_map::{
-    AppMap, AppMapError, InstalledApp, MatchKind, Resolution, SkipReason, format_report, normalize_name, resolve_apps,
-    summarize,
+    AppMap, AppMapError, InstalledApp, MatchKind, Resolution, SkipReason, format_report, merge_inventories,
+    normalize_name, resolve_apps, summarize,
 };
 use pomar_core::theme::{IconSource, ThemeApp, read_theme_dir};
 use std::fs;
@@ -220,4 +220,39 @@ fn parser_rejects_malformed_tables() {
         ),
         Err(AppMapError::DuplicateSourceId("A.B".into()))
     );
+}
+
+fn item(id: &str, title: &str) -> InstalledApp {
+    InstalledApp { id: id.into(), title: title.into() }
+}
+
+#[test]
+fn store_app_with_the_same_title_as_a_shortcut_is_not_added_twice() {
+    let start = vec![item("app:calculator", "Calculator"), item("app:notepad", "Notepad")];
+    let store =
+        vec![item("store:Microsoft.Calculator!App", "calculator"), item("store:Microsoft.Photos!App", "Photos")];
+    let merged = merge_inventories(start, store, normalize_name);
+    assert_eq!(
+        merged.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(),
+        ["app:calculator", "app:notepad", "store:Microsoft.Photos!App"]
+    );
+    let map = map_from(r#"{"source_id":"com.apple.calculator","windows_names":["Calculator"]}"#);
+    let resolved = resolve_apps(&map, &[app("com.apple.calculator", "Calculator", 0)], &merged);
+    assert_eq!(resolved[0].resolution, Resolution::Matched { installed: 0, via: MatchKind::Table });
+}
+
+#[test]
+fn without_merging_the_same_app_from_both_inventories_is_ambiguous() {
+    let both = vec![item("app:calculator", "Calculator"), item("store:Microsoft.Calculator!App", "Calculator")];
+    let map = map_from(r#"{"source_id":"com.apple.calculator","windows_names":["Calculator"]}"#);
+    let resolved = resolve_apps(&map, &[app("com.apple.calculator", "Calculator", 0)], &both);
+    assert_eq!(resolved[0].resolution, Resolution::Skipped(SkipReason::Ambiguous));
+}
+
+#[test]
+fn merging_uses_the_given_key_so_callers_keep_their_own_title_rules() {
+    let start = vec![item("app:a", "Visual Studio Code")];
+    let store = vec![item("store:b", "Visual-Studio-Code")];
+    assert_eq!(merge_inventories(start.clone(), store.clone(), normalize_name).len(), 1);
+    assert_eq!(merge_inventories(start, store, |title| title.to_lowercase()).len(), 2);
 }

@@ -18,6 +18,10 @@ const POSITIONS = new Set(["bottom", "left", "right"]);
 
 export class ExportError extends Error {}
 
+function repoRoot() {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+}
+
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 
@@ -148,37 +152,80 @@ export function parseRaw(text) {
   return value;
 }
 
-function extractRaw(plistText, keyPath) {
-  const result = spawnSync("plutil", ["-extract", keyPath, "raw", "-o", "-", "-"], {
-    input: plistText,
-    encoding: "utf8",
-    timeout: 10000,
-  });
-  return result.status === 0 ? result.stdout : null;
+const ABSENT_KEY = /No value at that key path/;
+const COMMAND_TIMEOUT_MS = 10000;
+const VALIDATOR_TIMEOUT_MS = 600000;
+
+export function classifyRun(result, label) {
+  if (result.error) {
+    throw new ExportError(`${label} could not run: ${result.error.code || result.error.message}`);
+  }
+  if (result.signal) throw new ExportError(`${label} was stopped (${result.signal}, possibly a timeout)`);
+  if (result.status === 0) return { kind: "value", stdout: String(result.stdout ?? "") };
+  const stderr = String(result.stderr ?? "");
+  if (result.status === 1 && ABSENT_KEY.test(stderr)) return { kind: "absent" };
+  const firstLine = stderr.split("\n").find((line) => line.trim()) ?? "no message";
+  throw new ExportError(`${label} failed (exit ${result.status}): ${firstLine.trim()}`);
 }
 
-export function collect() {
-  const exported = spawnSync("defaults", ["export", "com.apple.dock", "-"], { encoding: "utf8", timeout: 10000 });
-  if (exported.status !== 0 || !exported.stdout) return { prefs: {}, persistentApps: [] };
+function extractRaw(spawn, plistText, keyPath) {
+  const result = spawn("plutil", ["-extract", keyPath, "raw", "-o", "-", "-"], {
+    input: plistText,
+    encoding: "utf8",
+    timeout: COMMAND_TIMEOUT_MS,
+  });
+  const outcome = classifyRun(result, `plutil -extract ${keyPath}`);
+  return outcome.kind === "absent" ? null : outcome.stdout;
+}
+
+export function collect({ spawn = spawnSync } = {}) {
+  const exported = classifyRun(
+    spawn("defaults", ["export", "com.apple.dock", "-"], { encoding: "utf8", timeout: COMMAND_TIMEOUT_MS }),
+    "defaults export com.apple.dock",
+  );
+  if (exported.kind !== "value" || !exported.stdout.trim()) {
+    throw new ExportError("defaults export com.apple.dock returned no data");
+  }
   const plistText = exported.stdout;
   const prefs = {};
   for (const key of PREF_KEYS) {
-    const raw = extractRaw(plistText, key);
+    const raw = extractRaw(spawn, plistText, key);
     if (raw !== null) prefs[key] = parseRaw(raw);
   }
-  const count = Number(extractRaw(plistText, "persistent-apps"));
+  const countText = extractRaw(spawn, plistText, "persistent-apps");
+  if (countText === null) return { prefs, persistentApps: [] };
+  const count = Number(countText.trim());
+  if (!Number.isInteger(count) || count < 0) throw new ExportError("persistent-apps is not a list");
   const persistentApps = [];
-  for (let index = 0; Number.isInteger(count) && index < Math.min(count, 256); index += 1) {
+  for (let index = 0; index < Math.min(count, 256); index += 1) {
     const base = `persistent-apps.${index}`;
-    const tileType = extractRaw(plistText, `${base}.tile-type`);
-    const bundleIdentifier = extractRaw(plistText, `${base}.tile-data.bundle-identifier`);
-    const label = extractRaw(plistText, `${base}.tile-data.file-label`);
+    const tileType = extractRaw(spawn, plistText, `${base}.tile-type`);
+    const bundleIdentifier = extractRaw(spawn, plistText, `${base}.tile-data.bundle-identifier`);
+    const label = extractRaw(spawn, plistText, `${base}.tile-data.file-label`);
     const tile = {};
     if (bundleIdentifier !== null) tile["bundle-identifier"] = bundleIdentifier.trim();
     if (label !== null) tile["file-label"] = label.trim();
     persistentApps.push({ "tile-type": tileType === null ? undefined : tileType.trim(), "tile-data": tile });
   }
   return { prefs, persistentApps };
+}
+
+export function validateWithCore(text, { spawn = spawnSync, cwd = repoRoot() } = {}) {
+  const env = { ...process.env, PATH: `${process.env.HOME ?? ""}/.cargo/bin:${process.env.PATH ?? ""}` };
+  const result = spawn("cargo", ["run", "--quiet", "--locked", "-p", "pomar-core", "--bin", "validate_theme"], {
+    input: text,
+    encoding: "utf8",
+    timeout: VALIDATOR_TIMEOUT_MS,
+    cwd,
+    env,
+  });
+  if (result.error || result.signal || (result.status !== 0 && result.status !== 1)) {
+    const reason = result.error ? result.error.code || result.error.message : result.signal || `exit ${result.status}`;
+    throw new ExportError(`could not run the pomar-core validator (${reason}); nothing was written`);
+  }
+  if (result.status === 1) {
+    throw new ExportError(`pomar-core rejected the bundle: ${String(result.stderr).trim()}; nothing was written`);
+  }
 }
 
 export function parseArgs(argv) {
@@ -213,17 +260,18 @@ export function renderReport({ outDir, theme, skipped, notes }) {
   return lines.join("\n");
 }
 
-export function run(argv) {
+export function run(argv, deps = {}) {
+  const { collect: collectData = collect, buildTheme: build = buildTheme, validate = validateWithCore } = deps;
   const options = parseArgs(argv);
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const outDir = resolve(options.out ?? join(repoRoot, "themes", "local", slugify(options.name)));
-  const source = options.input ? JSON.parse(readFileSync(options.input, "utf8")) : collect();
-  const built = buildTheme({
+  const outDir = resolve(options.out ?? join(repoRoot(), "themes", "local", slugify(options.name)));
+  const source = options.input ? JSON.parse(readFileSync(options.input, "utf8")) : collectData();
+  const built = build({
     name: options.name,
     prefs: source.prefs,
     persistentApps: source.persistentApps,
     includeFinder: options.includeFinder,
   });
+  validate(serializeTheme(built.theme));
   writeBundle(outDir, built.theme);
   return renderReport({ outDir, ...built });
 }

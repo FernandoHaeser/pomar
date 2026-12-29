@@ -103,6 +103,8 @@ node tools/mac/export-theme.mjs --name "Meu Dock" [--out <pasta>] [--no-finder]
 - Só quatro dados saem de cada app fixado: `label` (de `file-label`, sem os caracteres proibidos e cortado em 64), `source_id` (de `bundle-identifier`) e `order`. Caminhos, URLs e usuário do Mac nunca são lidos.
 - O Finder não aparece na lista de fixados do Mac; o exportador o insere na posição 0 (use `--no-finder` para não inserir).
 - Mapeamento do Dock, sempre ajustado às faixas deste formato: `tilesize` vira `icon_size`; `magnification` vira `magnify`; `largesize` ÷ `tilesize` (64 se faltar) vira `max_scale`, só com a ampliação ligada; `orientation` vira `position`; `autohide` vira `auto_hide`; `autohide-delay` (segundos) vira `auto_hide_delay_ms`; `show-process-indicators` vira `show_indicators`. Chave ausente no Mac (valor de fábrica) fica de fora do pacote. `magnify_radius` não existe no Mac e nunca é exportado.
+- Falha ao executar `defaults` ou `plutil` (permissão negada, tempo esgotado, programa ausente) encerra o comando com código 2 e uma mensagem, sem gravar nada. Só a ausência de uma chave (valor de fábrica) conta como "não definido"; lista de apps fixados ausente vira lista vazia, falha de leitura nunca.
+- Antes de gravar, o texto de `theme.json` passa pelo validador do `pomar-core` (`cargo run -p pomar-core --bin validate_theme`, lê o JSON da entrada padrão). Pacote recusado, ou validador que não roda (sem `cargo`), encerra com código 2 sem criar arquivo. Exige o toolchain Rust no Mac.
 - Item sem `bundle-identifier` válido, repetido ou além do 64º é pulado e listado no relatório que o comando imprime.
 - `--input <arquivo.json>` usa dados já coletados (`prefs` e `persistentApps`) no lugar do Mac; é o que os testes usam.
 
@@ -113,7 +115,7 @@ node tools/mac/export-theme.mjs --name "Meu Dock" [--out <pasta>] [--no-finder]
 - O pacote só fornece `source_id` e `label`. Os dois servem apenas para escolher um item da lista de apps instalados na própria máquina (atalhos do Menu Iniciar e apps da Loja); o pacote nunca fornece caminho, argumento ou comando.
 - Casamento por nome normalizado (minúsculas, sem acento, só letras e dígitos). Com entrada na tabela vale a tabela, na ordem dos nomes; sem entrada, vale o `label`.
 - App pulado sai com o motivo: `no_equivalent`, `not_installed`, `ambiguous` (dois apps instalados diferentes com o mesmo nome) ou `duplicate_target` (dois apps do Mac apontariam para o mesmo app do Windows; o de menor `order` fica).
-- `pomar.exe --resolve-theme <pasta>` lê o pacote com o leitor validador, resolve contra o Windows local e imprime cada app, o motivo dos pulados e a taxa de acerto. Só lê; não altera configuração nem arquivo algum. O Pomar é um app de janela: redirecione a saída (`pomar.exe --resolve-theme <pasta> | Out-String` no PowerShell) ou use o build de debug.
+- `pomar.exe --resolve-theme <pasta>` lê o pacote com o leitor validador, resolve contra o Windows local e imprime cada app, o motivo dos pulados e a taxa de acerto. Só lê; não altera configuração nem arquivo algum. Sem a pasta, imprime o uso e sai com código 2 antes de iniciar o app; pacote recusado sai com código 1. Um app instalado que aparece no Menu Iniciar e na Loja com o mesmo título conta uma vez, como no índice do lançador. O Pomar é um app de janela: redirecione a saída (`pomar.exe --resolve-theme <pasta> | Out-String` no PowerShell) ou use o build de debug.
 
 ## Arquivos de teste
 

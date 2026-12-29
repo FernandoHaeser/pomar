@@ -245,6 +245,17 @@ fn resolve_one(map: &AppMap, app: &ThemeApp, installed: &[InstalledApp], normali
     }
 }
 
+pub fn merge_inventories(
+    start_menu: Vec<InstalledApp>,
+    store: Vec<InstalledApp>,
+    key: impl Fn(&str) -> String,
+) -> Vec<InstalledApp> {
+    let known: HashSet<String> = start_menu.iter().map(|app| key(&app.title)).collect();
+    let mut merged = start_menu;
+    merged.extend(store.into_iter().filter(|app| !known.contains(&key(&app.title))));
+    merged
+}
+
 pub fn resolve_apps(map: &AppMap, apps: &[ThemeApp], installed: &[InstalledApp]) -> Vec<Resolved> {
     let normalized_titles: Vec<String> = installed.iter().map(|app| normalize_name(&app.title)).collect();
     let mut ordered: Vec<&ThemeApp> = apps.iter().collect();
