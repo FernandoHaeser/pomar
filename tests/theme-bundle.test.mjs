@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -63,6 +64,76 @@ function validateSchema(node, value, path, errors) {
   }
 }
 
+function parseStrictJson(text) {
+  let position = 0;
+  const fail = (message) => {
+    throw new Error(message);
+  };
+  const skipWhitespace = () => {
+    while (position < text.length && ' \t\n\r'.includes(text[position])) position += 1;
+  };
+  const match = (pattern) => {
+    pattern.lastIndex = position;
+    const found = pattern.exec(text);
+    if (!found) fail('invalid json');
+    position += found[0].length;
+    return found[0];
+  };
+  const parseString = () => JSON.parse(match(/"(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"/y));
+  const parseValue = () => {
+    skipWhitespace();
+    const next = text[position];
+    if (next === '{') {
+      position += 1;
+      const entries = [];
+      const seen = new Set();
+      skipWhitespace();
+      if (text[position] === '}') {
+        position += 1;
+        return {};
+      }
+      for (;;) {
+        skipWhitespace();
+        const key = parseString();
+        if (seen.has(key)) fail('duplicate key');
+        seen.add(key);
+        skipWhitespace();
+        if (text[position] !== ':') fail('invalid json');
+        position += 1;
+        entries.push([key, parseValue()]);
+        skipWhitespace();
+        const separator = text[position];
+        position += 1;
+        if (separator === '}') return Object.fromEntries(entries);
+        if (separator !== ',') fail('invalid json');
+      }
+    }
+    if (next === '[') {
+      position += 1;
+      const items = [];
+      skipWhitespace();
+      if (text[position] === ']') {
+        position += 1;
+        return items;
+      }
+      for (;;) {
+        items.push(parseValue());
+        skipWhitespace();
+        const separator = text[position];
+        position += 1;
+        if (separator === ']') return items;
+        if (separator !== ',') fail('invalid json');
+      }
+    }
+    if (next === '"') return parseString();
+    return JSON.parse(match(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y));
+  };
+  const value = parseValue();
+  skipWhitespace();
+  if (position !== text.length) fail('invalid json');
+  return value;
+}
+
 function validateBundleDirectory(directory) {
   const errors = [];
   const entries = readdirSync(directory);
@@ -74,9 +145,9 @@ function validateBundleDirectory(directory) {
   if (stat.size > maxThemeFileBytes) return ['theme.json is too large'];
   let document;
   try {
-    document = JSON.parse(readFileSync(join(directory, themeFileName), 'utf8'));
-  } catch {
-    return ['invalid json'];
+    document = parseStrictJson(readFileSync(join(directory, themeFileName), 'utf8'));
+  } catch (error) {
+    return [error.message];
   }
   validateSchema(schema, document, '$', errors);
   if (errors.length > 0) return errors;
@@ -102,6 +173,25 @@ function withGeneratedCase(kind, run) {
       writeFileSync(themePath, JSON.stringify({ format_version: 1, name: 'X', apps }));
     } else if (kind === 'theme-json-is-directory') {
       mkdirSync(themePath);
+    } else if (kind === 'theme-json-is-fifo') {
+      try {
+        execFileSync('mkfifo', [themePath]);
+      } catch {
+        return null;
+      }
+    } else if (kind === 'theme-json-is-dangling-symlink') {
+      const linkDirectory = mkdtempSync(join(tmpdir(), 'pomar-theme-link-'));
+      try {
+        symlinkSync(join(directory, 'missing.json'), join(linkDirectory, themeFileName));
+      } catch {
+        rmSync(linkDirectory, { recursive: true, force: true });
+        return null;
+      }
+      try {
+        return run(linkDirectory);
+      } finally {
+        rmSync(linkDirectory, { recursive: true, force: true });
+      }
     } else if (kind === 'theme-json-is-symlink') {
       const target = join(directory, 'real.txt');
       writeFileSync(target, '{ "format_version": 1, "name": "X" }');
@@ -159,6 +249,16 @@ for (const entry of cases) {
     else assert.ok(errors.length > 0, `${entry.id} was accepted`);
   });
 }
+
+test('the strict parser rejects duplicate member names, including escaped spellings', () => {
+  assert.throws(() => parseStrictJson('{"a":1,"a":2}'), /duplicate key/);
+  assert.throws(() => parseStrictJson('{"a":1,"\\u0061":2}'), /duplicate key/);
+  assert.throws(() => parseStrictJson('{"x":{"a":1,"a":2}}'), /duplicate key/);
+  assert.throws(() => parseStrictJson('[{"a":1,"a":2}]'), /duplicate key/);
+  assert.deepEqual(parseStrictJson('{"a":{"a":1},"b":[1,2.5,-3e2,true,null,"x"]}'), { a: { a: 1 }, b: [1, 2.5, -300, true, null, 'x'] });
+  assert.throws(() => parseStrictJson('{"a":1,}'), /invalid json/);
+  assert.throws(() => parseStrictJson('{"a":1} x'), /invalid json/);
+});
 
 test('the example bundle validates against the schema', () => {
   assert.deepEqual(validateBundleDirectory(join(root, 'themes', 'examples', 'pomar-default')), []);

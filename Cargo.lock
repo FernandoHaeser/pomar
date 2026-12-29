@@ -1616,6 +1616,8 @@ dependencies = [
 name = "pomar-core"
 version = "0.0.1-rc.1"
 dependencies = [
+ "libc",
+ "serde",
  "serde_json",
 ]
 

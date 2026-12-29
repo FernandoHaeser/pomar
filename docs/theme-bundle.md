@@ -64,12 +64,14 @@ Cada item de `apps`:
 
 | Campo | Tipo | Obrigatório | Regra |
 | --- | --- | --- | --- |
-| `label` | texto | sim | 1 a 64 caracteres; sem caracteres de controle e sem `/`, `\`, `<`, `>` |
+| `label` | texto | sim | 1 a 64 caracteres; sem caracteres de controle (C0 U+0000 a U+001F, DEL e C1 U+007F a U+009F), sem separadores de linha (U+2028, U+2029), sem marcas e sobreposições de direção (U+061C, U+200E, U+200F, U+202A a U+202E, U+2066 a U+2069) e sem `/`, `\`, `<`, `>` |
 | `source_id` | texto | sim | id lógico do app de origem (ex.: `com.apple.finder`); 1 a 128 caracteres; começa com letra ou dígito; depois só letras, dígitos, `.`, `_`, `-` |
 | `order` | inteiro | sim | 0 a 255; é a posição relativa no dock |
 | `icon_source` | texto | não | `exe` (padrão) ou `glass_glyph` |
 
-Regras que o esquema JSON não expressa e o leitor aplica: `order` único entre os apps, `source_id` único entre os apps, pasta só com `theme.json`, arquivo regular (nunca link simbólico ou pasta).
+Regras que o esquema JSON não expressa e o leitor aplica: nome de membro repetido no mesmo objeto recusa o pacote (também quando escrito com escape, como `"format\u005fversion"`, e em qualquer profundidade), `order` único entre os apps, `source_id` único entre os apps, pasta só com `theme.json`.
+
+`theme.json` precisa ser arquivo regular. O leitor abre o arquivo uma única vez, sem seguir link simbólico nem ponto de reanálise (`O_NOFOLLOW` e `O_NONBLOCK` no Unix, `FILE_FLAG_OPEN_REPARSE_POINT` no Windows), confere no handle aberto que é arquivo regular e que cabe no limite, e lê desse mesmo handle. Link, FIFO, dispositivo e pasta são recusados sem bloquear. A pasta pai em si é confiada depois que o dono a escolhe; o leitor não protege contra quem troca diretórios acima dela.
 
 ## Limites
 
@@ -87,7 +89,7 @@ Comprimentos contam caracteres Unicode, não bytes. Inteiros aceitam `56` e `56.
 
 ## O que o pacote nunca contém
 
-Recusado por campo desconhecido ou valor inválido: `path`, `args`, `command`, `icon`, `icons`, `wallpaper`, `url`, SVG, caminhos absolutos ou com `..`, `/`, `\` ou `:` em `name` e `source_id`.
+Recusado por campo desconhecido ou valor inválido: `path`, `args`, `command`, `icon`, `icons`, `wallpaper`, `url` e SVG. `name` e `source_id` só aceitam letras ASCII, dígitos e `.`, `_`, `-` (e espaço em `name`), começando por letra ou dígito; por isso `/`, `\`, `:` e nomes começados por ponto são recusados. Sequências como `a..b` são aceitas porque esses campos nunca viram caminho de arquivo.
 
 ## Arquivos de teste
 
@@ -97,4 +99,4 @@ Recusado por campo desconhecido ou valor inválido: `path`, `args`, `command`, `
 
 ## Códigos de erro do leitor
 
-`io`, `not_directory`, `missing_theme_file`, `unexpected_entry`, `not_regular_file`, `file_too_large`, `invalid_json`, `unsupported_format_version`, `unknown_field`, `missing_field`, `invalid_value`, `too_many_apps`, `duplicate_order`, `duplicate_source_id`.
+`io`, `not_directory`, `missing_theme_file`, `unexpected_entry`, `not_regular_file`, `file_too_large`, `invalid_json`, `duplicate_key`, `unsupported_format_version`, `unknown_field`, `missing_field`, `invalid_value`, `too_many_apps`, `duplicate_order`, `duplicate_source_id`.

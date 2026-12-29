@@ -11,6 +11,11 @@
       "valid": true
     },
     {
+      "id": "label-just-outside-controls",
+      "dir": "valid/label-just-outside-controls",
+      "valid": true
+    },
+    {
       "id": "max-boundaries",
       "dir": "valid/max-boundaries",
       "valid": true
@@ -75,6 +80,42 @@
       "error": "invalid_value"
     },
     {
+      "id": "duplicate-app-field",
+      "dir": "invalid/duplicate-app-field",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-escaped-key",
+      "dir": "invalid/duplicate-escaped-key",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-format-version",
+      "dir": "invalid/duplicate-format-version",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-hidden-path",
+      "dir": "invalid/duplicate-hidden-path",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-name",
+      "dir": "invalid/duplicate-name",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-nested-hidden-path",
+      "dir": "invalid/duplicate-nested-hidden-path",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
       "id": "duplicate-order",
       "dir": "invalid/duplicate-order",
       "valid": false,
@@ -135,8 +176,56 @@
       "error": "invalid_value"
     },
     {
+      "id": "label-bidi-isolate",
+      "dir": "invalid/label-bidi-isolate",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-bidi-mark",
+      "dir": "invalid/label-bidi-mark",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-bidi-override",
+      "dir": "invalid/label-bidi-override",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-c1-first",
+      "dir": "invalid/label-c1-first",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-c1-last",
+      "dir": "invalid/label-c1-last",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-c1-next-line",
+      "dir": "invalid/label-c1-next-line",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
       "id": "label-control-char",
       "dir": "invalid/label-control-char",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-del",
+      "dir": "invalid/label-del",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-line-separator",
+      "dir": "invalid/label-line-separator",
       "valid": false,
       "error": "invalid_value"
     },
@@ -317,6 +406,18 @@
     {
       "id": "theme-json-is-symlink",
       "generated": "theme-json-is-symlink",
+      "valid": false,
+      "error": "not_regular_file"
+    },
+    {
+      "id": "theme-json-is-fifo",
+      "generated": "theme-json-is-fifo",
+      "valid": false,
+      "error": "not_regular_file"
+    },
+    {
+      "id": "theme-json-is-dangling-symlink",
+      "generated": "theme-json-is-dangling-symlink",
       "valid": false,
       "error": "not_regular_file"
     }

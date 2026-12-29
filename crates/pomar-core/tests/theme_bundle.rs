@@ -51,6 +51,31 @@ fn generated_case(kind: &str) -> Option<(TempDir, Result<(), ThemeError>)> {
         }
         "empty-directory" => {}
         "theme-json-is-directory" => fs::create_dir(&theme_path).unwrap(),
+        "theme-json-is-fifo" => {
+            let status = std::process::Command::new("mkfifo").arg(&theme_path).status();
+            if !status.is_ok_and(|status| status.success()) {
+                return None;
+            }
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let directory = temp.0.clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(read_theme_dir(&directory).map(|_| ()));
+            });
+            let result =
+                receiver.recv_timeout(std::time::Duration::from_secs(10)).expect("reading a FIFO must not block");
+            return Some((temp, result));
+        }
+        "theme-json-is-dangling-symlink" => {
+            let link_dir = TempDir::new();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(temp.0.join("missing.json"), link_dir.0.join("theme.json")).unwrap();
+            #[cfg(windows)]
+            if std::os::windows::fs::symlink_file(temp.0.join("missing.json"), link_dir.0.join("theme.json")).is_err() {
+                return None;
+            }
+            let result = read_theme_dir(&link_dir.0).map(|_| ());
+            return Some((link_dir, result));
+        }
         "theme-json-is-symlink" => {
             let target = temp.0.join("real.txt");
             fs::write(&target, "{ \"format_version\": 1, \"name\": \"X\" }").unwrap();
@@ -282,4 +307,46 @@ fn numeric_boundaries_are_inclusive() {
     assert!(parse_value(json!({ "format_version": 1, "name": "X", "dock": { "icon_size": 129 } })).is_err());
     assert!(parse_value(json!({ "format_version": 1, "name": "X", "glass": { "frost": 0.29 } })).is_err());
     assert!(parse_value(json!({ "format_version": 1, "name": "X", "glass": { "frost": 1.81 } })).is_err());
+}
+
+#[test]
+fn duplicate_member_names_are_rejected_at_every_depth() {
+    for raw in [
+        r#"{"format_version":2,"format_version":1,"name":"X"}"#,
+        r#"{"format_version":1,"name":"X","dock":{"path":"C:/evil"},"dock":{}}"#,
+        r#"{"format_version":1,"name":"X","format\u005fversion":1}"#,
+        r#"{"format_version":1,"name":"X","apps":[{"label":"A","source_id":"a","order":0,"order":1}]}"#,
+        r#"{"format_version":1,"name":"X","dock":{"icon_size":56,"icon_size":56}}"#,
+    ] {
+        assert_eq!(parse_theme(raw.as_bytes()).unwrap_err(), ThemeError::DuplicateKey, "{raw}");
+    }
+}
+
+#[test]
+fn labels_reject_every_control_and_bidi_character() {
+    let forbidden: Vec<char> = ('\u{0}'..='\u{1f}')
+        .chain('\u{7f}'..='\u{9f}')
+        .chain(['\u{61c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}'])
+        .chain('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}')
+        .collect();
+    for character in forbidden {
+        let label = format!("a{character}b");
+        let error = parse_value(app_with("a", &label)).expect_err("control character accepted");
+        assert_eq!(error.code(), "invalid_value", "U+{:04X}", character as u32);
+    }
+    for allowed in ['\u{a0}', '\u{e9}', '\u{200b}', '\u{4e2d}'] {
+        assert!(parse_value(app_with("a", &format!("a{allowed}b"))).is_ok(), "U+{:04X}", allowed as u32);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_swapped_in_for_theme_json_is_never_followed() {
+    let temp = TempDir::new();
+    let outside = TempDir::new();
+    let real = outside.0.join("real.json");
+    fs::write(&real, r#"{ "format_version": 1, "name": "Outside" }"#).unwrap();
+    std::os::unix::fs::symlink(&real, temp.0.join("theme.json")).unwrap();
+    assert_eq!(read_theme_dir(&temp.0).unwrap_err(), ThemeError::NotRegularFile);
 }

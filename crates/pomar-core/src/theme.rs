@@ -1,9 +1,17 @@
-use serde_json::{Map, Value};
+use serde::Deserialize;
+use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value};
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+
+const DUPLICATE_KEY_MARKER: &str = "pomar-duplicate-json-key";
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
 pub const FORMAT_VERSION: i64 = 1;
 pub const THEME_FILE_NAME: &str = "theme.json";
@@ -42,6 +50,7 @@ pub enum ThemeError {
     NotRegularFile,
     FileTooLarge,
     InvalidJson,
+    DuplicateKey,
     UnsupportedFormatVersion,
     UnknownField(String),
     MissingField(String),
@@ -61,6 +70,7 @@ impl ThemeError {
             ThemeError::NotRegularFile => "not_regular_file",
             ThemeError::FileTooLarge => "file_too_large",
             ThemeError::InvalidJson => "invalid_json",
+            ThemeError::DuplicateKey => "duplicate_key",
             ThemeError::UnsupportedFormatVersion => "unsupported_format_version",
             ThemeError::UnknownField(_) => "unknown_field",
             ThemeError::MissingField(_) => "missing_field",
@@ -86,6 +96,7 @@ impl fmt::Display for ThemeError {
                 write!(f, "{THEME_FILE_NAME} is larger than {MAX_THEME_FILE_BYTES} bytes")
             }
             ThemeError::InvalidJson => write!(f, "{THEME_FILE_NAME} is not valid UTF-8 JSON"),
+            ThemeError::DuplicateKey => write!(f, "{THEME_FILE_NAME} repeats a member name in the same object"),
             ThemeError::UnsupportedFormatVersion => {
                 write!(f, "unsupported format_version, expected {FORMAT_VERSION}")
             }
@@ -174,14 +185,14 @@ pub fn read_theme_dir(dir: &Path) -> Result<ThemeBundle, ThemeError> {
         return Err(ThemeError::MissingThemeFile);
     }
     let path = dir.join(THEME_FILE_NAME);
-    let file_metadata = fs::symlink_metadata(&path).map_err(|error| ThemeError::Io(error.kind().to_string()))?;
-    if !file_metadata.file_type().is_file() {
+    let file = open_theme_file(&path).map_err(|error| classify_open_error(&path, &error))?;
+    let metadata = file.metadata().map_err(|error| ThemeError::Io(error.kind().to_string()))?;
+    if !is_plain_file(&metadata) {
         return Err(ThemeError::NotRegularFile);
     }
-    if file_metadata.len() > MAX_THEME_FILE_BYTES {
+    if metadata.len() > MAX_THEME_FILE_BYTES {
         return Err(ThemeError::FileTooLarge);
     }
-    let file = fs::File::open(&path).map_err(|error| ThemeError::Io(error.kind().to_string()))?;
     let mut bytes = Vec::new();
     file.take(MAX_THEME_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -192,11 +203,120 @@ pub fn read_theme_dir(dir: &Path) -> Result<ThemeBundle, ThemeError> {
     parse_theme(&bytes)
 }
 
+fn open_theme_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
+fn classify_open_error(path: &Path, error: &std::io::Error) -> ThemeError {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_file() => ThemeError::NotRegularFile,
+        _ => ThemeError::Io(error.kind().to_string()),
+    }
+}
+
+fn is_plain_file(metadata: &fs::Metadata) -> bool {
+    if !metadata.file_type().is_file() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+struct StrictValue(Value);
+
+struct StrictVisitor;
+
+impl<'de> Deserialize<'de> for StrictValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(StrictVisitor).map(StrictValue)
+    }
+}
+
+impl<'de> Visitor<'de> for StrictVisitor {
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Value, E> {
+        Number::from_f64(value).map(Value::Number).ok_or_else(|| E::custom("number out of range"))
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E: de::Error>(self, value: String) -> Result<Value, E> {
+        Ok(Value::String(value))
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(StrictValue(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
+        let mut map = Map::new();
+        while let Some(key) = access.next_key::<String>()? {
+            if map.contains_key(&key) {
+                return Err(de::Error::custom(DUPLICATE_KEY_MARKER));
+            }
+            let StrictValue(value) = access.next_value()?;
+            map.insert(key, value);
+        }
+        Ok(Value::Object(map))
+    }
+}
+
 pub fn parse_theme(bytes: &[u8]) -> Result<ThemeBundle, ThemeError> {
     if bytes.len() as u64 > MAX_THEME_FILE_BYTES {
         return Err(ThemeError::FileTooLarge);
     }
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| ThemeError::InvalidJson)?;
+    let StrictValue(value) = serde_json::from_slice(bytes).map_err(|error: serde_json::Error| {
+        if error.to_string().contains(DUPLICATE_KEY_MARKER) {
+            ThemeError::DuplicateKey
+        } else {
+            ThemeError::InvalidJson
+        }
+    })?;
     let root = object(&value, "$", TOP_LEVEL_FIELDS)?;
     match root.get("format_version") {
         None => return Err(ThemeError::MissingField("format_version".into())),
@@ -395,10 +515,28 @@ fn check_name(name: &str, path: &str) -> Result<(), ThemeError> {
     Ok(())
 }
 
+fn is_forbidden_label_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0000}'..='\u{001f}'
+            | '\u{007f}'..='\u{009f}'
+            | '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '/'
+            | '\\'
+            | '<'
+            | '>'
+    )
+}
+
 fn check_label(label: &str, path: &str) -> Result<(), ThemeError> {
     let count = label.chars().count();
-    let forbidden = |c: char| (c as u32) < 0x20 || c == '\u{7f}' || matches!(c, '/' | '\\' | '<' | '>');
-    if count == 0 || count > MAX_LABEL_CHARS || label.chars().any(forbidden) {
+    if count == 0 || count > MAX_LABEL_CHARS || label.chars().any(is_forbidden_label_char) {
         return Err(ThemeError::InvalidValue(path.to_string()));
     }
     Ok(())
