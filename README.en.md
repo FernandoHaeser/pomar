@@ -129,9 +129,18 @@ Pomar has no taskbar button, only a tray icon. By default it hides the Windows t
 
 To uninstall, use Installed apps, or run `uninstall.exe` from the install folder (`/S` for silent, with an exit code that reflects the real result; `/REMOVESETTINGS` to also delete `config.json` and its copies in `%APPDATA%\Pomar`, keeping the `Pinned` folder). The uninstaller asks Pomar to quit and waits for the Windows taskbar restoration; if Pomar does not close it stops without removing anything. The installer only writes to an empty folder or a previous Pomar install. The installer and the executable are not code-signed, so SmartScreen may warn.
 
+## What Pomar touches
+
+Pomar runs on top of Windows: the taskbar, Explorer, the Start menu, your wallpaper and the desktop icons stay as they are. It adds the dock at the bottom and the menu bar on top, which reserve space on the desktop so maximized windows do not sit behind them. For a Mac-like look, turn on "Automatically hide the taskbar" in Windows settings. To keep only the dock, use `"bar": { "enabled": false }` or `--no-bar`. To undo, quit Pomar and re-enable the taskbar if you hid it. Control Center actions (Wi-Fi, Bluetooth, theme, volume, brightness, notifications) change Windows on purpose and **persist after Pomar exits**.
+
 ## Known limitations
 
 - Primary monitor only (bar and dock); multiple monitors and `explorer.exe` restarts were not tested.
+- Microsoft Store and packaged apps are pinned by `AppUserModelID` when pinned from the menu or by dragging the open app; loose shortcuts that point into `WindowsApps` keep the versioned path. See [docs/dock-fixar.md](docs/dock-fixar.md) (Portuguese).
+- Do Not Disturb toggles the user's notification switch; Windows has no public API for Focus Assist. Airplane mode turns Wi-Fi and Bluetooth off and on and remembers the previous state.
+- Bluetooth devices are only listed: connecting or disconnecting opens Windows Settings. New Wi-Fi networks (with a password) also open Settings.
+- Brightness works on internal displays (WMI). External monitors (DDC/CI) are not supported yet: the control is disabled.
+- On Windows 11 build 26300 the official taskbar auto-hide has no effect; Pomar hides the taskbar window and Explorer keeps reserving the strip, so maximized windows stop at it.
 - Tested at 100%, 125% and 150% display scale, on Windows 11 only.
 - When pressing the Windows key in quick bursts, SearchHost focus flashes briefly in about 3.2% of measured bursts; the dock was missing in about 0.4% of test captures.
 - Behavior with the lock screen was not validated.
@@ -183,7 +192,7 @@ These commands never touch `%APPDATA%\Pomar\config.json`. `make` finds the Git f
 
 ## Configuration
 
-The file lives at `%APPDATA%\Pomar\config.json` and reloads when saved. Defaults shown:
+The file lives at `%APPDATA%\Pomar\config.json` and reloads when saved. Example (the apps list is only an example; the real default list is File Explorer, Edge, Notepad, Calculator, Paint and Terminal, and every other value shown is the default):
 
 ```json
 {

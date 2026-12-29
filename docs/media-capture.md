@@ -63,8 +63,8 @@ Depois de G1 a G5 gravados, o README ganha uma linha de GIFs logo abaixo da imag
 ## Depois da gravação
 
 1. Copie só os arquivos aprovados para `docs/img/`.
-2. `tools/media/optimize.sh docs/img/<arquivo>` (precisa de `gifsicle` e `oxipng`; sem eles o script avisa e não mexe em nada). Instalar: `scoop install gifsicle oxipng` no Windows, `brew install gifsicle oxipng` no Mac.
-3. `tools/media/optimize.sh --dry-run` lista o que seria processado sem alterar nada.
+2. `tools/media/optimize.sh docs/img/<arquivo>` (precisa de `gifsicle` para GIF e `oxipng` para PNG; se faltar a ferramenta de um tipo pedido, o script sai com código 3 e não altera nada). Instalar: `scoop install gifsicle oxipng` no Windows, `brew install gifsicle oxipng` no Mac.
+3. O script só mexe nos arquivos ou pastas que você passar, e só dentro de `docs/img` e `docs/media`; recusa links simbólicos e arquivos com mais de um hard link (código 2). Cada arquivo é trocado de forma atômica, e só se o resultado for menor. `tools/media/optimize.sh --dry-run` lista o que seria processado sem alterar nada.
 4. Confira tamanhos (limites acima) e abra cada GIF no navegador: tem laço, dura menos de 8 s, sem dado pessoal.
 5. Referencie os arquivos em `README.md` e `README.en.md` (mesmos nomes, texto alternativo traduzido).
 
