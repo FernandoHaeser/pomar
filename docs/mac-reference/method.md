@@ -7,7 +7,7 @@ This is a report, not a CI gate. Nothing here runs in CI and no result may becom
 **Automatic method viable, with two limits that must be stated with every number:**
 
 1. The Accessibility rectangles (AX) follow the rendered magnification, but they are not equal to it. Rendered icon growth was about 0.90 of the AX growth in the measured range. Use AX for geometry and positions, and a pixel measurement for anything that claims to describe what is drawn.
-2. Timing from screen recordings is limited to about 16.7 ms steps (see below). Animations shorter than a few frames cannot be timed better than that.
+2. Timing from screen recordings has no established precision yet. The best frame interval seen was 16.7 ms, but frames are variable (gaps up to 225 ms). Each event must be bracketed by its own before and after frame timestamps (see below).
 
 ## Environment
 
@@ -39,7 +39,7 @@ All permissions were already granted to the host process; no macOS prompt appear
 | 1 | Read position and size of Dock tiles via Accessibility | yes | The Dock exposes one `AXList` whose children give `AXPosition` and `AXSize` for every tile. At rest each icon tile was 48x60 pt and separators 21x60 pt. |
 | 2 | Move the pointer by script over the Dock | yes, with a condition | A plain warp (`CGWarpMouseCursorPosition`) or a move without deltas does not reveal a Dock hidden by a full-screen Space. A stream of `mouseMoved` events from `.hidSystemState` with `mouseEventDeltaY` set, pushing into the bottom edge, does. After that, moves along the Dock with deltas make it magnify. |
 | 3 | Record the Dock region as video | yes | `screencapture -v -V 2 -R<region>` wrote an H.264 file of the region at 2x pixels. Frame timestamps are variable; the smallest step between frames was 16.7 ms, the largest 225 ms (static screen, no new frame). |
-| 4 | Refresh rate noted | 120 Hz panel, 60 Hz steps observed in video | Container reports 120 fps, but consecutive frames were 16.7 ms apart at best. Treat 16.7 ms as the timing resolution. |
+| 4 | Refresh rate noted | 120 Hz panel; video frames 16.7 ms apart at best | Container reports 120 fps, but consecutive frames were 16.7 ms apart at best in one short recording, with variable gaps up to 225 ms. This is a best case, not a resolution or an uncertainty. |
 | 5 | Verdict | automatic, with limits above | |
 
 ## Is the instrument sensitive to the rendered magnification?
@@ -50,7 +50,7 @@ Method:
 
 1. With the Dock hidden, capture the bottom region once (baseline).
 2. Reveal the Dock, move the pointer to a known x in steps of 40 pt, wait 0.9 s for the spring to settle.
-3. Read all tile rectangles through Accessibility, then capture the same region (the AX read and the capture end within 2 to 34 ms of each other; the capture itself takes 70 to 142 ms).
+3. Read all tile rectangles through Accessibility, then capture the same region. Timestamps were logged for each reading: the AX read took 1.8 to 33.8 ms, the capture process was started immediately after it (the two clock readings coincide), and the capture process ran for 70.1 to 142.2 ms. The pixels were therefore grabbed somewhere between 0 and 142 ms after the AX read ended, so the AX values and the pixels are not simultaneous. From the start of the AX read to the end of the capture the span was 72.4 to 172.1 ms (28 readings). This is acceptable only because the Dock was at rest; it says nothing about a moving Dock.
 4. For each tile that is not under the pointer (the hover label would contaminate the column), take the centre column of the tile and scan upward from the tile bottom through the pixels that differ from the baseline by more than 28 levels in any channel. The highest such row is the rendered icon top. A gap of up to 20 pt ends the scan.
 5. Compare rendered top with AX top.
 
@@ -82,14 +82,16 @@ Reading:
 | Quantity | Value |
 | --- | --- |
 | Settle wait between pointer move and measurement | 0.900 to 0.905 s |
-| AX read to capture start | 2 to 34 ms |
-| Capture duration (`screencapture` process) | 70 to 142 ms |
-| Timing resolution of video | 16.7 ms (one 60 Hz step) |
+| AX read duration (start to end) | 1.8 to 33.8 ms |
+| AX read end to capture process start | 0 ms (same clock reading) |
+| Capture process duration; the moment the pixels were grabbed inside it is unknown | 70.1 to 142.2 ms |
+| Span from AX read start to capture process end | 72.4 to 172.1 ms |
+| Video frame interval, best case seen in one 2 s test recording | 16.7 ms; the largest gap was 225 ms on a static screen. Not an uncertainty bound |
 | Spatial resolution of images | 0.5 pt (2x pixels) |
 | AX values | integer points |
 | Pointer positioning | integer points; the mapping from pointer to peak tile was not measured separately |
 
-The settle time of 0.9 s is longer than the spring needs, so measurements are at rest. They say nothing about the transient. Timing the transient (F1-T4) needs the video path, and its precision is the 16.7 ms step above.
+The settle time of 0.9 s is longer than the spring needs, so measurements are at rest. They say nothing about the transient. Timing the transient (F1-T4) needs the video path. No timing precision is claimed here: the shortest frame interval seen (16.7 ms) is only the best case, and frame times are variable. For each timed event, F1-T4 must record the timestamps of the last frame before and the first frame after the event, take half of that bracket as the uncertainty, and check for dropped or repeated frames before accepting a run.
 
 ## Limits found
 
