@@ -2,13 +2,20 @@
   <img alt="Pomar" src="branding/logo/logo-horizontal.svg" width="320">
 </p>
 
-<p align="center"><b>O dock livre para o Windows 11.</b></p>
+<h3 align="center">O dock de vidro para o Windows 11. Livre, aberto e discreto.</h3>
 
-<p align="center">Apache-2.0 · Windows 11 · Rust · release candidate 0.0.1-rc.1 · sem administrador · sem injeção de DLL</p>
+<p align="center">
+  <a href="https://github.com/FernandoHaeser/pomar/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/FernandoHaeser/pomar/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="Licença Apache-2.0" src="https://img.shields.io/github/license/FernandoHaeser/pomar"></a>
+  <a href="https://github.com/FernandoHaeser/pomar/releases"><img alt="Última release" src="https://img.shields.io/github/v/release/FernandoHaeser/pomar?include_prereleases&label=release"></a>
+  <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11-0078d4">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-1.92%2B-b7410e">
+</p>
 
 <p align="center">
   <a href="#o-que-é">O que é</a> ·
   <a href="#recursos">Recursos</a> ·
+  <a href="#início-rápido">Início rápido</a> ·
   <a href="#instalação">Instalação</a> ·
   <a href="#configuração">Configuração</a> ·
   <a href="#roadmap">Roadmap</a> ·
@@ -16,19 +23,66 @@
   <a href="README.en.md">English</a>
 </p>
 
-## O que é
-
-Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma prateleira de vidro embaixo, com ícones que crescem quando o mouse passa, uma **barra de menu** no topo (app em foco, relógio, status) e uma **Central de Controle** para ligar e desligar Wi-Fi, Bluetooth, modo avião, Não Perturbar e tema escuro, e ajustar brilho e volume.
-
-É **gratuito e de código aberto** (Apache-2.0), escrito em Rust, e **não injeta nada no Explorer**: roda como um programa comum, sem serviço nem driver, usando apenas APIs públicas do Windows. Em execução aparecem até três processos `pomar.exe`: o principal, um auxiliar que cuida do atalho de teclado global e um vigia que restaura a barra de tarefas se o principal travar ou for encerrado.
-
-> **Release candidate 0.0.1-rc.1 (pré-lançamento).** Dock, barra, Central de Controle, Configurações e instalador funcionam e são usáveis, mas esta versão ainda está em teste e pode ter falhas. Há limitações conhecidas (veja [abaixo](#limitações-conhecidas)) e o que mudou está no [CHANGELOG](CHANGELOG.md). Baixe o instalador na página de [Releases](../../releases), onde esta versão aparece marcada como pré-lançamento.
-
 <p align="center">
   <img alt="Pomar sobre um wallpaper claro: barra de menu de vidro no topo e dock embaixo" src="docs/img/scene-dune.png" width="90%">
   <br>
-  <sub>Capturas reais do app no Windows 11. O Pomar não troca o seu papel de parede: os fundos aqui são imagens de teste, usadas só para as capturas.</sub>
+  <sub>Captura real do app no Windows 11. O Pomar não troca o seu papel de parede: os fundos das imagens são de teste.</sub>
 </p>
+
+## O que é
+
+Pomar é um **dock de apps para o Windows 11** em vidro líquido: uma prateleira de vidro embaixo, com ícones que crescem sob o mouse, uma **barra de menu** no topo e uma **Central de Controle** para os ajustes rápidos do sistema. É gratuito, de código aberto (Apache-2.0) e escrito em Rust.
+
+Roda como um programa comum, sem serviço, driver, administrador nem DLL injetada no Explorer: usa só APIs públicas do Windows. Em execução aparecem até três processos `pomar.exe`: o principal, um auxiliar do atalho de teclado global e um vigia que restaura a barra de tarefas se o principal travar ou for encerrado.
+
+> **Release candidate 0.0.1-rc.1 (pré-lançamento).** Dock, barra, Central de Controle, Configurações e instalador funcionam e são usáveis, mas esta versão ainda está em teste e pode ter falhas. Há limitações conhecidas (veja [abaixo](#limitações-conhecidas)) e o que mudou está no [CHANGELOG](CHANGELOG.md). Baixe o instalador na página de [Releases](../../releases), onde esta versão aparece marcada como pré-lançamento.
+
+## Recursos
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <b>Dock</b><br>
+      Pílula de vidro com refração, realce e sombra. Ampliação com mola, embaixo, à esquerda ou à direita, auto-ocultar e fixar por arrasto.
+    </td>
+    <td width="33%" valign="top">
+      <b>Ícones de vidro</b><br>
+      <code>dock.icon_style: "glass"</code> troca os ícones coloridos por um glifo claro sobre um azulejo de vidro, ao vivo, sem reiniciar. O padrão continua <code>original</code>.
+    </td>
+    <td width="33%" valign="top">
+      <b>Ícone próprio por app</b><br>
+      <code>icon_overrides</code> aponta um app para um <code>.png</code> ou <code>.ico</code> seu. Arquivo ruim ou removido volta ao ícone extraído do app.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>Barra de menu</b><br>
+      Véu translúcido com o menu do Pomar, o app em foco, o menu Janela, relógio e status (Wi-Fi, Bluetooth, bateria, volume).
+    </td>
+    <td valign="top">
+      <b>Central de Controle</b><br>
+      Wi-Fi, Bluetooth, modo avião, Não Perturbar, tema claro ou escuro, brilho e volume, em um painel de vidro.
+    </td>
+    <td valign="top">
+      <b>Launcher</b><br>
+      Busca central com <code>Alt+Space</code> para apps, comandos, ajustes e arquivos. Tudo local; veja <a href="docs/launcher.md">docs/launcher.md</a>.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>Pacote de tema</b><br>
+      Formato, esquema JSON e validador de um pacote com só configurações e lista de apps, nunca ícones nem arquivos. Veja <a href="docs/theme-bundle.md">docs/theme-bundle.md</a>. Importar pela interface ainda não existe.
+    </td>
+    <td valign="top">
+      <b>Configurações em vidro</b><br>
+      Tamanho, ampliação, posição, barra, desfoque e refração mudam ao vivo e são gravados no <code>config.json</code>.
+    </td>
+    <td valign="top">
+      <b>Sem administrador</b><br>
+      Instalador próprio, por usuário, com modo silencioso e desinstalador. Sem telemetria e sem rede própria.
+    </td>
+  </tr>
+</table>
 
 <p align="center">
   <img alt="Janela de Configurações em vidro, com o dock embaixo" src="docs/img/round2-settings.png" width="90%">
@@ -47,13 +101,8 @@ Pomar é um **dock de apps para o Windows 11** com visual de vidro líquido: uma
   <img alt="Dock sobre wallpaper colorido" src="docs/img/scene-meadow.png" width="48%">
 </p>
 
-## Por que existe
-
-Quem usa Windows e gosta de um dock hoje acaba escolhendo entre apps pagos ou fechados, ou programas que mexem fundo no sistema. O Pomar existe para ser a opção **aberta, gratuita e discreta**: o código está à vista, o comportamento é configurável por um arquivo de texto e nenhuma parte exige privilégio de administrador, driver ou DLL injetada.
-
-Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquitetura](docs/architecture.md) e as [notas legais](docs/legal-notes.md) estão no repositório para quem quiser entender (ou copiar a ideia) com clareza.
-
-## Recursos
+<details>
+<summary>Lista completa de recursos</summary>
 
 **Dock**
 
@@ -90,6 +139,32 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 
 - [ ] Apps da Microsoft Store, vários monitores, região de clique dinâmica
 - [ ] Captura de fundo mais barata (Windows.Graphics.Capture), visão de janelas e tema de janelas (módulos opcionais)
+
+
+</details>
+
+## Por que existe
+
+Quem usa Windows e gosta de um dock hoje acaba escolhendo entre apps pagos ou fechados, ou programas que mexem fundo no sistema. O Pomar existe para ser a opção **aberta, gratuita e discreta**: o código está à vista, o comportamento é configurável por um arquivo de texto e nenhuma parte exige privilégio de administrador, driver ou DLL injetada.
+
+Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquitetura](docs/architecture.md) e as [notas legais](docs/legal-notes.md) estão no repositório para quem quiser entender (ou copiar a ideia) com clareza.
+
+## Início rápido
+
+**Só quero usar:** baixe `pomar-setup-<versão>.exe` em [Releases](../../releases) e execute (veja [Instalação](#instalação)).
+
+**Quero rodar o código ou testar um PR** (Windows 11; precisa de GNU make e Git para Windows, veja [Atalhos com make](#compilar-do-código)):
+
+```powershell
+make dev
+make try PR=123
+```
+
+- `make dev` compila uma build release e roda com a config de teste `C:/pomar-teste/config.json` e `--keep-taskbar`, sem tocar em `%APPDATA%\Pomar\config.json`.
+- `make try PR=<n>` baixa o `.exe` do último CI verde do PR com o `gh`, confere o SHA256 e só então executa, também com a config de teste.
+- `make restore` devolve a barra de tarefas do Windows; `make check` roda as verificações (no Mac, `tools/mac/check.sh`).
+
+Para ver a interface sem rodar o app, abra `ui/dev/index.html` no navegador (dados simulados).
 
 ## Instalação
 
@@ -200,13 +275,14 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 ```json
 {
   "dock": {
-    "icon_size": 48,
+    "icon_size": 56,
     "max_scale": 1.5,
-    "magnify_radius": 130,
+    "magnify_radius": 140,
     "margin": 10,
     "position": "bottom",
-    "reserve_work_area": true,
-    "auto_hide": false
+    "reserve_work_area": false,
+    "auto_hide": false,
+    "icon_style": "original"
   },
   "glass": {
     "quality": "auto",
@@ -220,7 +296,20 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
     "opacity": 0.55,
     "reserve_work_area": true,
     "auto_hide": false,
-    "show_battery_percent": true
+    "show_battery_percent": true,
+    "clock_24h": false,
+    "show_date": true
+  },
+  "launcher": {
+    "enabled": true,
+    "hotkey": "alt+space",
+    "take_over_win_key": true,
+    "search_files": true,
+    "remember_history": true
+  },
+  "desktop": {
+    "reserve_area": true,
+    "preserve_icons": true
   },
   "pinned_folder": "%APPDATA%\\Pomar\\Pinned",
   "apps": [
@@ -239,18 +328,29 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `dock.margin` | Distância entre o dock e a borda da tela (até 200) |
 | `dock.position` | `bottom`, `left` ou `right` |
 | `dock.icon_style` | `original` (padrão) mostra os ícones coloridos dos apps; `glass` mostra um glifo claro sobre um azulejo de vidro. Apps do sistema usam glifos próprios do Pomar; os demais ganham um glifo calculado a partir do ícone, e o ícone original aparece quando o cálculo não dá um desenho legível. Um `icon_overrides` válido aparece como está, sem azulejo. A troca vale ao vivo, sem reiniciar |
-| `dock.reserve_work_area` | Reserva a área de trabalho (appbar) para as janelas não ficarem atrás do dock |
+| `dock.reserve_work_area` | Reserva a área de trabalho (appbar) para as janelas não ficarem atrás do dock (padrão `false`) |
 | `dock.auto_hide` | Esconde o dock quando o cursor sai |
+| `dock.auto_hide_delay_ms` | Atraso antes de esconder, em milissegundos (0 a 2000; padrão 150) |
+| `dock.magnify` | Liga ou desliga a ampliação (padrão `true`) |
+| `dock.show_indicators` | Mostra o indicador de app aberto (padrão `true`) |
+| `dock.launch_animation` | Animação ao abrir um app (padrão `true`) |
 | `glass.quality` | `auto` (degrada sozinho se o quadro passar do orçamento), `high` (refração e dispersão), `balanced`, `simple` (só desfoque e tinta) ou `flat` (cor translúcida, sem captura) |
 | `glass.intensity` | 0 a 1.5: força da refração, do especular e da sombra |
 | `glass.blur` | 0 a 40: raio do desfoque |
 | `glass.mode` | `auto` (claro ou escuro conforme o fundo), `light` ou `dark` |
+| `glass.frost` | 0.3 a 1.8: força do fosco do vidro (padrão 1) |
 | `glass.frame_budget_ms` | Orçamento de sombreamento por quadro para o modo `auto` (padrão 12) |
 | `bar.enabled` | Liga ou desliga a barra superior (`--no-bar` na linha de comando também desliga) |
 | `bar.height` | Altura da barra em pixels (22 a 48) |
 | `bar.opacity` | Opacidade do véu da barra (0 a 1) |
 | `bar.reserve_work_area` / `bar.auto_hide` | Reserva a área no topo, ou esconde a barra até o cursor tocar a borda de cima |
+| `bar.auto_hide_delay_ms` | Atraso antes de esconder a barra, em milissegundos (0 a 2000; padrão 150) |
+| `bar.clock_24h` / `bar.show_date` | Relógio de 24 horas; mostra a data ao lado do relógio |
 | `bar.show_battery_percent` | Mostra o percentual ao lado do ícone da bateria |
+| `launcher.enabled` / `launcher.hotkey` | Liga o launcher e define o atalho (padrão `alt+space`) |
+| `launcher.take_over_win_key` | O launcher assume a tecla Windows, `Win+S`, `Win+Q` e `Ctrl+Esc` (padrão `true`) |
+| `launcher.search_files` / `launcher.remember_history` | Busca de arquivos e histórico local de itens abertos (ambos `true` por padrão) |
+| `desktop.reserve_area` / `desktop.preserve_icons` | Reserva a área da barra e do dock na área de trabalho; guarda e restaura a posição dos ícones da área de trabalho (ambos `true` por padrão) |
 | `pinned_folder` | Pasta de atalhos que viram itens fixados |
 | `apps` | Lista de apps fixados (`name`, `path`, `args` e `aumid` para apps empacotados); o Pomar grava aqui ao fixar |
 | `pinned_order` | Ordem dos fixados, gravada ao arrastar |
@@ -260,6 +360,7 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `language` | `auto` (idioma do Windows), `pt-BR` ou `en`, para o menu do dock |
 | `hide_windows_taskbar` | Oculta a barra de tarefas do Windows enquanto o Pomar roda |
 | `show_running_unpinned` | Mostra apps abertos que não estão fixados |
+| `show_pomar_item` | Mostra o item do próprio Pomar no dock (padrão `true`) |
 
 Variáveis de ambiente como `%WINDIR%` e `%APPDATA%` são expandidas.
 
@@ -327,3 +428,13 @@ Pomar é um projeto independente. **Não é afiliado, patrocinado nem endossado*
 - "Yadokari" é nome do respectivo produto e de seus autores, citado apenas como referência. O Pomar é uma implementação independente e não usa código, ativos nem marca dele.
 - "Rust" é marca da Rust Foundation; o selo "feito em Rust" é um desenho próprio, não o logo oficial.
 - Os ícones de apps que aparecem no dock real são extraídos, na sua máquina, dos próprios programas, e pertencem aos seus fabricantes. As ilustrações deste README usam ícones genéricos próprios.
+
+## Histórico de estrelas
+
+<a href="https://star-history.com/#FernandoHaeser/pomar&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=FernandoHaeser/pomar&type=Date&theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=FernandoHaeser/pomar&type=Date">
+    <img alt="Gráfico do histórico de estrelas de FernandoHaeser/pomar" src="https://api.star-history.com/svg?repos=FernandoHaeser/pomar&type=Date">
+  </picture>
+</a>
