@@ -205,7 +205,7 @@ test('command line writes a valid bundle and rejects unknown options', () => {
 });
 
 test('default output folder is ignored by git', () => {
-  const ignore = readFileSync(join(root, '.gitignore'), 'utf8').split('\n');
+  const ignore = readFileSync(join(root, '.gitignore'), 'utf8').split(/\r?\n/);
   assert.ok(ignore.includes('themes/local/'));
 });
 
