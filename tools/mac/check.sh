@@ -23,7 +23,6 @@ done
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root" || exit 2
 
-failures=()
 skipped=()
 
 step() {
@@ -35,7 +34,7 @@ step() {
     echo "ok: $name"
   else
     echo "FAILED: $name"
-    failures+=("$name")
+    exit 1
   fi
 }
 
@@ -71,8 +70,7 @@ run_rust_checks() {
   prepare_rust_path
   if ! command -v cargo >/dev/null 2>&1; then
     echo "FAILED: cargo not found"
-    failures+=("cargo available")
-    return
+    exit 1
   fi
   step "cargo fmt --check" cargo fmt --check
   local reason
@@ -115,8 +113,8 @@ load_node() {
 
 run_node_checks() {
   if ! load_node; then
-    failures+=("node >= $REQUIRED_NODE_MAJOR")
-    return
+    echo "FAILED: node >= $REQUIRED_NODE_MAJOR"
+    exit 1
   fi
   echo "using node $(node --version)"
   step "node --test tests/*.test.mjs" node --test tests/*.test.mjs
@@ -128,9 +126,5 @@ run_node_checks() {
 echo
 if [ "${#skipped[@]}" -gt 0 ]; then
   echo "skipped: ${skipped[*]}"
-fi
-if [ "${#failures[@]}" -gt 0 ]; then
-  echo "check failed: ${failures[*]}"
-  exit 1
 fi
 echo "check passed"

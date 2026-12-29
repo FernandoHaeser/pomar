@@ -7,13 +7,13 @@ The crate targets Windows only, so the Mac cannot run the app or its Rust tests.
 ## One-time setup
 
 ```sh
-rustup target add x86_64-pc-windows-msvc
-cargo install cargo-xwin --locked
+rustup target add x86_64-pc-windows-msvc --toolchain stable
+cargo install cargo-xwin --version 0.25.0 --locked
 rustup toolchain install 1.92.0 --profile minimal --target x86_64-pc-windows-msvc
-nvm install 22
+nvm install 22.24.0
 ```
 
-`cargo-xwin` downloads the MSVC CRT and Windows SDK on first use (about 1.1 GB in `~/Library/Caches/cargo-xwin`). Running it accepts the Microsoft license for that download: set `XWIN_ACCEPT_LICENSE=1`, which `tools/mac/check.sh` does by default.
+Versions are pinned: `cargo-xwin` 0.25.0, Rust 1.92.0 and `stable`, Node 22.24.0 (nvm checks the Node download checksum itself). `cargo-xwin` downloads the MSVC CRT and Windows SDK on first use (about 1.1 GB in `~/Library/Caches/cargo-xwin`). Running it accepts the Microsoft license for that download: set `XWIN_ACCEPT_LICENSE=1`, which `tools/mac/check.sh` does by default.
 
 Homebrew installs `rustup` keg-only, so `cargo` on `PATH` may be Homebrew's own toolchain without the Windows target. `tools/mac/check.sh` puts the rustup toolchain first. When running cargo by hand, do the same:
 
@@ -59,7 +59,7 @@ Smoke test of `tools/mac/check.sh`: a temporary `v.len() == 0` in `src/main.rs` 
 | --- | --- | --- |
 | xwin CRT/SDK cache | 1.1 GB | `rm -rf ~/Library/Caches/cargo-xwin` |
 | `cargo-xwin` binary | 8.5 MB | `cargo uninstall cargo-xwin` |
-| Windows target, stable | 118 MB | `rustup target remove x86_64-pc-windows-msvc` |
+| Windows target, stable | 118 MB | `rustup target remove x86_64-pc-windows-msvc --toolchain stable` |
 | Toolchain 1.92.0 (with its Windows target) | 629 MB | `rustup toolchain uninstall 1.92.0` |
 | Node 22.24.0 | 199 MB | `nvm uninstall 22.24.0` |
 | `target/` build output (gitignored) | about 1 GB | `cargo clean` |
