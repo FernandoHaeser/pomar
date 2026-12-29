@@ -53,9 +53,7 @@ fn generated_case(kind: &str) -> Option<(TempDir, Result<(), ThemeError>)> {
         "theme-json-is-directory" => fs::create_dir(&theme_path).unwrap(),
         "theme-json-is-fifo" => {
             let status = std::process::Command::new("mkfifo").arg(&theme_path).status();
-            if !status.is_ok_and(|status| status.success()) {
-                return None;
-            }
+            assert!(status.is_ok_and(|status| status.success()), "mkfifo failed");
             let (sender, receiver) = std::sync::mpsc::channel();
             let directory = temp.0.clone();
             std::thread::spawn(move || {
@@ -64,6 +62,16 @@ fn generated_case(kind: &str) -> Option<(TempDir, Result<(), ThemeError>)> {
             let result =
                 receiver.recv_timeout(std::time::Duration::from_secs(10)).expect("reading a FIFO must not block");
             return Some((temp, result));
+        }
+        "theme-json-is-junction" => {
+            let target = TempDir::new();
+            let link_dir = TempDir::new();
+            let link = link_dir.0.join("theme.json");
+            let status =
+                std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&target.0).status();
+            assert!(status.is_ok_and(|status| status.success()), "mklink /J failed");
+            let result = read_theme_dir(&link_dir.0).map(|_| ());
+            return Some((link_dir, result));
         }
         "theme-json-is-dangling-symlink" => {
             let link_dir = TempDir::new();
@@ -104,6 +112,15 @@ fn shared_cases_agree_with_the_node_suite() {
         let id = case["id"].as_str().unwrap();
         let valid = case["valid"].as_bool().unwrap();
         let expected_error = case["error"].as_str();
+        let applies = match case["platform"].as_str() {
+            None => true,
+            Some("posix") => cfg!(unix),
+            Some("windows") => cfg!(windows),
+            Some(other) => panic!("case {id} has unknown platform {other}"),
+        };
+        if !applies {
+            continue;
+        }
         let result = match (case["dir"].as_str(), case["generated"].as_str()) {
             (Some(dir), _) => read_theme_dir(&fixtures_root().join(dir)).map(|_| ()),
             (None, Some(kind)) => match generated_case(kind) {

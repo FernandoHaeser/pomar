@@ -174,10 +174,14 @@ function withGeneratedCase(kind, run) {
     } else if (kind === 'theme-json-is-directory') {
       mkdirSync(themePath);
     } else if (kind === 'theme-json-is-fifo') {
+      execFileSync('mkfifo', [themePath]);
+    } else if (kind === 'theme-json-is-junction') {
+      const linkDirectory = mkdtempSync(join(tmpdir(), 'pomar-theme-link-'));
       try {
-        execFileSync('mkfifo', [themePath]);
-      } catch {
-        return null;
+        execFileSync('cmd', ['/C', 'mklink', '/J', join(linkDirectory, themeFileName), directory], { stdio: 'ignore' });
+        return run(linkDirectory);
+      } finally {
+        rmSync(linkDirectory, { recursive: true, force: true });
       }
     } else if (kind === 'theme-json-is-dangling-symlink') {
       const linkDirectory = mkdtempSync(join(tmpdir(), 'pomar-theme-link-'));
@@ -239,8 +243,14 @@ test('every fixture directory is listed in the shared case list', () => {
   }
 });
 
+const platformApplies = (entry) =>
+  entry.platform === undefined ||
+  (entry.platform === 'posix' && process.platform !== 'win32') ||
+  (entry.platform === 'windows' && process.platform === 'win32');
+
 for (const entry of cases) {
-  test(`case ${entry.id} is ${entry.valid ? 'accepted' : 'rejected'}`, () => {
+  if (!['posix', 'windows', undefined].includes(entry.platform)) throw new Error(`unknown platform ${entry.platform}`);
+  test(`case ${entry.id} is ${entry.valid ? 'accepted' : 'rejected'}`, { skip: !platformApplies(entry) }, () => {
     const errors = entry.dir
       ? validateBundleDirectory(join(fixturesRoot, entry.dir))
       : withGeneratedCase(entry.generated, validateBundleDirectory);

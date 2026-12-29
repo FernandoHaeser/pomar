@@ -413,13 +413,21 @@
       "id": "theme-json-is-fifo",
       "generated": "theme-json-is-fifo",
       "valid": false,
-      "error": "not_regular_file"
+      "error": "not_regular_file",
+      "platform": "posix"
     },
     {
       "id": "theme-json-is-dangling-symlink",
       "generated": "theme-json-is-dangling-symlink",
       "valid": false,
       "error": "not_regular_file"
+    },
+    {
+      "id": "theme-json-is-junction",
+      "generated": "theme-json-is-junction",
+      "valid": false,
+      "error": "not_regular_file",
+      "platform": "windows"
     }
   ]
 }
