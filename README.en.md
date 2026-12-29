@@ -84,9 +84,9 @@ GNU make. On Windows install it with `winget install ezwinports.make` and run it
 | `make check` | macOS: `tools/mac/check.sh`. Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test` and the Node tests |
 | `make build` | Windows: `cargo build --release --locked -p pomar` |
 | `make test-config` | Creates `C:/pomar-teste/config.json` only if missing |
-| `make try PR=<n>` | Windows: downloads `pomar-<sha>.exe` from the latest green CI run of the PR (needs `gh`), verifies its SHA256 against the run log, and only then runs it with the test config |
+| `make try PR=<n>` | Windows: downloads `pomar-<sha>.exe` from the latest green CI run of the PR (needs `gh`), verifies its SHA256 against the log of the `check` job of the same run (fails on zero or several hash lines), and only then runs it with the test config. Only PRs whose branch lives in `FernandoHaeser/pomar` are accepted |
 | `make restore` | Windows: `pomar.exe --restore-taskbar` |
-| `make clean-test` | Deletes only `C:/pomar-teste` (asks first) |
+| `make clean-test` | Deletes only `C:/pomar-teste`, a path fixed in the script (asks first) |
 
 These commands never touch `%APPDATA%\Pomar\config.json`. If `make` cannot find `sh`, run it from Git Bash or pass `SHELL="C:/Program Files/Git/bin/sh.exe"`.
 

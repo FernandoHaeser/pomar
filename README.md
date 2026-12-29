@@ -144,9 +144,9 @@ Para gerar o instalador e o zip: `scripts\build-installer.ps1` (saída em `dist\
 | `make check` | Mac: `tools/mac/check.sh`. Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test` e testes Node |
 | `make build` | Windows: `cargo build --release --locked -p pomar` |
 | `make test-config` | Cria `C:/pomar-teste/config.json` só se não existir |
-| `make try PR=<n>` | Windows: baixa o `pomar-<sha>.exe` do último CI verde do PR (precisa do `gh`), confere o SHA256 contra o log do run e só então executa com a config de teste |
+| `make try PR=<n>` | Windows: baixa o `pomar-<sha>.exe` do último CI verde do PR (precisa do `gh`), confere o SHA256 contra o log do job `check` do mesmo run (falha se houver zero ou mais de uma linha de hash) e só então executa com a config de teste. Aceita só PRs com branch em `FernandoHaeser/pomar` |
 | `make restore` | Windows: `pomar.exe --restore-taskbar` |
-| `make clean-test` | Apaga só `C:/pomar-teste` (pergunta antes) |
+| `make clean-test` | Apaga só `C:/pomar-teste`, caminho fixo no script (pergunta antes) |
 
 Os comandos de teste nunca tocam em `%APPDATA%\Pomar\config.json`. Se o `make` não achar o `sh`, rode a partir do Git Bash ou passe `SHELL="C:/Program Files/Git/bin/sh.exe"`.
 
