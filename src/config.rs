@@ -200,31 +200,60 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     })
 }
 
-pub fn load_readonly(path: &Path) -> Result<Config, String> {
+pub fn load_for_import(path: &Path) -> Result<(Config, Option<String>), String> {
     match read_limited(path)? {
-        None => Ok(Config::default()),
-        Some(_) => load_without_migration(path),
+        None => Ok((Config::default(), None)),
+        Some(text) => Ok((parse_unmigrated(path, &text)?, Some(text))),
     }
 }
 
-pub fn save_theme_import(
-    path: &Path,
-    config: &Config,
-    pins: Option<&crate::pins::PinList>,
-    stamp: &str,
-    slug: &str,
-) -> std::io::Result<Option<PathBuf>> {
+pub struct ThemeWrite<'a> {
+    pub expected_original: Option<&'a str>,
+    pub dock: &'a serde_json::Map<String, serde_json::Value>,
+    pub glass: &'a serde_json::Map<String, serde_json::Value>,
+    pub bar: &'a serde_json::Map<String, serde_json::Value>,
+    pub pins: Option<&'a crate::pins::PinList>,
+    pub stamp: &'a str,
+    pub slug: &'a str,
+}
+
+fn merge_section(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    name: &str,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) {
+    if patch.is_empty() {
+        return;
+    }
+    let section = object.entry(name).or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if !section.is_object() {
+        *section = serde_json::Value::Object(serde_json::Map::new());
+    }
+    if let Some(members) = section.as_object_mut() {
+        for (key, value) in patch {
+            members.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+pub fn save_theme_import(path: &Path, write: &ThemeWrite) -> std::io::Result<Option<PathBuf>> {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut root, original) = read_root_text(path).map_err(invalid)?;
+    if original.as_deref() != write.expected_original {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "config.json changed while the import was being prepared; run the import again",
+        ));
+    }
     let snapshot = original
         .as_deref()
-        .map(|text| pomar_core::theme_import::create_snapshot(path, text, stamp, slug))
+        .map(|text| pomar_core::theme_import::create_snapshot(path, text, write.stamp, write.slug))
         .transpose()?;
     let object = root.as_object_mut().expect("validated object");
-    object.insert("dock".into(), serde_json::to_value(&config.dock).expect("dock serializes"));
-    object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
-    object.insert("bar".into(), serde_json::to_value(&config.bar).expect("bar serializes"));
-    if let Some(pins) = pins {
+    merge_section(object, "dock", write.dock);
+    merge_section(object, "glass", write.glass);
+    merge_section(object, "bar", write.bar);
+    if let Some(pins) = write.pins {
         object.insert("apps".into(), serde_json::to_value(&pins.apps).expect("apps serialize"));
         object.insert("pinned_order".into(), serde_json::to_value(&pins.order).expect("order serializes"));
         object.insert("unpinned".into(), serde_json::to_value(&pins.unpinned).expect("unpinned serialize"));
@@ -334,9 +363,8 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
     .is_some()
 }
 
-fn load_without_migration(path: &Path) -> Result<Config, String> {
-    let text = read_limited(path)?.ok_or_else(|| format!("{} does not exist", path.display()))?;
-    let mut config: Config = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+fn parse_unmigrated(path: &Path, text: &str) -> Result<Config, String> {
+    let mut config: Config = serde_json::from_str(text).map_err(|e| format!("parse {}: {e}", path.display()))?;
     clamp_lists(&mut config.apps, &mut config.pinned_order, &mut config.unpinned);
     config.open_order.truncate(crate::apps::MAX_ORDER_ENTRIES);
     config.icon_overrides = crate::icon_source::sanitize_overrides(std::mem::take(&mut config.icon_overrides));
@@ -345,6 +373,11 @@ fn load_without_migration(path: &Path) -> Result<Config, String> {
     config.bar = config.bar.sanitized();
     config.launcher = config.launcher.sanitized();
     Ok(config)
+}
+
+fn load_without_migration(path: &Path) -> Result<Config, String> {
+    let text = read_limited(path)?.ok_or_else(|| format!("{} does not exist", path.display()))?;
+    parse_unmigrated(path, &text)
 }
 
 pub fn load(path: &Path) -> Result<Config, String> {

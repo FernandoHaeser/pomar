@@ -56,25 +56,58 @@ pub fn plan_for(folder: &Path, candidates: &[Candidate]) -> Result<ImportPlan, S
     Ok(build_plan(&bundle, &resolved, &installed))
 }
 
-pub fn import(
-    folder: &Path,
-    config_path: &Path,
-    dry_run: bool,
-    candidates: &[Candidate],
-    now_unix_seconds: u64,
-) -> Result<String, String> {
+type Members = serde_json::Map<String, serde_json::Value>;
+
+fn chosen_members<T: serde::Serialize>(typed: &T, wanted: &Members) -> Members {
+    let value = serde_json::to_value(typed).unwrap_or_default();
+    wanted.keys().filter_map(|key| value.get(key).map(|member| (key.clone(), member.clone()))).collect()
+}
+
+pub struct Prepared {
+    plan: ImportPlan,
+    original: Option<String>,
+    dock: Members,
+    glass: Members,
+    bar: Members,
+    pins: Option<PinList>,
+}
+
+impl Prepared {
+    pub fn report(&self) -> &str {
+        &self.plan.report
+    }
+}
+
+pub fn prepare(folder: &Path, config_path: &Path, candidates: &[Candidate]) -> Result<Prepared, String> {
     let plan = plan_for(folder, candidates)?;
-    let current = config::load_readonly(config_path)?;
+    let (current, original) = config::load_for_import(config_path)?;
     let mut updated = current.clone();
     apply_sections(&mut updated, &plan.sections)?;
     let pins = (!plan.matched.is_empty()).then(|| build_pins(&current, &plan, candidates));
-    if dry_run {
-        return Ok(format!("{}\ndry run: no file was changed", plan.report));
-    }
+    Ok(Prepared {
+        dock: chosen_members(&updated.dock, &plan.sections.dock),
+        glass: chosen_members(&updated.glass, &plan.sections.glass),
+        bar: chosen_members(&updated.bar, &plan.sections.bar),
+        plan,
+        original,
+        pins,
+    })
+}
+
+pub fn commit(prepared: &Prepared, config_path: &Path, now_unix_seconds: u64) -> Result<String, String> {
     let stamp = utc_stamp(now_unix_seconds);
-    let snapshot = config::save_theme_import(config_path, &updated, pins.as_ref(), &stamp, &plan.slug)
+    let write = config::ThemeWrite {
+        expected_original: prepared.original.as_deref(),
+        dock: &prepared.dock,
+        glass: &prepared.glass,
+        bar: &prepared.bar,
+        pins: prepared.pins.as_ref(),
+        stamp: &stamp,
+        slug: &prepared.plan.slug,
+    };
+    let snapshot = config::save_theme_import(config_path, &write)
         .map_err(|error| format!("import failed, nothing was applied: {error}"))?;
-    let mut lines = vec![plan.report.clone(), format!("applied to {}", config_path.display())];
+    let mut lines = vec![prepared.plan.report.clone(), format!("applied to {}", config_path.display())];
     match snapshot {
         Some(path) => {
             lines.push(format!("snapshot of the previous config: {}", path.display()));
@@ -83,6 +116,20 @@ pub fn import(
         None => lines.push("there was no previous config, so no snapshot was needed".to_string()),
     }
     Ok(lines.join("\n"))
+}
+
+pub fn import(
+    folder: &Path,
+    config_path: &Path,
+    dry_run: bool,
+    candidates: &[Candidate],
+    now_unix_seconds: u64,
+) -> Result<String, String> {
+    let prepared = prepare(folder, config_path, candidates)?;
+    if dry_run {
+        return Ok(format!("{}\ndry run: no file was changed", prepared.report()));
+    }
+    commit(&prepared, config_path, now_unix_seconds)
 }
 
 #[cfg(test)]
@@ -417,5 +464,114 @@ mod tests {
         assert_eq!(snapshots.len(), 1);
         assert_eq!(snapshots[0].parent().unwrap(), scratch.0);
         assert!(snapshots[0].file_name().unwrap().to_string_lossy().ends_with("-a-b.json"));
+    }
+
+    fn edit_config(scratch: &Scratch, change: impl FnOnce(&mut serde_json::Value)) {
+        let mut root: serde_json::Value = serde_json::from_str(&fs::read_to_string(scratch.config()).unwrap()).unwrap();
+        change(&mut root);
+        fs::write(scratch.config(), serde_json::to_string_pretty(&root).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_edit_between_plan_and_save_is_detected_and_never_reverted() {
+        let scratch = Scratch::new();
+        seed_config(&scratch);
+        let folder = scratch.bundle(THEME);
+        let prepared = prepare(&folder, &scratch.config(), &installed()).unwrap();
+        edit_config(&scratch, |root| {
+            root["dock"]["margin"] = serde_json::json!(77);
+            root["unpinned"] = serde_json::json!(["c:\\hidden-by-the-user.exe"]);
+        });
+        let edited = fs::read_to_string(scratch.config()).unwrap();
+        let error = commit(&prepared, &scratch.config(), NOW).unwrap_err();
+        assert!(error.contains("changed while the import was being prepared"), "{error}");
+        assert_eq!(fs::read_to_string(scratch.config()).unwrap(), edited);
+        assert!(scratch.snapshots().is_empty());
+        assert!(!scratch.config().with_extension("json.bak").exists());
+    }
+
+    #[test]
+    fn running_the_import_again_after_the_edit_keeps_the_edit() {
+        let scratch = Scratch::new();
+        seed_config(&scratch);
+        let folder = scratch.bundle(THEME);
+        let prepared = prepare(&folder, &scratch.config(), &installed()).unwrap();
+        edit_config(&scratch, |root| {
+            root["dock"]["margin"] = serde_json::json!(77);
+            root["unpinned"] = serde_json::json!(["c:\\hidden-by-the-user.exe"]);
+        });
+        assert!(commit(&prepared, &scratch.config(), NOW).is_err());
+        import(&folder, &scratch.config(), false, &installed(), NOW).unwrap();
+        let saved = config::load(&scratch.config()).unwrap();
+        assert_eq!(saved.dock.margin, 77);
+        assert_eq!(saved.unpinned, ["c:\\hidden-by-the-user.exe"]);
+        assert_eq!(saved.dock.icon_size, 72);
+    }
+
+    #[test]
+    fn a_config_created_between_plan_and_save_is_not_overwritten() {
+        let scratch = Scratch::new();
+        let folder = scratch.bundle(THEME);
+        let prepared = prepare(&folder, &scratch.config(), &installed()).unwrap();
+        fs::write(scratch.config(), r#"{"language":"pt"}"#).unwrap();
+        assert!(commit(&prepared, &scratch.config(), NOW).is_err());
+        assert_eq!(fs::read_to_string(scratch.config()).unwrap(), r#"{"language":"pt"}"#);
+    }
+
+    #[test]
+    fn unknown_members_inside_sections_survive_and_only_bundle_fields_change() {
+        let scratch = Scratch::new();
+        fs::write(
+            scratch.config(),
+            serde_json::json!({
+                "dock": { "icon_size": 40, "margin": 33, "future_flag": true, "nested": { "keep": [1, 2] } },
+                "glass": { "blur": 9.0, "experimental": "x" },
+                "bar": { "height": 26, "extra": { "deep": 1 } },
+                "custom": 7
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let folder =
+            scratch.bundle(r#"{"format_version":1,"name":"Small","dock":{"icon_size":64},"bar":{"opacity":0.5}}"#);
+        import(&folder, &scratch.config(), false, &installed(), NOW).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(scratch.config()).unwrap()).unwrap();
+        assert_eq!(raw["dock"]["icon_size"], 64);
+        assert_eq!(raw["dock"]["margin"], 33);
+        assert_eq!(raw["dock"]["future_flag"], true);
+        assert_eq!(raw["dock"]["nested"]["keep"], serde_json::json!([1, 2]));
+        assert_eq!(raw["glass"], serde_json::json!({ "blur": 9.0, "experimental": "x" }));
+        assert_eq!(raw["bar"]["height"], 26);
+        assert_eq!(raw["bar"]["opacity"], 0.5);
+        assert_eq!(raw["bar"]["extra"]["deep"], 1);
+        assert_eq!(raw["custom"], 7);
+    }
+
+    #[test]
+    fn a_section_the_bundle_does_not_touch_is_not_created() {
+        let scratch = Scratch::new();
+        fs::write(scratch.config(), r#"{"custom":1}"#).unwrap();
+        let folder = scratch.bundle(r#"{"format_version":1,"name":"Bar only","bar":{"height":30}}"#);
+        import(&folder, &scratch.config(), false, &[], NOW).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(scratch.config()).unwrap()).unwrap();
+        assert!(raw.get("dock").is_none() && raw.get("glass").is_none() && raw.get("apps").is_none());
+        assert_eq!(raw["bar"], serde_json::json!({ "height": 30 }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_bundle_folder_is_refused_before_any_write() {
+        let scratch = Scratch::new();
+        let original = seed_config(&scratch);
+        let real = scratch.bundle(THEME);
+        let link = scratch.0.join("linked-bundle");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for dry_run in [true, false] {
+            let error = import(&link, &scratch.config(), dry_run, &installed(), NOW).unwrap_err();
+            assert!(error.starts_with("theme bundle refused:"), "{error}");
+            assert!(error.contains("symbolic link or a junction"), "{error}");
+        }
+        assert_eq!(fs::read_to_string(scratch.config()).unwrap(), original);
+        assert!(scratch.snapshots().is_empty());
     }
 }
