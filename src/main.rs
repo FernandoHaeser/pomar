@@ -37,6 +37,7 @@ mod settings_window;
 mod state;
 mod system;
 mod taskbar;
+mod theme_resolve;
 mod tray;
 mod ui;
 
@@ -1231,6 +1232,10 @@ fn main() {
     }
     if cli_has("--taskbar-state") {
         println!("autohide={} tray_visible={}", taskbar::autohide_enabled(), taskbar::tray_visible());
+        return;
+    }
+    if let Some(folder) = cli_flag_value("--resolve-theme") {
+        println!("{}", theme_resolve::report(std::path::Path::new(&folder)));
         return;
     }
     if cli_has("--probe") {

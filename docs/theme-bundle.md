@@ -91,6 +91,30 @@ Comprimentos contam caracteres Unicode, não bytes. Inteiros aceitam `56` e `56.
 
 Recusado por campo desconhecido ou valor inválido: `path`, `args`, `command`, `icon`, `icons`, `wallpaper`, `url` e SVG. `name` e `source_id` só aceitam letras ASCII, dígitos e `.`, `_`, `-` (e espaço em `name`), começando por letra ou dígito; por isso `/`, `\`, `:` e nomes começados por ponto são recusados. Sequências como `a..b` são aceitas porque esses campos nunca viram caminho de arquivo.
 
+## Exportador no Mac
+
+`tools/mac/export-theme.mjs` lê as preferências do Dock e a lista de apps fixados e grava uma pasta com só `theme.json`. Não exporta ícones, papel de parede, cor de destaque, vidro nem barra.
+
+```sh
+node tools/mac/export-theme.mjs --name "Meu Dock" [--out <pasta>] [--no-finder]
+```
+
+- Saída padrão: `themes/local/<nome-em-minusculas>/`, ignorada pelo git. A pasta precisa não existir ou estar vazia; nada é sobrescrito.
+- Só quatro dados saem de cada app fixado: `label` (de `file-label`, sem os caracteres proibidos e cortado em 64), `source_id` (de `bundle-identifier`) e `order`. Caminhos, URLs e usuário do Mac nunca são lidos.
+- O Finder não aparece na lista de fixados do Mac; o exportador o insere na posição 0 (use `--no-finder` para não inserir).
+- Mapeamento do Dock, sempre ajustado às faixas deste formato: `tilesize` vira `icon_size`; `magnification` vira `magnify`; `largesize` ÷ `tilesize` (64 se faltar) vira `max_scale`, só com a ampliação ligada; `orientation` vira `position`; `autohide` vira `auto_hide`; `autohide-delay` (segundos) vira `auto_hide_delay_ms`; `show-process-indicators` vira `show_indicators`. Chave ausente no Mac (valor de fábrica) fica de fora do pacote. `magnify_radius` não existe no Mac e nunca é exportado.
+- Item sem `bundle-identifier` válido, repetido ou além do 64º é pulado e listado no relatório que o comando imprime.
+- `--input <arquivo.json>` usa dados já coletados (`prefs` e `persistentApps`) no lugar do Mac; é o que os testes usam.
+
+## Mapa de apps e resolução local
+
+`assets/app-map.json` liga o `source_id` de um app do Mac a nomes do equivalente no Windows (`windows_names`, em ordem de preferência, em inglês e pt-BR). Lista vazia significa que o app não tem equivalente (Launchpad, FaceTime). A tabela é dado embutido no executável; o leitor e o casamento estão em `crates/pomar-core/src/app_map.rs`.
+
+- O pacote só fornece `source_id` e `label`. Os dois servem apenas para escolher um item da lista de apps instalados na própria máquina (atalhos do Menu Iniciar e apps da Loja); o pacote nunca fornece caminho, argumento ou comando.
+- Casamento por nome normalizado (minúsculas, sem acento, só letras e dígitos). Com entrada na tabela vale a tabela, na ordem dos nomes; sem entrada, vale o `label`.
+- App pulado sai com o motivo: `no_equivalent`, `not_installed`, `ambiguous` (dois apps instalados diferentes com o mesmo nome) ou `duplicate_target` (dois apps do Mac apontariam para o mesmo app do Windows; o de menor `order` fica).
+- `pomar.exe --resolve-theme <pasta>` lê o pacote com o leitor validador, resolve contra o Windows local e imprime cada app, o motivo dos pulados e a taxa de acerto. Só lê; não altera configuração nem arquivo algum. O Pomar é um app de janela: redirecione a saída (`pomar.exe --resolve-theme <pasta> | Out-String` no PowerShell) ou use o build de debug.
+
 ## Arquivos de teste
 
 - Esquema: `docs/theme-bundle.schema.json`.
