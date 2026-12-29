@@ -12,10 +12,15 @@ esac
 command -v gh >/dev/null 2>&1 || fail "gh not found. Install GitHub CLI and run 'gh auth login'."
 
 sh "$(dirname "$0")/test-config.sh"
+require_real_test_dir
 
 scratch_dir="$POMAR_TEST_DIR/.try-tmp"
+out_dir="$POMAR_TEST_DIR/pr-$pr"
+refuse_links "$scratch_dir"
+refuse_links "$out_dir"
 rm -rf "$scratch_dir"
 mkdir -p "$scratch_dir"
+refuse_links "$scratch_dir"
 trap 'rm -rf "$scratch_dir"' EXIT
 
 gh pr view "$pr" --repo "$POMAR_REPO" --json headRefOid,headRefName,headRepository,headRepositoryOwner \
@@ -82,25 +87,30 @@ hash_count="$(wc -l < "$scratch_dir/hash-lines.txt" | tr -d ' ')"
 [ "$hash_count" = "1" ] || fail "job $job_id log has $hash_count SHA256 lines (expected exactly 1). Not running the exe."
 expected="$(cut -d' ' -f3 "$scratch_dir/hash-lines.txt")"
 
-out_dir="$POMAR_TEST_DIR/pr-$pr"
-rm -rf "$out_dir"
-mkdir -p "$out_dir"
+download_dir="$scratch_dir/download"
+mkdir -p "$download_dir"
 
-gh run download "$run_id" --repo "$POMAR_REPO" --name "$artifact" --dir "$out_dir" || fail "could not download $artifact from run $run_id"
-exe="$out_dir/pomar.exe"
-[ -f "$exe" ] || fail "artifact $artifact does not contain pomar.exe"
+gh run download "$run_id" --repo "$POMAR_REPO" --name "$artifact" --dir "$download_dir" || fail "could not download $artifact from run $run_id"
+staged_exe="$download_dir/pomar.exe"
+[ -f "$staged_exe" ] || fail "artifact $artifact does not contain pomar.exe"
+[ ! -L "$staged_exe" ] || fail "artifact $artifact contains a link instead of pomar.exe"
 
 if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$exe" > "$scratch_dir/actual.txt" || fail "could not hash $exe"
+  sha256sum "$staged_exe" > "$scratch_dir/actual.txt" || fail "could not hash the download. Not running the exe."
 else
-  shasum -a 256 "$exe" > "$scratch_dir/actual.txt" || fail "could not hash $exe"
+  shasum -a 256 "$staged_exe" > "$scratch_dir/actual.txt" || fail "could not hash the download. Not running the exe."
 fi
 actual="$(cut -d' ' -f1 "$scratch_dir/actual.txt")"
+[ "${#actual}" -eq 64 ] || fail "unexpected hash output. Not running the exe."
 
-if [ "$actual" != "$expected" ]; then
-  rm -f "$exe"
-  fail "SHA256 mismatch for $artifact. expected $expected, got $actual. Exe deleted, not running."
-fi
+[ "$actual" = "$expected" ] || fail "SHA256 mismatch for $artifact. expected $expected, got $actual. Not running the exe."
+
+refuse_links "$out_dir"
+rm -rf "$out_dir"
+mkdir -p "$out_dir"
+refuse_links "$out_dir"
+exe="$out_dir/pomar.exe"
+mv "$staged_exe" "$exe" || { rm -rf "$out_dir"; fail "could not store the verified exe"; }
 
 echo "SHA256 ok: $actual (run $run_id, job $job_id, PR #$pr, $run_event)"
 rm -rf "$scratch_dir"

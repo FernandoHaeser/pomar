@@ -8,7 +8,7 @@ if [ ! -e "$POMAR_TEST_DIR" ] && [ ! -L "$POMAR_TEST_DIR" ]; then
   exit 0
 fi
 
-[ ! -L "$POMAR_TEST_DIR" ] || fail "$POMAR_TEST_DIR is a symbolic link. Not removing."
+refuse_links "$POMAR_TEST_DIR"
 [ -d "$POMAR_TEST_DIR" ] || fail "$POMAR_TEST_DIR is not a directory. Not removing."
 
 parent_dir="${POMAR_TEST_DIR%/*}/"
