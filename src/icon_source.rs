@@ -17,11 +17,13 @@ pub enum OverrideKind {
 pub enum OverrideError {
     Empty,
     NotAbsolute,
+    NotLocal,
     UnsupportedExtension,
     Unreadable,
     NotAFile,
     TooLarge(u64),
     BadContent(OverrideKind),
+    Unsupported(OverrideKind),
 }
 
 impl std::fmt::Display for OverrideError {
@@ -29,11 +31,13 @@ impl std::fmt::Display for OverrideError {
         match self {
             OverrideError::Empty => write!(f, "empty path"),
             OverrideError::NotAbsolute => write!(f, "path must be absolute and local (drive letter)"),
+            OverrideError::NotLocal => write!(f, "file is on a network location or resolves to one"),
             OverrideError::UnsupportedExtension => write!(f, "extension must be png, svg or ico"),
             OverrideError::Unreadable => write!(f, "file not found or unreadable"),
             OverrideError::NotAFile => write!(f, "not a regular file"),
             OverrideError::TooLarge(size) => write!(f, "{size} bytes exceeds the {MAX_OVERRIDE_BYTES} byte limit"),
             OverrideError::BadContent(kind) => write!(f, "content is not a valid {kind:?} file"),
+            OverrideError::Unsupported(kind) => write!(f, "this {kind:?} file uses an unsupported encoding"),
         }
     }
 }
@@ -98,7 +102,7 @@ pub fn sanitize_overrides(raw: BTreeMap<String, String>) -> BTreeMap<String, Str
 pub fn resolve_override(
     raw: &str,
     expand: impl Fn(&str) -> String,
-    facts: impl Fn(&str) -> Option<FileFacts>,
+    facts: impl Fn(&str) -> Result<FileFacts, OverrideError>,
 ) -> Result<ResolvedOverride, OverrideError> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -109,7 +113,7 @@ pub fn resolve_override(
         return Err(OverrideError::NotAbsolute);
     }
     let kind = kind_of(&expanded).ok_or(OverrideError::UnsupportedExtension)?;
-    let found = facts(&expanded).ok_or(OverrideError::Unreadable)?;
+    let found = facts(&expanded)?;
     if !found.is_file {
         return Err(OverrideError::NotAFile);
     }
@@ -124,11 +128,30 @@ pub fn content_matches(kind: OverrideKind, bytes: &[u8]) -> bool {
         OverrideKind::Png => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
         OverrideKind::Ico => bytes.starts_with(&[0, 0, 1, 0]),
         OverrideKind::Svg => {
-            let head = &bytes[..bytes.len().min(4096)];
-            let text = String::from_utf8_lossy(head);
-            let text = text.trim_start_matches('\u{feff}').trim_start();
-            text.starts_with('<') && text.to_ascii_lowercase().contains("<svg")
+            let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
+            let head = head.trim_start_matches('\u{feff}').trim_start();
+            let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(256)..]).to_ascii_lowercase();
+            let tail = tail.trim_end();
+            head.starts_with('<') && head.contains("<svg") && (tail.ends_with("</svg>") || tail.ends_with("/>"))
         }
+    }
+}
+
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
+const DRIVE_RAMDISK: u32 = 6;
+
+pub fn drive_type_is_local(drive_type: u32) -> bool {
+    matches!(drive_type, DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_RAMDISK)
+}
+
+pub fn local_drive_of_final_path(final_path: &str) -> Option<char> {
+    let rest = final_path.strip_prefix("\\\\?\\")?;
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        Some(bytes[0].to_ascii_uppercase() as char)
+    } else {
+        None
     }
 }
 
@@ -153,8 +176,8 @@ pub fn cache_key(icon_path: &str, applied: Option<&ResolvedOverride>) -> String 
 mod tests {
     use super::*;
 
-    fn facts(len: u64) -> impl Fn(&str) -> Option<FileFacts> {
-        move |_| Some(FileFacts { is_file: true, len, modified_ms: 7 })
+    fn facts(len: u64) -> impl Fn(&str) -> Result<FileFacts, OverrideError> {
+        move |_| Ok(FileFacts { is_file: true, len, modified_ms: 7 })
     }
 
     fn same(text: &str) -> String {
@@ -187,14 +210,22 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_origin_reported_by_the_filesystem_layer_is_rejected() {
+        assert_eq!(resolve_override("Z:\\a.png", same, |_| Err(OverrideError::NotLocal)), Err(OverrideError::NotLocal));
+    }
+
+    #[test]
     fn rejects_empty_and_blank_values() {
         assert_eq!(resolve_override("  ", same, facts(1)), Err(OverrideError::Empty));
     }
 
     #[test]
     fn rejects_missing_directory_and_oversized_files() {
-        assert_eq!(resolve_override("C:\\a.png", same, |_| None), Err(OverrideError::Unreadable));
-        let directory = |_: &str| Some(FileFacts { is_file: false, len: 0, modified_ms: 0 });
+        assert_eq!(
+            resolve_override("C:\\a.png", same, |_| Err(OverrideError::Unreadable)),
+            Err(OverrideError::Unreadable)
+        );
+        let directory = |_: &str| Ok(FileFacts { is_file: false, len: 0, modified_ms: 0 });
         assert_eq!(resolve_override("C:\\a.png", same, directory), Err(OverrideError::NotAFile));
         assert_eq!(resolve_override("C:\\a.png", same, facts(MAX_OVERRIDE_BYTES)).unwrap().len, MAX_OVERRIDE_BYTES);
         assert_eq!(
@@ -261,5 +292,33 @@ mod tests {
     fn override_key_matches_the_pinned_key_normalization() {
         assert_eq!(override_key("C:/Windows/Notepad.exe"), "c:\\windows\\notepad.exe");
         assert_eq!(override_key("aumid:Microsoft.Foo!App"), "aumid:microsoft.foo!app");
+    }
+
+    #[test]
+    fn svg_files_must_be_closed_documents() {
+        assert!(content_matches(OverrideKind::Svg, b"<svg xmlns=\"x\"><path/></svg>\n"));
+        assert!(content_matches(OverrideKind::Svg, b"<svg xmlns=\"x\"/>"));
+        assert!(!content_matches(OverrideKind::Svg, b"<svg xmlns=\"x\"><path d=\"M0 0"));
+        assert!(!content_matches(OverrideKind::Svg, b"<svg"));
+    }
+
+    #[test]
+    fn only_dos_final_paths_on_local_drives_are_accepted() {
+        assert_eq!(local_drive_of_final_path("\\\\?\\c:\\icons\\a.png"), Some('C'));
+        assert_eq!(local_drive_of_final_path("\\\\?\\UNC\\server\\share\\a.png"), None);
+        assert_eq!(local_drive_of_final_path("\\\\server\\share\\a.png"), None);
+        assert_eq!(local_drive_of_final_path("\\\\?\\Volume{1234}\\a.png"), None);
+        assert_eq!(local_drive_of_final_path("C:\\a.png"), None);
+    }
+
+    #[test]
+    fn network_and_unknown_drive_types_are_not_local() {
+        assert!(drive_type_is_local(3));
+        assert!(drive_type_is_local(2));
+        assert!(drive_type_is_local(6));
+        assert!(!drive_type_is_local(4));
+        assert!(!drive_type_is_local(5));
+        assert!(!drive_type_is_local(0));
+        assert!(!drive_type_is_local(1));
     }
 }

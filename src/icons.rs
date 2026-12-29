@@ -19,22 +19,20 @@ pub fn icon_data_uri(path: &str) -> Option<String> {
 }
 
 pub fn override_data_uri(resolved: &ResolvedOverride) -> Result<String, OverrideError> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    std::fs::File::open(&resolved.path)
-        .and_then(|file| file.take(icon_source::MAX_OVERRIDE_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|_| OverrideError::Unreadable)?;
-    if bytes.len() as u64 > icon_source::MAX_OVERRIDE_BYTES {
-        return Err(OverrideError::TooLarge(bytes.len() as u64));
-    }
+    let bytes = crate::local_file::read_limited(&resolved.path.to_string_lossy())?;
     if !icon_source::content_matches(resolved.kind, &bytes) {
         return Err(OverrideError::BadContent(resolved.kind));
     }
-    if resolved.kind == OverrideKind::Ico {
-        return icon_data_uri(&resolved.path.to_string_lossy()).ok_or(OverrideError::BadContent(OverrideKind::Ico));
-    }
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(format!("data:{};base64,{encoded}", icon_source::mime_type(resolved.kind)))
+    let (mime, payload) = match resolved.kind {
+        OverrideKind::Png => {
+            crate::icon_decode::validate_png(&bytes)?;
+            (icon_source::mime_type(OverrideKind::Png), bytes)
+        }
+        OverrideKind::Svg => (icon_source::mime_type(OverrideKind::Svg), bytes),
+        OverrideKind::Ico => (icon_source::mime_type(OverrideKind::Png), crate::icon_decode::ico_to_png(&bytes)?),
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+    Ok(format!("data:{mime};base64,{encoded}"))
 }
 
 fn icon_png(path: &str) -> Option<Vec<u8>> {

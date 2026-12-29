@@ -1,6 +1,6 @@
 use crate::apps::{PinnedApp, resolve_pinned, window_matches};
 use crate::config::{self, BarSettings, Config, DesktopSettings, DockSettings, GlassSettings, LauncherSettings};
-use crate::icon_source::{self, FileFacts, ResolvedOverride};
+use crate::icon_source::{self, OverrideError, ResolvedOverride};
 use crate::icons::{icon_data_uri, override_data_uri};
 use crate::running;
 use serde::Serialize;
@@ -234,11 +234,15 @@ pub fn settings_view(dock: &DockSettings, max_length: f64, language: &str) -> Se
 }
 
 const MAX_CACHED_ICONS: usize = 512;
+const REMOTE_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct IconCache {
     entries: HashMap<String, Option<String>>,
+    overrides: HashMap<String, Result<String, OverrideError>>,
     warned: HashMap<String, String>,
+    remote: HashMap<String, (String, std::time::Instant)>,
+    log_lines: u32,
 }
 
 impl IconCache {
@@ -246,76 +250,86 @@ impl IconCache {
         if self.entries.len() > MAX_CACHED_ICONS {
             self.entries.clear();
         }
+        if self.overrides.len() > MAX_CACHED_ICONS {
+            self.overrides.clear();
+        }
         if self.warned.len() > MAX_CACHED_ICONS {
             self.warned.clear();
+        }
+        if self.remote.len() > MAX_CACHED_ICONS {
+            self.remote.clear();
         }
     }
 }
 
-fn cached_icon(cache: &mut IconCache, path: &str, applied: Option<&ResolvedOverride>) -> Option<String> {
-    let key = icon_source::cache_key(path, applied);
-    if let Some(hit) = cache.entries.get(&key) {
+fn cached_icon(cache: &mut IconCache, path: &str) -> Option<String> {
+    if let Some(hit) = cache.entries.get(path) {
         return hit.clone();
     }
-    let icon = match applied {
-        Some(resolved) => override_data_uri(resolved).ok(),
-        None => crate::builtin_icons::builtin_icon(path).or_else(|| icon_data_uri(path)),
-    };
-    cache.entries.insert(key, icon.clone());
+    let icon = crate::builtin_icons::builtin_icon(path).or_else(|| icon_data_uri(path));
+    cache.entries.insert(path.to_string(), icon.clone());
     icon
 }
 
-fn file_facts(path: &str) -> Option<FileFacts> {
-    let metadata = std::fs::metadata(path).ok()?;
-    let modified_ms = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0);
-    Some(FileFacts { is_file: metadata.is_file(), len: metadata.len(), modified_ms })
+fn cached_override(cache: &mut IconCache, applied: &ResolvedOverride) -> Result<String, OverrideError> {
+    let key = icon_source::cache_key(&applied.path.to_string_lossy(), Some(applied));
+    cache.overrides.entry(key).or_insert_with(|| override_data_uri(applied)).clone()
 }
 
-fn resolve_override(cache: &mut IconCache, config: &Config, exe_key: &str) -> Option<ResolvedOverride> {
+fn resolve_override(
+    cache: &mut IconCache,
+    config: &Config,
+    exe_key: &str,
+    now: std::time::Instant,
+) -> Option<ResolvedOverride> {
     let key = icon_source::override_key(exe_key);
     let Some(raw) = config.icon_overrides.get(&key) else {
         cache.warned.remove(&key);
+        cache.remote.remove(&key);
         return None;
     };
-    match icon_source::resolve_override(raw, config::expand_env, file_facts) {
-        Ok(resolved) => Some(resolved),
+    if cache.remote.get(&key).is_some_and(|(blocked, until)| blocked == raw && now < *until) {
+        return None;
+    }
+    match icon_source::resolve_override(raw, config::expand_env, crate::local_file::facts) {
+        Ok(resolved) => {
+            cache.remote.remove(&key);
+            Some(resolved)
+        }
         Err(problem) => {
-            warn_once(cache, &key, raw, &problem.to_string());
+            if problem == OverrideError::NotLocal {
+                cache.remote.insert(key.clone(), (raw.clone(), now + REMOTE_RETRY_AFTER));
+            }
+            warn_once(cache, &key, raw, &problem);
             None
         }
     }
 }
 
-fn warn_once(cache: &mut IconCache, key: &str, raw: &str, problem: &str) {
+fn warn_once(cache: &mut IconCache, key: &str, raw: &str, problem: &OverrideError) {
     let message = format!("icon override for {key} ignored ({raw}): {problem}");
     if cache.warned.get(key) != Some(&message) {
         crate::log::write(&message);
+        cache.log_lines += 1;
         cache.warned.insert(key.to_string(), message);
     }
 }
 
 fn extracted_icon(cache: &mut IconCache, aumid: Option<&str>, path: &str) -> Option<String> {
-    aumid
-        .and_then(|id| cached_icon(cache, &crate::pins::app_folder_path(id), None))
-        .or_else(|| cached_icon(cache, path, None))
+    aumid.and_then(|id| cached_icon(cache, &crate::pins::app_folder_path(id))).or_else(|| cached_icon(cache, path))
 }
 
 fn item_icon(cache: &mut IconCache, config: &Config, exe_key: &str, aumid: Option<&str>, path: &str) -> Option<String> {
-    if let Some(applied) = resolve_override(cache, config, exe_key) {
-        let source = applied.path.to_string_lossy().to_string();
-        match cached_icon(cache, &source, Some(&applied)) {
-            Some(icon) => {
-                cache.warned.remove(&icon_source::override_key(exe_key));
+    let key = icon_source::override_key(exe_key);
+    if let Some(applied) = resolve_override(cache, config, exe_key, std::time::Instant::now()) {
+        match cached_override(cache, &applied) {
+            Ok(icon) => {
+                cache.warned.remove(&key);
                 return Some(icon);
             }
-            None => {
-                let raw = config.icon_overrides.get(&icon_source::override_key(exe_key)).cloned().unwrap_or_default();
-                warn_once(cache, &icon_source::override_key(exe_key), &raw, "content is not a valid image");
+            Err(problem) => {
+                let raw = config.icon_overrides.get(&key).cloned().unwrap_or_default();
+                warn_once(cache, &key, &raw, &problem);
             }
         }
     }
@@ -451,14 +465,21 @@ mod tests {
         assert!(should_retry_save(&["b".to_string()], &failed, now));
     }
 
-    fn scratch_png(name: &str, extra: usize) -> std::path::PathBuf {
+    fn scratch_file(name: &str, file: &str, bytes: &[u8]) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("pomar-state-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("icon.png");
-        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        bytes.extend(std::iter::repeat_n(0u8, extra));
+        let path = dir.join(file);
         std::fs::write(&path, bytes).unwrap();
         path
+    }
+
+    fn real_png(shade: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, 4, 4);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(&[shade; 64]).unwrap();
+        out
     }
 
     fn config_with(key: &str, value: &str) -> Config {
@@ -467,40 +488,74 @@ mod tests {
         config
     }
 
+    const MISSING_APP: &str = "C:\\pomar-no-such-app\\tool.exe";
+
     #[test]
     fn an_override_is_resolved_by_normalized_key_and_absent_without_one() {
-        let png = scratch_png("resolve", 4);
-        let config = config_with("C:/Apps/Tool.EXE", &png.to_string_lossy());
+        let path = scratch_file("resolve", "icon.png", &real_png(1));
+        let config = config_with("C:/Apps/Tool.EXE", &path.to_string_lossy());
         let mut cache = IconCache::default();
-        assert!(resolve_override(&mut cache, &config, "c:\\apps\\tool.exe").is_some());
-        assert!(resolve_override(&mut cache, &config, "c:\\apps\\other.exe").is_none());
-        assert!(resolve_override(&mut cache, &Config::default(), "c:\\apps\\tool.exe").is_none());
+        let now = std::time::Instant::now();
+        assert!(resolve_override(&mut cache, &config, "c:\\apps\\tool.exe", now).is_some());
+        assert!(resolve_override(&mut cache, &config, "c:\\apps\\other.exe", now).is_none());
+        assert!(resolve_override(&mut cache, &Config::default(), "c:\\apps\\tool.exe", now).is_none());
     }
 
     #[test]
-    fn the_same_app_path_with_another_override_does_not_reuse_the_old_icon() {
-        let small = scratch_png("cache-a", 4);
-        let large = scratch_png("cache-b", 40);
+    fn a_valid_override_is_served_and_a_different_file_does_not_reuse_the_old_icon() {
+        let first = scratch_file("cache-a", "icon.png", &real_png(1));
+        let second = scratch_file("cache-b", "icon.png", &real_png(2));
         let mut cache = IconCache::default();
-        let first = file_facts(&small.to_string_lossy())
-            .and_then(|f| icon_source::resolve_override(&small.to_string_lossy(), |t| t.to_string(), |_| Some(f)).ok())
-            .unwrap();
-        let second = icon_source::resolve_override(&large.to_string_lossy(), |t| t.to_string(), file_facts).unwrap();
-        let a = cached_icon(&mut cache, "C:\\app.exe", Some(&first)).unwrap();
-        let b = cached_icon(&mut cache, "C:\\app.exe", Some(&second)).unwrap();
-        assert_ne!(a, b);
-        assert!(a.starts_with("data:image/png;base64,"));
-        assert_eq!(cache.entries.len(), 2);
+        let one =
+            item_icon(&mut cache, &config_with(MISSING_APP, &first.to_string_lossy()), MISSING_APP, None, MISSING_APP);
+        let two =
+            item_icon(&mut cache, &config_with(MISSING_APP, &second.to_string_lossy()), MISSING_APP, None, MISSING_APP);
+        assert!(one.as_deref().is_some_and(|uri| uri.starts_with("data:image/png;base64,")));
+        assert_ne!(one, two);
+        assert_eq!(cache.log_lines, 0);
     }
 
     #[test]
-    fn an_invalid_override_file_yields_no_icon_so_the_caller_falls_back() {
-        let dir = std::env::temp_dir().join(format!("pomar-state-{}-bad", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("icon.png");
-        std::fs::write(&path, b"not a png").unwrap();
-        let resolved = icon_source::resolve_override(&path.to_string_lossy(), |t| t.to_string(), file_facts).unwrap();
+    fn a_file_with_a_valid_signature_but_corrupt_data_falls_back_and_logs_once() {
+        let mut truncated = real_png(1);
+        truncated.truncate(30);
+        let path = scratch_file("corrupt", "icon.png", &truncated);
+        let config = config_with(MISSING_APP, &path.to_string_lossy());
         let mut cache = IconCache::default();
-        assert!(cached_icon(&mut cache, &path.to_string_lossy(), Some(&resolved)).is_none());
+        let first = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        let second = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        assert_eq!(first, None);
+        assert_eq!(second, None);
+        assert_eq!(cache.log_lines, 1);
+        let signature_only = scratch_file("signature", "icon.png", &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let config = config_with(MISSING_APP, &signature_only.to_string_lossy());
+        item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        assert_eq!(cache.log_lines, 2);
+    }
+
+    #[test]
+    fn removing_the_override_clears_the_warning_and_returns_to_the_extracted_icon() {
+        let path = scratch_file("remove", "icon.svg", b"<svg");
+        let config = config_with(MISSING_APP, &path.to_string_lossy());
+        let mut cache = IconCache::default();
+        item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        assert_eq!(cache.log_lines, 1);
+        item_icon(&mut cache, &Config::default(), MISSING_APP, None, MISSING_APP);
+        assert!(cache.warned.is_empty());
+    }
+
+    #[test]
+    fn a_remote_rejection_is_not_retried_until_the_pause_ends() {
+        let mut cache = IconCache::default();
+        let now = std::time::Instant::now();
+        let config = config_with(MISSING_APP, "C:\\pomar-no-such-dir\\a.png");
+        cache.remote.insert(
+            icon_source::override_key(MISSING_APP),
+            ("C:\\pomar-no-such-dir\\a.png".into(), now + REMOTE_RETRY_AFTER),
+        );
+        assert!(resolve_override(&mut cache, &config, MISSING_APP, now).is_none());
+        assert_eq!(cache.log_lines, 0);
+        assert!(resolve_override(&mut cache, &config, MISSING_APP, now + REMOTE_RETRY_AFTER).is_none());
+        assert_eq!(cache.log_lines, 1);
     }
 }

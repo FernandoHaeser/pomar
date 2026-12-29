@@ -126,5 +126,19 @@
     return slotCenter + shift;
   }
 
-  return { layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter, gripMotion, gripTransform, outwardSign, removalDistance, isRemoval, outwardShift, resizeLimits, clampSize };
+  function iconFingerprint(icon) {
+    if (!icon) return "0";
+    let hash = 2166136261;
+    for (let i = 0; i < icon.length; i++) {
+      hash ^= icon.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return icon.length + ":" + hash.toString(16);
+  }
+
+  function itemKey(item) {
+    return [item.id, item.name, item.pinned, iconFingerprint(item.icon)].join("|");
+  }
+
+  return { iconFingerprint, itemKey, layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter, gripMotion, gripTransform, outwardSign, removalDistance, isRemoval, outwardShift, resizeLimits, clampSize };
 });
