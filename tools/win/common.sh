@@ -55,10 +55,30 @@ secure_private_dir() {
 require_private_dir() {
   if command -v icacls >/dev/null 2>&1; then
     check_user="$(whoami)" || fail "cannot read the current user name"
-    acl_output="$(MSYS2_ARG_CONV_EXCL="*" icacls "$(windows_path_of "$1")")" || fail "could not read the permissions of $1"
-    escaped_user="$(printf '%s' "$check_user" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')"
-    other_principals="$(printf '%s\n' "$acl_output" | grep ':(' | grep -v -E "(NT AUTHORITY\\\\SYSTEM|BUILTIN\\\\Administrators|$escaped_user):\\(")" || true
-    [ -z "$other_principals" ] || fail "$1 grants access to other principals. Refusing to use it. Remove them or run 'make clean-test'."
+    acl_dir="$(windows_path_of "$1")"
+    acl_output="$(MSYS2_ARG_CONV_EXCL="*" icacls "$acl_dir")" || fail "could not read the permissions of $1"
+    user_seen=0
+    ace_count=0
+    while IFS= read -r acl_line; do
+      case "$acl_line" in
+        *":("*) ;;
+        *) continue ;;
+      esac
+      case "$acl_line" in
+        "$acl_dir "*) acl_line="${acl_line#"$acl_dir "}" ;;
+      esac
+      principal="${acl_line%%:(*}"
+      while [ "${principal# }" != "$principal" ]; do principal="${principal# }"; done
+      ace_count=$((ace_count + 1))
+      case "$principal" in
+        "NT AUTHORITY\\SYSTEM" | "BUILTIN\\Administrators") ;;
+        "$check_user") user_seen=1 ;;
+        *) fail "$1 grants access to '$principal'. Refusing to use it. Remove it or run 'make clean-test'." ;;
+      esac
+    done <<EOF_ACL
+$acl_output
+EOF_ACL
+    [ "$ace_count" -gt 0 ] && [ "$user_seen" -eq 1 ] || fail "could not confirm that $1 is accessible only by $check_user, SYSTEM and Administrators. Refusing to use it."
   else
     mode_line="$(ls -ld "$1")" || fail "could not read the permissions of $1"
     set -- $mode_line

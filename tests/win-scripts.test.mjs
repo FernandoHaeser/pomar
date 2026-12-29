@@ -961,7 +961,7 @@ test("windows ACL: any other principal on the folder is refused before try, try-
         env: { PATH: `${sb.binDir}:${process.env.PATH}`, PR: "7" },
       });
       assert.notEqual(r.status, 0, `${script} ${extra}`);
-      assert.match(r.stderr, /grants access to other principals/, `${script} ${extra}`);
+      assert.match(r.stderr, /grants access to/, `${script} ${extra}`);
       assert.equal(ghCalls(sb), "", script);
     }
   }
@@ -1006,4 +1006,26 @@ test("restore: an owned local build runs without a hash check", { skip }, () => 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /local build, no hash check/);
   assert.match(r.stdout, /LOCAL BUILD --restore-taskbar/);
+});
+
+test("windows ACL: principals are compared exactly, so look-alike names are refused", { skip }, () => {
+  for (const extra of ["xBUILTIN\\Administrators:(OI)(CI)(F)", "NT AUTHORITY\\SYSTEM2:(OI)(CI)(F)", "DESKTOP\\me2:(OI)(CI)(F)", "evil DESKTOP\\me:(OI)(CI)(F)", "DESKTOP\\me :(OI)(CI)(F)"]) {
+    const sb = makeSandbox("acl-lookalike");
+    privateTestDir(sb);
+    installIcaclsStub(sb, `${goodAcl(sb.testDir)}${" ".repeat(10)} ${extra}\n`);
+    const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
+    assert.notEqual(r.status, 0, extra);
+    assert.match(r.stderr, /grants access to/, extra);
+  }
+});
+
+test("windows ACL: an ACL with no entries, or without the current user, is refused", { skip }, () => {
+  for (const acl of ["Successfully processed 1 files; Failed processing 0 files\n", "", (dir) => `${dir} NT AUTHORITY\\SYSTEM:(OI)(CI)(F)\n BUILTIN\\Administrators:(OI)(CI)(F)\n`]) {
+    const sb = makeSandbox("acl-empty");
+    privateTestDir(sb);
+    installIcaclsStub(sb, typeof acl === "function" ? acl(sb.testDir) : acl);
+    const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /could not confirm/);
+  }
 });
