@@ -50,6 +50,21 @@ jobs:
           $env:POMAR_REQUIRE_PAYLOAD = "1"
           cargo build --release --locked -p pomar-installer
           if ($LASTEXITCODE -ne 0) { throw "cargo build installer failed" }
+      - name: Hash executable
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 target/release/pomar.exe).Hash.ToLower()
+          "### pomar-${{ github.sha }}.exe" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "SHA256: ``$hash``" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "SHA256 $hash"
+      - name: Upload executable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pomar-${{ github.sha }}.exe
+          path: target/release/pomar.exe
+          retention-days: 7
+          if-no-files-found: error
 
   msrv:
     name: msrv
