@@ -386,8 +386,8 @@ fn extract(image: &Image) -> Result<Extracted, Rejection> {
     let mut x1 = 0;
     let mut y0 = SIZE;
     let mut y1 = 0;
-    for y in 0..SIZE {
-        if let Some((first, last)) = spans.rows[y] {
+    for (y, row) in spans.rows.iter().enumerate() {
+        if let Some((first, last)) = *row {
             x0 = x0.min(first);
             x1 = x1.max(last + 1);
             y0 = y0.min(y);
