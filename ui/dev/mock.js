@@ -8,6 +8,14 @@
         '<circle cx="32" cy="32" r="' + (8 + (index % 4) * 3) + '" fill="rgba(255,255,255,0.85)"/>' +
         "</svg>"
     );
+  const glassGlyph =
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">' +
+        '<rect x="28" y="20" width="72" height="88" rx="10" fill="none" stroke="#fff" stroke-width="8"/>' +
+        '<path d="M46 56h36M46 70h36M46 84h24" stroke="#fff" stroke-width="8" stroke-linecap="round"/>' +
+        "</svg>"
+    );
   const names = ["Files", "Browser", "Notes", "Calculator", "Paint", "Terminal", "Music", "Mail"];
   const runningIds = new Set(["Browser", "Terminal", "Music"]);
   const items = names.map((name, index) => ({
@@ -17,6 +25,8 @@
     running: runningIds.has(name),
     pinned: index < 6,
   }));
+  items[2].icon = glassGlyph;
+  items[2].icon_mode = "glyph";
   window.ipc = {
     postMessage(raw) {
       const message = JSON.parse(raw);

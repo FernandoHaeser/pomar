@@ -175,3 +175,14 @@ test("item key changes when the icon changes but keeps the same length", () => {
   assert.notEqual(geometry.itemKey(red), geometry.itemKey({ ...red, icon: null }));
   assert.notEqual(geometry.itemKey({ ...red, icon: undefined }), geometry.itemKey({ ...red, icon: "" + svg("red") + "x" }));
 });
+
+test("icon_mode is part of the render key and defaults to raw", () => {
+  const item = { id: "a", name: "A", pinned: true, icon: "data:image/png;base64,AAAA" };
+  const glyph = { ...item, icon_mode: "glyph" };
+  assert.equal(geometry.iconMode(item), "raw");
+  assert.equal(geometry.iconMode({ ...item, icon_mode: "raw" }), "raw");
+  assert.equal(geometry.iconMode({ ...item, icon_mode: "other" }), "raw");
+  assert.equal(geometry.iconMode(glyph), "glyph");
+  assert.notEqual(geometry.itemKey(item), geometry.itemKey(glyph));
+  assert.equal(geometry.itemKey(item), geometry.itemKey({ ...item, icon_mode: "raw" }));
+});
