@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 pub const SIZE: usize = 128;
+pub const MAX_INPUT_SIDE: usize = 2048;
 pub const ALGO_VERSION: u32 = 1;
 
 const SOLID_ALPHA: f32 = 200.0;
@@ -143,7 +144,11 @@ fn resample_to_size(rgba: &[u8], width: usize, height: usize) -> Vec<f32> {
 }
 
 fn load(rgba: &[u8], width: usize, height: usize) -> Result<Image, Rejection> {
-    if width == 0 || height == 0 || width != height || rgba.len() < width * height * 4 {
+    if width == 0 || width != height || width > MAX_INPUT_SIDE {
+        return Err(Rejection::BadInput);
+    }
+    let needed = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4)).ok_or(Rejection::BadInput)?;
+    if rgba.len() < needed {
         return Err(Rejection::BadInput);
     }
     let interleaved: Vec<f32> = if width == SIZE {
@@ -718,6 +723,31 @@ mod tests {
         assert!(glyph_from_rgba(&small, 64, 64).is_ok());
         assert_eq!(glyph_from_rgba(&small, 64, 32), Err(Rejection::BadInput));
         assert_eq!(glyph_from_rgba(&[0u8; 8], 64, 64), Err(Rejection::BadInput));
+    }
+
+    #[test]
+    fn absurd_dimensions_are_bad_input_and_never_overflow_or_allocate() {
+        assert_eq!(glyph_from_rgba(&[], 1usize << 32, 1usize << 32), Err(Rejection::BadInput));
+        assert_eq!(glyph_from_rgba(&[], usize::MAX, usize::MAX), Err(Rejection::BadInput));
+        assert_eq!(glyph_from_rgba(&[], usize::MAX / 2 + 1, usize::MAX / 2 + 1), Err(Rejection::BadInput));
+        assert_eq!(glyph_from_rgba(&[], 0, 0), Err(Rejection::BadInput));
+        assert_eq!(glyph_from_rgba(&[0u8; 16], MAX_INPUT_SIDE + 1, MAX_INPUT_SIDE + 1), Err(Rejection::BadInput));
+        assert_eq!(glyph_from_rgba(&[], 1usize << 31, 1), Err(Rejection::BadInput));
+    }
+
+    #[test]
+    fn the_largest_accepted_side_is_still_processed() {
+        let side = MAX_INPUT_SIDE;
+        let mut pixels = vec![0u8; side * side * 4];
+        for y in 0..side {
+            for x in 0..side {
+                if (x as isize - side as isize / 2).abs() < 120 || (y as isize - side as isize / 2).abs() < 120 {
+                    let offset = (y * side + x) * 4;
+                    pixels[offset..offset + 4].copy_from_slice(&[255, 255, 255, 255]);
+                }
+            }
+        }
+        assert!(glyph_from_rgba(&pixels, side, side).is_ok());
         assert_eq!(glyph(&render(|_, _| [0, 0, 0, 0])), Err(Rejection::Empty));
     }
 
