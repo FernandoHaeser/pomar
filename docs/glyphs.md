@@ -42,6 +42,8 @@ Rodada de 2026-12-29: revisão por modelo de outra família (Codex CLI, sem o co
 - Semelhança **específica**: `task-manager` repetia a composição de um retângulo com traço de eletrocardiograma. **Redesenhado** como mostrador com ponteiro.
 - Defeitos de geometria apontados e **corrigidos**: alça da lixeira quase fechada (2 unidades de abertura, agora 12); fileira de baixo da calculadora a 3 unidades da borda (agora 7,5); anel da engrenagem com 20 unidades de espessura contra 8 do traço (agora 14); abas do bloco de notas cruzando a borda da página (agora só acima dela); linha de base do terminal diferente da seta (agora iguais).
 - Não corrigido de propósito: `pomar.svg` é preenchimento do símbolo da marca, não traço 8; o caule fica fino (3,4 unidades). Registrado como exceção.
+Segunda rodada (2026-12-29, mesmo método, sobre o conjunto corrigido): o revisor não estabeleceu cópia de contorno ou proporção de nenhum glifo, repetiu que há vocabulário comum de metáforas (terminal, engrenagem, lixeira e janela são as mais genéricas) e disse não conseguir sustentar defeitos graves de geometria. Pontos menores levantados, todos **mantidos de propósito** e decididos pelo dono na camada 3: o anel da engrenagem pesa mais que o traço dos demais (14 contra 8 unidades); a base do mostrador do `task-manager` fica separada do arco; as abas do bloco de notas viram saliências curtas a 56 px; o teclado da calculadora não tem operadores; o caule do `pomar.svg` é fino e o glifo é preenchido (exceção já registrada). Nenhuma legibilidade a 56 px foi observada pelo revisor, que não viu imagens.
+
 - Limite: o revisor não viu as imagens renderizadas nem o catálogo completo dos ícones de sistema; a camada 3 (dono) continua sendo a que decide.
 
 ## Geometria de cada glifo
