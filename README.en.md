@@ -131,7 +131,7 @@ To uninstall, use Installed apps, or run `uninstall.exe` from the install folder
 
 ## What Pomar touches
 
-Pomar runs on top of Windows: the taskbar, Explorer, the Start menu, your wallpaper and the desktop icons stay as they are. It adds the dock at the bottom and the menu bar on top, which reserve space on the desktop so maximized windows do not sit behind them. For a Mac-like look, turn on "Automatically hide the taskbar" in Windows settings. To keep only the dock, use `"bar": { "enabled": false }` or `--no-bar`. To undo, quit Pomar and re-enable the taskbar if you hid it. Control Center actions (Wi-Fi, Bluetooth, theme, volume, brightness, notifications) change Windows on purpose and **persist after Pomar exits**.
+Pomar runs on top of Windows: the taskbar, Explorer, the Start menu, your wallpaper and the desktop icons stay as they are. It adds the dock at the bottom and the menu bar on top. The menu bar reserves desktop space by default (`bar.reserve_work_area`, default `true`); the dock reserves it only when `dock.reserve_work_area` is `true` (default `false`), otherwise maximized windows can sit behind the dock. For a Mac-like look, turn on "Automatically hide the taskbar" in Windows settings. To keep only the dock, use `"bar": { "enabled": false }` or `--no-bar`. To undo, quit Pomar and re-enable the taskbar if you hid it. Control Center actions (Wi-Fi, Bluetooth, theme, volume, brightness, notifications) change Windows on purpose and **persist after Pomar exits**.
 
 ## Known limitations
 

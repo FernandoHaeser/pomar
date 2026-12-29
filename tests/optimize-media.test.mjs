@@ -18,6 +18,7 @@ for a in "$@"; do
   [ "$prev" = "-o" ] && out="$a"
   prev="$a"
 done
+[ -n "\${SHIM_LOG:-}" ] && printf '%s\\n' "$out" >> "$SHIM_LOG"
 case "\${SHIM_MODE:-shrink}" in
   fail) exit 1 ;;
   empty) : > "$out" ;;
@@ -49,11 +50,11 @@ function makeSandbox({ withGifsicle = true, withOxipng = true } = {}) {
   return { root, repo, binDir, img: path.join(repo, "docs", "img") };
 }
 
-function run(sandbox, args, { mode = "shrink", cwd = sandbox.root } = {}) {
+function run(sandbox, args, { mode = "shrink", cwd = sandbox.root, log = "" } = {}) {
   return spawnSync(path.join(sandbox.binDir, "bash"), [script, ...args], {
     cwd,
     encoding: "utf8",
-    env: { PATH: sandbox.binDir, POMAR_MEDIA_REPO_ROOT: sandbox.repo, SHIM_MODE: mode },
+    env: { PATH: sandbox.binDir, POMAR_MEDIA_REPO_ROOT: sandbox.repo, SHIM_MODE: mode, SHIM_LOG: log },
   });
 }
 
@@ -243,4 +244,57 @@ test("a file name starting with a dash is handled as a path", { skip }, () => {
   const result = run(s, [target]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(read(target), "tiny");
+});
+
+test("a directory whose name ends in a newline never selects its sibling without the newline", { skip }, () => {
+  const s = makeSandbox();
+  const plain = path.join(s.img, "dir");
+  const odd = path.join(s.img, "dir\n");
+  mkdirSync(plain);
+  mkdirSync(odd);
+  const plainFile = put(path.join(plain, "a.png"));
+  const oddFile = put(path.join(odd, "a.png"));
+  const result = run(s, [odd]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(plainFile), original);
+  assert.equal(read(oddFile), "tiny");
+  assert.deepEqual(readdirSync(odd), ["a.png"]);
+  assert.deepEqual(readdirSync(plain), ["a.png"]);
+});
+
+test("a file inside a newline-terminated directory is addressed by its exact parent", { skip }, () => {
+  const s = makeSandbox();
+  const plain = path.join(s.img, "dir");
+  const odd = path.join(s.img, "dir\n");
+  mkdirSync(plain);
+  mkdirSync(odd);
+  const plainFile = put(path.join(plain, "a.png"));
+  const oddFile = put(path.join(odd, "a.png"));
+  const result = run(s, [oddFile]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(plainFile), original);
+  assert.equal(read(oddFile), "tiny");
+});
+
+test("temp files never leave docs/img when a newline-terminated folder has a symlinked sibling", { skip }, () => {
+  const s = makeSandbox();
+  const outside = path.join(s.root, "outside");
+  mkdirSync(outside);
+  symlinkSync(outside, path.join(s.img, "dir"));
+  const odd = path.join(s.img, "dir\n");
+  mkdirSync(odd);
+  const oddFile = put(path.join(odd, "a.png"));
+  const log = path.join(s.root, "shim.log");
+  writeFileSync(log, "");
+  for (const args of [[s.img], [oddFile], [odd]]) {
+    put(oddFile);
+    const result = run(s, args, { log });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(read(oddFile), "tiny");
+    assert.deepEqual(readdirSync(outside), []);
+  }
+  const logged = readFileSync(log, "utf8");
+  assert.ok(logged.includes(`${odd}/.optimize.`));
+  assert.ok(!logged.includes(`${s.img}/dir/.optimize.`));
+  assert.ok(!logged.includes(outside));
 });

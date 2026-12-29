@@ -33,8 +33,14 @@ if [ "${#args[@]}" -eq 0 ]; then
   args=("$repo_root/docs/img")
 fi
 
+PHYSICAL=""
+
 physical_dir() {
-  (cd "$1" 2> /dev/null && pwd -P)
+  local out
+  out="$(cd -- "$1" 2> /dev/null && { pwd -P; printf x; })" || return 1
+  [ -n "$out" ] || return 1
+  out="${out%x}"
+  PHYSICAL="${out%$'\n'}"
 }
 
 inside_allowed_root() {
@@ -51,16 +57,23 @@ RESOLVED=""
 
 resolve_argument() {
   local arg="$1" parent base resolved
+  case "$arg" in
+    /*) ;;
+    *) arg="./$arg" ;;
+  esac
   if [ -L "$arg" ]; then
     echo "error: refusing symbolic link: $arg" >&2
     return 2
   fi
   if [ -d "$arg" ]; then
-    resolved="$(physical_dir "$arg")" || return 2
+    physical_dir "$arg" || return 2
+    resolved="$PHYSICAL"
   elif [ -f "$arg" ]; then
-    parent="$(physical_dir "$(dirname -- "$arg")")" || return 2
-    base="$(basename -- "$arg")"
-    resolved="$parent/$base"
+    parent="${arg%/*}"
+    [ -n "$parent" ] || parent="/"
+    base="${arg##*/}"
+    physical_dir "$parent" || return 2
+    resolved="${PHYSICAL%/}/$base"
   else
     echo "error: not found: $arg" >&2
     return 2
@@ -165,7 +178,7 @@ shrink() {
     echo "would optimize: $file ($before bytes)"
     return 0
   fi
-  dir="$(dirname -- "$file")"
+  dir="${file%/*}"
   tmp="$(mktemp "$dir/.optimize.XXXXXX")" || { echo "FAILED: cannot create temp file in $dir"; tmp=""; return 1; }
   case "$file" in
     *.[gG][iI][fF])
