@@ -1,0 +1,13 @@
+{
+  "format_version": 1,
+  "name": "Full Example 1.0",
+  "dock": { "icon_size": 64, "max_scale": 1.8, "magnify_radius": 160, "margin": 8, "position": "bottom", "auto_hide": false, "auto_hide_delay_ms": 200, "magnify": true, "show_indicators": true },
+  "glass": { "quality": "high", "mode": "auto", "intensity": 1.2, "blur": 18, "frost": 1.1 },
+  "bar": { "enabled": true, "height": 28, "opacity": 0.55 },
+  "apps": [
+    { "label": "Files", "source_id": "com.example.files", "order": 0 },
+    { "label": "Notes", "source_id": "com.example.notes", "order": 1, "icon_source": "glass_glyph" },
+    { "label": "Câmera", "source_id": "Com.Example.Camera-2", "order": 7, "icon_source": "exe" }
+  ],
+  "accent": "#0a84ff"
+}
