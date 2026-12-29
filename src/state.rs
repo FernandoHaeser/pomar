@@ -234,14 +234,13 @@ pub fn settings_view(dock: &DockSettings, max_length: f64, language: &str) -> Se
 }
 
 const MAX_CACHED_ICONS: usize = 512;
-const REMOTE_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct IconCache {
     entries: HashMap<String, Option<String>>,
     overrides: HashMap<String, Result<String, OverrideError>>,
     warned: HashMap<String, String>,
-    remote: HashMap<String, (String, std::time::Instant)>,
+    backoff: HashMap<String, (String, std::time::Instant)>,
     log_lines: u32,
 }
 
@@ -256,8 +255,8 @@ impl IconCache {
         if self.warned.len() > MAX_CACHED_ICONS {
             self.warned.clear();
         }
-        if self.remote.len() > MAX_CACHED_ICONS {
-            self.remote.clear();
+        if self.backoff.len() > MAX_CACHED_ICONS {
+            self.backoff.clear();
         }
     }
 }
@@ -285,21 +284,19 @@ fn resolve_override(
     let key = icon_source::override_key(exe_key);
     let Some(raw) = config.icon_overrides.get(&key) else {
         cache.warned.remove(&key);
-        cache.remote.remove(&key);
+        cache.backoff.remove(&key);
         return None;
     };
-    if cache.remote.get(&key).is_some_and(|(blocked, until)| blocked == raw && now < *until) {
+    if cache.backoff.get(&key).is_some_and(|(blocked, until)| blocked == raw && now < *until) {
         return None;
     }
     match icon_source::resolve_override(raw, config::expand_env, crate::local_file::facts) {
         Ok(resolved) => {
-            cache.remote.remove(&key);
+            cache.backoff.remove(&key);
             Some(resolved)
         }
         Err(problem) => {
-            if problem == OverrideError::NotLocal {
-                cache.remote.insert(key.clone(), (raw.clone(), now + REMOTE_RETRY_AFTER));
-            }
+            cache.backoff.insert(key.clone(), (raw.clone(), now + icon_source::failure_backoff(&problem)));
             warn_once(cache, &key, raw, &problem);
             None
         }
@@ -545,17 +542,39 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_rejection_is_not_retried_until_the_pause_ends() {
+    fn a_failed_override_is_not_probed_again_until_the_backoff_ends_and_logs_once() {
+        let dir = std::env::temp_dir().join(format!("pomar-state-{}-backoff", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("icon.png");
+        let config = config_with(MISSING_APP, &path.to_string_lossy());
         let mut cache = IconCache::default();
-        let now = std::time::Instant::now();
-        let config = config_with(MISSING_APP, "C:\\pomar-no-such-dir\\a.png");
-        cache.remote.insert(
-            icon_source::override_key(MISSING_APP),
-            ("C:\\pomar-no-such-dir\\a.png".into(), now + REMOTE_RETRY_AFTER),
-        );
-        assert!(resolve_override(&mut cache, &config, MISSING_APP, now).is_none());
-        assert_eq!(cache.log_lines, 0);
-        assert!(resolve_override(&mut cache, &config, MISSING_APP, now + REMOTE_RETRY_AFTER).is_none());
+        let start = std::time::Instant::now();
+        assert!(resolve_override(&mut cache, &config, MISSING_APP, start).is_none());
         assert_eq!(cache.log_lines, 1);
+        std::fs::write(&path, real_png(1)).unwrap();
+        let soon = start + std::time::Duration::from_secs(1);
+        assert!(resolve_override(&mut cache, &config, MISSING_APP, soon).is_none());
+        assert_eq!(cache.log_lines, 1);
+        let later = start + icon_source::failure_backoff(&OverrideError::Unreadable);
+        assert!(resolve_override(&mut cache, &config, MISSING_APP, later).is_some());
+        assert!(cache.backoff.is_empty());
+        let other = config_with(MISSING_APP, "C:\\pomar-no-such-dir\\other.png");
+        assert!(resolve_override(&mut cache, &other, MISSING_APP, soon).is_none());
+        assert_eq!(cache.log_lines, 2);
+    }
+
+    #[test]
+    fn a_malformed_svg_override_falls_back_and_logs_once() {
+        let path = scratch_file("svg-bad", "icon.svg", b"<svg xmlns=\"x\"><g></svg>");
+        let config = config_with(MISSING_APP, &path.to_string_lossy());
+        let mut cache = IconCache::default();
+        assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP), None);
+        assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP), None);
+        assert_eq!(cache.log_lines, 1);
+        let good = scratch_file("svg-good", "icon.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>");
+        let config = config_with(MISSING_APP, &good.to_string_lossy());
+        let uri = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).unwrap();
+        assert!(uri.starts_with("data:image/svg+xml;base64,"));
     }
 }

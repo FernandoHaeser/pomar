@@ -1,6 +1,7 @@
 use crate::icon_source::{self, FileFacts, OverrideError};
 use std::fs::File;
 use std::io::Read;
+use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::AsRawHandle;
 use std::time::SystemTime;
 use windows::Win32::Foundation::HANDLE;
@@ -36,7 +37,16 @@ fn confirm_local(file: &File) -> Result<(), OverrideError> {
     }
 }
 
+fn drive_type(letter: char) -> u32 {
+    unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) }
+}
+
+fn attributes(path: &str) -> Option<u32> {
+    std::fs::symlink_metadata(path).ok().map(|metadata| metadata.file_attributes())
+}
+
 pub fn open_local(path: &str) -> Result<File, OverrideError> {
+    icon_source::check_local_chain(path, drive_type, attributes)?;
     let file = File::open(path).map_err(|_| OverrideError::Unreadable)?;
     confirm_local(&file)?;
     Ok(file)
@@ -85,6 +95,25 @@ mod tests {
         let big = dir.join("big.png");
         std::fs::write(&big, vec![0u8; icon_source::MAX_OVERRIDE_BYTES as usize + 1]).unwrap();
         assert!(matches!(read_limited(&big.to_string_lossy()), Err(OverrideError::TooLarge(_))));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_junction_in_the_path_is_refused_by_every_entry_point() {
+        let dir = scratch("junction");
+        let target = dir.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("a.png"), b"abc").unwrap();
+        let link = dir.join("link");
+        let made =
+            std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap();
+        assert!(made.status.success(), "mklink /J failed");
+        let through_link = link.join("a.png").to_string_lossy().to_string();
+        assert!(matches!(open_local(&through_link), Err(OverrideError::NotLocal)));
+        assert_eq!(facts(&through_link), Err(OverrideError::NotLocal));
+        assert_eq!(read_limited(&through_link), Err(OverrideError::NotLocal));
+        assert_eq!(read_limited(&target.join("a.png").to_string_lossy()).unwrap(), b"abc");
+        let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(dir);
     }
 
