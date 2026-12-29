@@ -135,7 +135,7 @@ cargo build --release
 
 Para gerar o instalador e o zip: `scripts\build-installer.ps1` (saída em `dist\`).
 
-**Atalhos com `make`** (GNU make; no Windows, `winget install ezwinports.make` e rode no Git Bash; sem `make`, use os comandos `cargo` acima):
+**Atalhos com `make`** (GNU make; no Windows, `winget install ezwinports.make` e Git para Windows; funciona no PowerShell, no cmd e no Git Bash; sem `make`, use os comandos `cargo` acima):
 
 | Comando | O que faz |
 |---|---|
@@ -148,7 +148,7 @@ Para gerar o instalador e o zip: `scripts\build-installer.ps1` (saída em `dist\
 | `make restore` | Windows: `pomar.exe --restore-taskbar` |
 | `make clean-test` | Apaga só `C:/pomar-teste`, caminho fixo no script (pergunta antes) |
 
-Os comandos de teste nunca tocam em `%APPDATA%\Pomar\config.json`. Se o `make` não achar o `sh`, rode a partir do Git Bash ou passe `SHELL="C:/Program Files/Git/bin/sh.exe"`.
+Os comandos de teste nunca tocam em `%APPDATA%\Pomar\config.json`. O `make` acha o `sh.exe` do Git para Windows sozinho (pastas padrão ou a partir do `git.exe`), sem precisar do `sh` no PATH. Se não achar, para com a mensagem para instalar o Git para Windows. `make` com um alvo desconhecido mostra a lista de comandos.
 
 ### Barra de tarefas, bandeja e ajustes
 

@@ -75,7 +75,7 @@ On first run `%APPDATA%\Pomar\config.json` is created. The config keys are liste
 
 ### Shortcuts with `make`
 
-GNU make. On Windows install it with `winget install ezwinports.make` and run it from Git Bash; without `make`, use the `cargo` commands above.
+GNU make. On Windows install it with `winget install ezwinports.make` plus Git for Windows; it works from PowerShell, cmd and Git Bash; without `make`, use the `cargo` commands above.
 
 | Command | What it does |
 |---|---|
@@ -88,7 +88,7 @@ GNU make. On Windows install it with `winget install ezwinports.make` and run it
 | `make restore` | Windows: `pomar.exe --restore-taskbar` |
 | `make clean-test` | Deletes only `C:/pomar-teste`, a path fixed in the script (asks first) |
 
-These commands never touch `%APPDATA%\Pomar\config.json`. If `make` cannot find `sh`, run it from Git Bash or pass `SHELL="C:/Program Files/Git/bin/sh.exe"`.
+These commands never touch `%APPDATA%\Pomar\config.json`. `make` finds the Git for Windows `sh.exe` by itself (default folders, or derived from `git.exe`), so `sh` does not need to be on PATH. If it is not found, it stops with a message to install Git for Windows. An unknown target prints the command list.
 
 ## Contributing
 

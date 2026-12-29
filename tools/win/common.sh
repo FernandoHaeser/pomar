@@ -1,3 +1,6 @@
+PATH="$PATH:/usr/bin:/mingw64/bin"
+export PATH
+
 POMAR_REPO="FernandoHaeser/pomar"
 POMAR_TEST_DIR="C:/pomar-teste"
 POMAR_TEST_CONFIG="$POMAR_TEST_DIR/config.json"

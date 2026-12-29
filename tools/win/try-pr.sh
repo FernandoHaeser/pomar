@@ -11,7 +11,7 @@ esac
 
 command -v gh >/dev/null 2>&1 || fail "gh not found. Install GitHub CLI and run 'gh auth login'."
 
-sh "$(dirname "$0")/test-config.sh"
+"${BASH:-sh}" "$(dirname "$0")/test-config.sh"
 require_real_test_dir
 
 scratch_dir="$POMAR_TEST_DIR/.try-tmp"
