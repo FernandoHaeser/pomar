@@ -1,3 +1,4 @@
+use crate::icon_source::{self, OverrideError, OverrideKind, ResolvedOverride};
 use base64::Engine;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
@@ -15,6 +16,22 @@ pub fn icon_data_uri(path: &str) -> Option<String> {
     let png = icon_png(path)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(png);
     Some(format!("data:image/png;base64,{encoded}"))
+}
+
+pub fn override_data_uri(resolved: &ResolvedOverride) -> Result<String, OverrideError> {
+    let bytes = crate::local_file::read_limited(&resolved.path.to_string_lossy())?;
+    if !icon_source::content_matches(resolved.kind, &bytes) {
+        return Err(OverrideError::BadContent(resolved.kind));
+    }
+    let payload = match resolved.kind {
+        OverrideKind::Png => {
+            crate::icon_decode::validate_png(&bytes)?;
+            bytes
+        }
+        OverrideKind::Ico => crate::icon_decode::ico_to_png(&bytes)?,
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+    Ok(format!("data:image/png;base64,{encoded}"))
 }
 
 fn icon_png(path: &str) -> Option<Vec<u8>> {

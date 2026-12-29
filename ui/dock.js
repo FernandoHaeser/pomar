@@ -90,7 +90,7 @@
   }
 
   function buildKey(items) {
-    return items.map((i) => [i.id, i.name, i.pinned, i.icon ? i.icon.length : 0].join("|")).join("\n");
+    return items.map((i) => DockGeometry.itemKey(i)).join("\n");
   }
 
   function render(items) {

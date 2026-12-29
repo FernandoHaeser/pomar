@@ -298,6 +298,7 @@ fn load_without_migration(path: &Path) -> Result<Config, String> {
     let mut config: Config = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
     clamp_lists(&mut config.apps, &mut config.pinned_order, &mut config.unpinned);
     config.open_order.truncate(crate::apps::MAX_ORDER_ENTRIES);
+    config.icon_overrides = crate::icon_source::sanitize_overrides(std::mem::take(&mut config.icon_overrides));
     config.dock = config.dock.sanitized();
     config.glass = config.glass.sanitized();
     config.bar = config.bar.sanitized();
@@ -310,6 +311,7 @@ pub fn load(path: &Path) -> Result<Config, String> {
     let mut config: Config = serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
     clamp_lists(&mut config.apps, &mut config.pinned_order, &mut config.unpinned);
     config.open_order.truncate(crate::apps::MAX_ORDER_ENTRIES);
+    config.icon_overrides = crate::icon_source::sanitize_overrides(std::mem::take(&mut config.icon_overrides));
     config.dock = config.dock.sanitized();
     config.glass = config.glass.sanitized();
     config.bar = config.bar.sanitized();
@@ -669,6 +671,35 @@ mod tests {
         assert_eq!(saved["custom"], 1);
         assert_eq!(saved["apps"][0]["path"], "a.exe");
         assert_eq!(saved["dock"]["icon_size"], 72);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_without_icon_overrides_loads_with_an_empty_map_and_unchanged_defaults() {
+        let legacy: Config = serde_json::from_str(r#"{"dock":{"icon_size":64},"apps":[{"path":"a.exe"}]}"#).unwrap();
+        assert!(legacy.icon_overrides.is_empty());
+        assert_eq!(legacy.dock.icon_size, 64);
+        assert_eq!(legacy.apps.len(), 1);
+    }
+
+    #[test]
+    fn icon_overrides_survive_save_sections_and_are_sanitized_on_load() {
+        let (dir, path) = scratch("icon-overrides");
+        std::fs::write(
+            &path,
+            r#"{"custom":1,"icon_overrides":{" C:/Apps/Chrome.EXE ":" C:\\i\\c.png ","":"C:\\x.png","k":""}}"#,
+        )
+        .unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.icon_overrides.len(), 1);
+        assert_eq!(loaded.icon_overrides.get("c:\\apps\\chrome.exe").map(String::as_str), Some("C:\\i\\c.png"));
+        let mut config = Config::default();
+        config.dock.icon_size = 72;
+        save_sections(&path, &config).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["custom"], 1);
+        assert_eq!(saved["dock"]["icon_size"], 72);
+        assert_eq!(saved["icon_overrides"][" C:/Apps/Chrome.EXE "], " C:\\i\\c.png ");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

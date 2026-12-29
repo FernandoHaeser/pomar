@@ -164,3 +164,14 @@ test("lift follows the pointer outward only", () => {
   assert.equal(geometry.outwardShift("bottom", -300, 48), -57);
   assert.equal(geometry.outwardShift("left", 300, 48), 57);
 });
+
+test("item key changes when the icon changes but keeps the same length", () => {
+  const svg = (color) => "data:image/svg+xml;base64," + Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><path fill="${color}"/></svg>`).toString("base64");
+  const red = { id: "a", name: "A", pinned: true, icon: svg("red") };
+  const tan = { id: "a", name: "A", pinned: true, icon: svg("tan") };
+  assert.equal(red.icon.length, tan.icon.length);
+  assert.notEqual(geometry.itemKey(red), geometry.itemKey(tan));
+  assert.equal(geometry.itemKey(red), geometry.itemKey({ ...red }));
+  assert.notEqual(geometry.itemKey(red), geometry.itemKey({ ...red, icon: null }));
+  assert.notEqual(geometry.itemKey({ ...red, icon: undefined }), geometry.itemKey({ ...red, icon: "" + svg("red") + "x" }));
+});
