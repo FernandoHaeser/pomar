@@ -1,4 +1,5 @@
-PATH="$PATH:/usr/bin:/mingw64/bin"
+POMAR_TOOL_DIRS="/usr/bin:/mingw64/bin"
+PATH="$POMAR_TOOL_DIRS:$PATH"
 export PATH
 
 POMAR_REPO="FernandoHaeser/pomar"

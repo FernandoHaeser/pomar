@@ -14,16 +14,20 @@ space := $(empty) $(empty)
 GIT_FOR_WINDOWS_ROOTS := C:/Program?Files/Git C:/Program?Files?(x86)/Git
 SH_RELATIVE_PATHS := bin/sh.exe usr/bin/sh.exe
 
+PATH_SEPARATOR := ;
+
 ifeq ($(IS_WINDOWS),1)
+SYSTEM_ROOT := $(if $(SystemRoot),$(subst \,/,$(SystemRoot)),C:/Windows)
+SHELL := $(SYSTEM_ROOT)/System32/cmd.exe
+.SHELLFLAGS := /c
 SH_CANDIDATES := $(foreach root,$(GIT_FOR_WINDOWS_ROOTS),$(addprefix $(root)/,$(SH_RELATIVE_PATHS)))
 SH_FOUND := $(firstword $(foreach candidate,$(SH_CANDIDATES),$(if $(wildcard $(candidate)),$(candidate))))
 ifeq ($(SH_FOUND),)
-GIT_EXEC_PATH := $(subst $(space),?,$(subst \,/,$(shell git --exec-path)))
-GIT_ROOT := $(patsubst %/libexec/git-core,%,$(patsubst %/mingw32/libexec/git-core,%,$(patsubst %/mingw64/libexec/git-core,%,$(GIT_EXEC_PATH))))
-ifneq ($(GIT_ROOT),)
-SH_CANDIDATES := $(addprefix $(GIT_ROOT)/,$(SH_RELATIVE_PATHS))
+PATH_ENTRIES := $(filter %:/% /%,$(subst $(PATH_SEPARATOR),$(space),$(subst $(space),?,$(subst \,/,$(if $(PATH),$(PATH),$(Path))))))
+GIT_DIRS := $(foreach entry,$(PATH_ENTRIES),$(if $(wildcard $(entry)/git.exe),$(entry)))
+GIT_ROOTS := $(patsubst %/cmd,%,$(patsubst %/bin,%,$(patsubst %/usr/bin,%,$(patsubst %/mingw64/bin,%,$(GIT_DIRS)))))
+SH_CANDIDATES := $(foreach root,$(GIT_ROOTS),$(addprefix $(root)/,$(SH_RELATIVE_PATHS)))
 SH_FOUND := $(firstword $(foreach candidate,$(SH_CANDIDATES),$(if $(wildcard $(candidate)),$(candidate))))
-endif
 endif
 SH_BIN := $(subst ?, ,$(SH_FOUND))
 require_sh = $(if $(SH_BIN),,$(error Git for Windows (sh.exe) not found. Install it from https://git-scm.com/download/win and run make again))
@@ -53,13 +57,15 @@ HELP.clean-test := Delete only C:/pomar-teste (asks first)
 print_help = $(info Pomar test commands (GNU make):)$(foreach target,$(HELP_TARGETS),$(info $(space)$(space)make $(target): $(HELP.$(target))))
 
 .DEFAULT_GOAL := help
+ifneq ($(filter help,$(if $(MAKECMDGOALS),$(MAKECMDGOALS),help)),)
+$(print_help)
+$(info Test config: $(TEST_CONFIG) - the installed Pomar config is never touched)
+endif
 .PHONY: help dev check build test-config try restore clean-test
 
 Makefile: ;
 
-help:
-	$(print_help)
-	@echo Test config: $(TEST_CONFIG) - the installed Pomar config is never touched
+help: ;
 
 %:
 	$(print_help)
