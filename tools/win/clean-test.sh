@@ -3,12 +3,15 @@ set -eu
 
 . "$(dirname "$0")/common.sh"
 
+[ -n "$POMAR_LOCAL_DATA" ] || fail "LOCALAPPDATA is not set. Not removing anything."
+
 if [ ! -e "$POMAR_TEST_DIR" ] && [ ! -L "$POMAR_TEST_DIR" ]; then
   echo "nothing to remove: $POMAR_TEST_DIR does not exist"
   exit 0
 fi
 
 refuse_links "$POMAR_TEST_DIR"
+require_owned_by_me "$POMAR_TEST_DIR"
 [ -d "$POMAR_TEST_DIR" ] || fail "$POMAR_TEST_DIR is not a directory. Not removing."
 
 parent_dir="${POMAR_TEST_DIR%/*}/"

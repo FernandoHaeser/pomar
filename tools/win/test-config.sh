@@ -4,7 +4,10 @@ set -eu
 . "$(dirname "$0")/common.sh"
 
 require_real_test_dir
-mkdir -p "$POMAR_TEST_DIR"
+if [ ! -e "$POMAR_TEST_DIR" ]; then
+  mkdir -p "$POMAR_TEST_DIR"
+  secure_private_dir "$POMAR_TEST_DIR"
+fi
 require_real_test_dir
 
 if [ -f "$POMAR_TEST_CONFIG" ]; then
