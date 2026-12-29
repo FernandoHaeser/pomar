@@ -2,6 +2,13 @@
 
 O formato segue o [Keep a Changelog](https://keepachangelog.com/) e as versões seguem o [SemVer](https://semver.org/). Português primeiro, [English below](#english).
 
+## [Não lançado]
+
+### Dock
+
+- Novo estilo de ícone `dock.icon_style` (`original` por padrão, `glass` opcional), com a troca ao vivo em Configurações. No estilo vidro, o ícone vira um glifo claro sobre um azulejo de vidro: sete apps do sistema (Explorer, Terminal, Bloco de Notas, Configurações, Calculadora, Paint e Gerenciador de Tarefas), a Lixeira e o próprio Pomar usam glifos desenhados para o projeto; os demais ganham um glifo calculado a partir do ícone extraído, e voltam ao ícone original quando o resultado não fica legível. Um `icon_overrides` válido continua aparecendo como está, sem azulejo.
+- Os glifos próprios seguem uma regra de procedência documentada em `docs/glyphs.md`: nada de arte da Apple, da Microsoft ou de marcas.
+
 ## [0.0.1-rc.1] - release candidate
 
 Primeira release pública, publicada como pré-lançamento. Funciona e tem instalador próprio, mas ainda está em teste.
@@ -44,6 +51,12 @@ Primeira release pública, publicada como pré-lançamento. Funciona e tem insta
 - Instalador e executável não são assinados; o SmartScreen pode avisar.
 
 ## English
+
+### [Unreleased]
+
+**Dock**
+- New icon style `dock.icon_style` (`original` by default, optional `glass`), switchable live in Settings. In glass style each icon becomes a light glyph on a glass tile: seven system apps (Explorer, Terminal, Notepad, Settings, Calculator, Paint and Task Manager), the Recycle Bin and Pomar itself use glyphs drawn for the project; every other app gets a glyph computed from its extracted icon, and falls back to the original icon when the result is not readable. A valid `icon_overrides` entry still shows as is, without a tile.
+- The first-party glyphs follow a provenance rule documented in `docs/glyphs.md`: no Apple, Microsoft or brand artwork.
 
 ### [0.0.1-rc.1] - release candidate
 

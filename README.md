@@ -62,6 +62,7 @@ Também é um projeto de aprendizado: a [pesquisa](docs/research.md), a [arquite
 - [x] Ampliação com mola; os vizinhos se afastam e não se sobrepõem
 - [x] Linha separadora que serve de alça: arraste para redimensionar os ícones; botão direito abre auto-ocultar, ampliação e posição
 - [x] Ícones extraídos dos apps, com desenhos próprios para calculadora, terminal, bloco de notas, configurações e pintura, e máscara arredondada nos ícones quadrados
+- [x] Estilo de ícone `glass` opcional (`dock.icon_style`): glifo claro sobre azulejo de vidro, com troca ao vivo em Configurações; o padrão continua sendo `original`
 - [x] Apps fixados por atalhos `.lnk`/`.exe` e/ou lista no `config.json`; abertos e não fixados aparecem depois do separador, com indicador discreto de app aberto
 - [x] Fixar e desafixar: botão direito (**Manter no dock** / **Remover do dock**), arrastar o item para fora do dock, ou arrastar um atalho ou executável do Explorer para cima do dock; veja [docs/dock-fixar.md](docs/dock-fixar.md)
 - [x] Apps abertos e não fixados podem ser reordenados arrastando, e o dock se reorganiza sozinho quando apps abrem e fecham
@@ -222,6 +223,7 @@ O arquivo fica em `%APPDATA%\Pomar\config.json` e é recarregado ao salvar:
 | `dock.magnify_radius` | Distância do cursor, em pixels, em que a ampliação age (40 a 400) |
 | `dock.margin` | Distância entre o dock e a borda da tela (até 200) |
 | `dock.position` | `bottom`, `left` ou `right` |
+| `dock.icon_style` | `original` (padrão) mostra os ícones coloridos dos apps; `glass` mostra um glifo claro sobre um azulejo de vidro. Apps do sistema usam glifos próprios do Pomar; os demais ganham um glifo calculado a partir do ícone, e o ícone original aparece quando o cálculo não dá um desenho legível. Um `icon_overrides` válido aparece como está, sem azulejo. A troca vale ao vivo, sem reiniciar |
 | `dock.reserve_work_area` | Reserva a área de trabalho (appbar) para as janelas não ficarem atrás do dock |
 | `dock.auto_hide` | Esconde o dock quando o cursor sai |
 | `glass.quality` | `auto` (degrada sozinho se o quadro passar do orçamento), `high` (refração e dispersão), `balanced`, `simple` (só desfoque e tinta) ou `flat` (cor translúcida, sem captura) |

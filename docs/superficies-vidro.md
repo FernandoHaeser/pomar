@@ -12,6 +12,7 @@ Estado após o bloco 10 (branch `feat/liquid-glass-menubar`). "Vidro" significa 
 | Menu de contexto do item do dock | menu nativo do Windows | vidro próprio (`menu_window.rs`, `ui/menu.*`) |
 | Menu de contexto da alça do dock | menu nativo do Windows | vidro próprio |
 | Menu da bandeja | menu nativo do Windows | vidro próprio |
+| Azulejo de ícone do dock (`dock.icon_style = "glass"`) | ícone colorido do app, sem azulejo | glifo claro sobre azulejo de vidro em CSS (gradiente, aro e brilho), com variantes para tema claro e escuro; fica de fora quando há `icon_overrides` válido |
 | Rótulo do nome do ícone no dock | pílula HTML translúcida, sem desfoque | pílula de vidro própria (`dock-label`) |
 | Rótulo de tamanho ao redimensionar o dock | pílula HTML translúcida | pílula de vidro própria (mesma janela do rótulo) |
 | Instalador (crate `installer`) | janela com fundo do sistema (DWM transient backdrop) | sem mudança: já usa o material de vidro do próprio Windows |
