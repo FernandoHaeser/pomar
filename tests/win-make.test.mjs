@@ -24,7 +24,7 @@ function makeSandbox(name, { roots, realShell = false }) {
   const shelled = realShell ? patched.replace(/^SHELL := .*$/m, "SHELL := /bin/sh").replace(/^\.SHELLFLAGS := .*$/m, ".SHELLFLAGS := -c") : patched;
   writeFileSync(path.join(work, "Makefile"), shelled);
   const common = path.join(work, "tools", "win", "common.sh");
-  writeFileSync(common, readFileSync(common, "utf8").replace('POMAR_TEST_DIR="C:/pomar-teste"', `POMAR_TEST_DIR="${path.join(root, "pomar teste")}"`));
+  writeFileSync(common, readFileSync(common, "utf8").replace(/^POMAR_LOCAL_DATA=.*$/m, `POMAR_LOCAL_DATA="${path.join(root, "Local Data")}"`));
   return { root, work, binDir };
 }
 
@@ -106,12 +106,14 @@ test("try and dev reach the scripts through the found sh with PR in the environm
   writeShStub(path.join(gitRoot, "bin", "sh.exe"));
   const dry = runMake(sb, ["-n", "try", "PR=18"]);
   assert.ok(dry.stdout.includes(`"${gitRoot}/bin/sh.exe" tools/win/try-pr.sh`), dry.stdout);
+  const main = runMake(sb, ["-n", "try-main"]);
+  assert.ok(main.stdout.includes(`"${gitRoot}/bin/sh.exe" tools/win/try-pr.sh main`), main.stdout);
   const dev = runMake(sb, ["-n", "dev"]);
   assert.ok(dev.stdout.includes(`"${gitRoot}/bin/sh.exe" tools/win/test-config.sh`), dev.stdout);
-  assert.match(dev.stdout, /cargo run --release --locked -p pomar -- --config "C:\/pomar-teste\/config.json" --keep-taskbar/);
+  assert.match(dev.stdout, /cargo run --release --locked -p pomar -- --config ".*\/pomar-teste\/config.json" --keep-taskbar/);
   const real = runMake(sb, ["test-config"]);
   assert.equal(real.status, 0, real.stderr);
-  assert.ok(existsSync(path.join(sb.root, "pomar teste", "config.json")));
+  assert.ok(existsSync(path.join(sb.root, "Local Data", "pomar-teste", "config.json")));
 });
 
 test("check on Windows runs the node tests through the found sh", { skip }, () => {
@@ -147,7 +149,7 @@ test("PR and TEST_DIR values from the command line never reach a shell command l
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stdout, /INJECTED|C:\/Users/);
   assert.match(r.stdout, /tools\/win\/try-pr.sh/);
-  assert.match(r.stdout, /--config "C:\/pomar-teste\/config.json"/);
+  assert.match(r.stdout, /--config ".*\/pomar-teste\/config.json"/);
 });
 
 test("Windows make pins SHELL to cmd.exe under SystemRoot and never to a PATH or cwd sh", { skip }, () => {
@@ -206,4 +208,16 @@ test("sh lookup derives the Git root from absolute PATH entries holding git.exe 
   const onlyRelative = run(`.:${path.join("evil", "bin")}:${process.env.PATH}`);
   assert.notEqual(onlyRelative.status, 0);
   assert.match(onlyRelative.stderr, /Git for Windows \(sh.exe\) not found/);
+});
+
+test("the test config path in make comes from LOCALAPPDATA with forward slashes", { skip }, () => {
+  const gitRoot = path.join(realpathSync(tmpdir()), `Pomar Git ${process.pid}M`);
+  const sb = makeSandbox("localappdata", { roots: [gitRoot] });
+  writeShStub(path.join(gitRoot, "bin", "sh.exe"));
+  const r = spawnSync("make", ["-n", "OS=Windows_NT", "dev"], {
+    cwd: sb.work,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, LOCALAPPDATA: "C:\\Users\\Some One\\AppData\\Local" },
+  });
+  assert.ok(r.stdout.includes('--config "C:/Users/Some One/AppData/Local/pomar-teste/config.json" --keep-taskbar'), r.stdout);
 });

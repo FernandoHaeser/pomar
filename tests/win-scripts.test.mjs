@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,19 +19,21 @@ const EXE_HASH = createHash("sha256").update(EXE_BYTES).digest("hex");
 function makeSandbox(name) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), `pomar-win-${name}-`)));
   const scriptsDir = path.join(root, "scripts dir");
-  const testDir = path.join(root, "pomar teste");
+  const localData = path.join(root, "Local Data");
+  const testDir = path.join(localData, "pomar-teste");
+  mkdirSync(localData);
   const binDir = path.join(root, "bin");
   mkdirSync(scriptsDir);
   mkdirSync(binDir);
   cpSync(path.join(repoRoot, "tools", "win"), scriptsDir, { recursive: true });
-  const common = readFileSync(path.join(scriptsDir, "common.sh"), "utf8").replace('POMAR_TEST_DIR="C:/pomar-teste"', `POMAR_TEST_DIR="${testDir}"`);
+  const common = readFileSync(path.join(scriptsDir, "common.sh"), "utf8").replace(/^POMAR_LOCAL_DATA=.*$/m, `POMAR_LOCAL_DATA="${localData}"`);
   assert.notEqual(common, readFileSync(path.join(repoRoot, "tools", "win", "common.sh"), "utf8"));
   const toolDir = path.join(root, "git utils");
   mkdirSync(toolDir);
   writeFileSync(path.join(toolDir, "sort"), '#!/bin/sh\nexec /usr/bin/sort "$@"\n');
   chmodSync(path.join(toolDir, "sort"), 0o755);
   writeFileSync(path.join(scriptsDir, "common.sh"), common.replace('POMAR_TOOL_DIRS="/usr/bin:/mingw64/bin"', `POMAR_TOOL_DIRS="${toolDir}"`));
-  return { root, scriptsDir, testDir, binDir, toolDir };
+  return { root, scriptsDir, testDir, localData, binDir, toolDir };
 }
 
 function writeGhStub(sandbox, scenarioData) {
@@ -106,9 +108,9 @@ function scenario(overrides = {}) {
   };
 }
 
-function runTry(sandbox, scenarioData, env = {}) {
+function runTry(sandbox, scenarioData, env = {}, args = []) {
   writeGhStub(sandbox, scenarioData);
-  return spawnSync("sh", [path.join(sandbox.scriptsDir, "try-pr.sh")], {
+  return spawnSync("sh", [path.join(sandbox.scriptsDir, "try-pr.sh"), ...args], {
     encoding: "utf8",
     env: { PATH: `${sandbox.binDir}:${process.env.PATH}`, PR: "7", ...env },
   });
@@ -124,7 +126,7 @@ test("try: happy path on a push run verifies the hash and runs the exe", { skip 
   const r = runTry(sb, scenario());
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /SHA256 ok/);
-  assert.match(r.stdout, /FAKE EXE RAN --config .*pomar teste\/config.json --keep-taskbar/);
+  assert.match(r.stdout, /FAKE EXE RAN --config .*pomar-teste\/config.json --keep-taskbar/);
   assert.ok(existsSync(path.join(sb.testDir, "config.json")));
   assert.ok(!existsSync(path.join(sb.testDir, ".try-tmp")));
 });
@@ -345,10 +347,11 @@ test("clean-test: nothing to do when the folder is missing", { skip }, () => {
   assert.equal(rmCalls, "");
 });
 
-test("clean-test: the shipped constant is exactly C:/pomar-teste", { skip }, () => {
+test("clean-test: the shipped test folder is exactly <LOCALAPPDATA>/pomar-teste", { skip }, () => {
   const common = readFileSync(path.join(repoRoot, "tools", "win", "common.sh"), "utf8");
-  assert.match(common, /^POMAR_TEST_DIR="C:\/pomar-teste"$/m);
+  assert.match(common, /^POMAR_TEST_DIR="\$POMAR_LOCAL_DATA\/pomar-teste"$/m);
   assert.match(common, /^POMAR_REPO="FernandoHaeser\/pomar"$/m);
+  assert.doesNotMatch(common, /C:\/pomar-teste/);
 });
 
 test("test-config: creates the config once and keeps an existing one", { skip }, () => {
@@ -363,22 +366,74 @@ test("test-config: creates the config once and keeps an existing one", { skip },
   assert.equal(readFileSync(file, "utf8"), '{"custom":true}');
 });
 
-test("restore: picks the newest exe and passes --restore-taskbar", { skip }, () => {
+function installDownload(sb, pr, { bytes = EXE_BYTES, savedHash = EXE_HASH, withHashFile = true } = {}) {
+  const dir = path.join(sb.testDir, `pr-${pr}`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "pomar.exe"), bytes, { mode: 0o755 });
+  if (withHashFile) writeFileSync(path.join(dir, "pomar.exe.sha256"), `${savedHash}\n`);
+  return path.join(dir, "pomar.exe");
+}
+
+function runRestore(sb, cwd = sb.root, env = {}) {
+  return spawnSync("sh", [path.join(sb.scriptsDir, "restore.sh")], { encoding: "utf8", cwd, env: { PATH: process.env.PATH, ...env } });
+}
+
+test("restore: runs a downloaded exe only after rechecking the hash saved by try", { skip }, () => {
   const sb = makeSandbox("restore");
-  const exe = path.join(sb.testDir, "pr-3");
-  mkdirSync(exe, { recursive: true });
-  writeFileSync(path.join(exe, "pomar.exe"), EXE_BYTES, { mode: 0o755 });
-  const r = spawnSync("sh", [path.join(sb.scriptsDir, "restore.sh")], { encoding: "utf8", cwd: sb.root });
+  installDownload(sb, 3);
+  const r = runRestore(sb);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /FAKE EXE RAN --restore-taskbar/);
-  assert.match(r.stdout, /pomar teste\/pr-3\/pomar.exe/);
+  assert.match(r.stdout, /pomar-teste\/pr-3\/pomar.exe/);
+});
+
+test("restore: refuses a downloaded exe swapped after verification", { skip }, () => {
+  const sb = makeSandbox("restore-swap");
+  installDownload(sb, 3, { bytes: "#!/bin/sh\necho SWAPPED\n" });
+  const r = runRestore(sb);
+  assert.notEqual(r.status, 0);
+  assert.doesNotMatch(r.stdout, /SWAPPED|FAKE EXE RAN/);
+  assert.match(r.stderr, /hash differs/);
+});
+
+test("restore: refuses a downloaded exe with no saved hash", { skip }, () => {
+  const sb = makeSandbox("restore-nohash");
+  installDownload(sb, 3, { withHashFile: false });
+  const r = runRestore(sb);
+  assert.notEqual(r.status, 0);
+  assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+});
+
+test("restore: prefers the local build over any downloaded exe", { skip }, () => {
+  const sb = makeSandbox("restore-local");
+  installDownload(sb, 3);
+  const work = path.join(sb.root, "repo");
+  mkdirSync(path.join(work, "target", "release"), { recursive: true });
+  writeFileSync(path.join(work, "target", "release", "pomar.exe"), '#!/bin/sh\necho LOCAL BUILD "$@"\n', { mode: 0o755 });
+  const r = runRestore(sb, work);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /LOCAL BUILD --restore-taskbar/);
+  assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+});
+
+test("restore: among verified downloads the newest wins and tampered ones are skipped", { skip }, () => {
+  const sb = makeSandbox("restore-newest");
+  const older = installDownload(sb, 1);
+  const newer = installDownload(sb, 2, { bytes: "#!/bin/sh\necho TAMPERED\n" });
+  const now = Date.now() / 1000;
+  utimesSync(older, now - 100, now - 100);
+  utimesSync(newer, now, now);
+  const r = runRestore(sb);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /pr-1\/pomar.exe/);
+  assert.doesNotMatch(r.stdout, /TAMPERED/);
 });
 
 test("restore: clear error when no exe exists", { skip }, () => {
   const sb = makeSandbox("restore-none");
   const r = spawnSync("sh", [path.join(sb.scriptsDir, "restore.sh")], { encoding: "utf8", cwd: sb.root });
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /no pomar.exe found/);
+  assert.match(r.stderr, /no verified pomar.exe found/);
 });
 
 const decoys = {
@@ -517,16 +572,16 @@ test("links: try refuses a symlinked base folder and deletes nothing outside", {
 test("links: try refuses a symlinked parent component", { skip }, () => {
   const sb = makeSandbox("link-parent");
   const realParent = path.join(sb.root, "real");
-  mkdirSync(path.join(realParent, "pomar teste", "pr-7"), { recursive: true });
-  writeFileSync(path.join(realParent, "pomar teste", "pr-7", "keep.txt"), "keep");
+  mkdirSync(path.join(realParent, "pomar-teste", "pr-7"), { recursive: true });
+  writeFileSync(path.join(realParent, "pomar-teste", "pr-7", "keep.txt"), "keep");
   const linkParent = path.join(sb.root, "linkparent");
   symlinkSync(realParent, linkParent);
   const common = path.join(sb.scriptsDir, "common.sh");
-  writeFileSync(common, readFileSync(common, "utf8").replace(`POMAR_TEST_DIR="${sb.testDir}"`, `POMAR_TEST_DIR="${linkParent}/pomar teste"`));
+  writeFileSync(common, readFileSync(common, "utf8").replace(`POMAR_LOCAL_DATA="${sb.localData}"`, `POMAR_LOCAL_DATA="${linkParent}"`));
   const r = runTry(sb, scenario());
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /symbolic link/);
-  assert.ok(existsSync(path.join(realParent, "pomar teste", "pr-7", "keep.txt")));
+  assert.ok(existsSync(path.join(realParent, "pomar-teste", "pr-7", "keep.txt")));
 });
 
 test("links: try refuses a symlinked pr folder and a symlinked scratch folder", { skip }, () => {
@@ -568,14 +623,14 @@ test("links: restore refuses a symlinked base folder", { skip }, () => {
 test("links: clean-test refuses a symlinked parent component", { skip }, () => {
   const sb = makeSandbox("link-clean-parent");
   const realParent = path.join(sb.root, "real");
-  mkdirSync(path.join(realParent, "pomar teste"), { recursive: true });
+  mkdirSync(path.join(realParent, "pomar-teste"), { recursive: true });
   const linkParent = path.join(sb.root, "linkparent");
   symlinkSync(realParent, linkParent);
   const common = path.join(sb.scriptsDir, "common.sh");
-  writeFileSync(common, readFileSync(common, "utf8").replace(`POMAR_TEST_DIR="${sb.testDir}"`, `POMAR_TEST_DIR="${linkParent}/pomar teste"`));
+  writeFileSync(common, readFileSync(common, "utf8").replace(`POMAR_LOCAL_DATA="${sb.localData}"`, `POMAR_LOCAL_DATA="${linkParent}"`));
   const { r, rmCalls } = runClean(sb, "y\n");
   assert.notEqual(r.status, 0);
-  assert.ok(existsSync(path.join(realParent, "pomar teste")));
+  assert.ok(existsSync(path.join(realParent, "pomar-teste")));
   assert.equal(rmCalls, "");
 });
 
@@ -632,4 +687,186 @@ test("tool path: the Git utility dirs are also first for restore and node-tests 
   const r = spawnSync("sh", [probe], { encoding: "utf8", env: { PATH: `${hostileDir}:${process.env.PATH}` } });
   assert.equal(r.stdout.trim(), "GIT_UTIL");
   assert.ok(!existsSync(marker));
+});
+
+test("try: saves the verified hash next to the stored exe and rechecks it at the final path", { skip }, () => {
+  const sb = makeSandbox("savehash");
+  const r = runTry(sb, scenario());
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(path.join(sb.testDir, "pr-7", "pomar.exe.sha256"), "utf8").trim(), EXE_HASH);
+});
+
+test("try: an exe that changes between the staging hash and the final-path hash is never run", { skip }, () => {
+  const sb = makeSandbox("finalrecheck");
+  const dir = path.join(sb.root, "hashbin");
+  mkdirSync(dir);
+  const counter = path.join(sb.root, "hash-calls");
+  writeFileSync(
+    path.join(dir, "sha256sum"),
+    `#!/bin/sh\nn=$(cat "${counter}" 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > "${counter}"\nif [ "$n" -ge 2 ]; then echo "${"0".repeat(64)}  $1"; else /usr/bin/shasum -a 256 "$1"; fi\n`,
+  );
+  chmodSync(path.join(dir, "sha256sum"), 0o755);
+  writeFileSync(path.join(sb.toolDir, "sha256sum"), readFileSync(path.join(dir, "sha256sum")), { mode: 0o755 });
+  writeGhStub(sb, scenario());
+  const r = spawnSync("sh", [path.join(sb.scriptsDir, "try-pr.sh")], { encoding: "utf8", env: { PATH: `${sb.binDir}:${process.env.PATH}`, PR: "7" } });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /differs from the verified hash/);
+  assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+  assert.ok(!existsSync(path.join(sb.testDir, "pr-7", "pomar.exe")));
+});
+
+function stubOtherOwner(sb) {
+  writeFileSync(path.join(sb.toolDir, "id"), "#!/bin/sh\necho 99999\n");
+  chmodSync(path.join(sb.toolDir, "id"), 0o755);
+  writeFileSync(path.join(sb.toolDir, "stat"), "#!/bin/sh\nexit 1\n");
+  chmodSync(path.join(sb.toolDir, "stat"), 0o755);
+}
+
+test("owner: every script refuses an existing test folder owned by someone else", { skip }, () => {
+  for (const script of ["test-config.sh", "restore.sh", "try-pr.sh"]) {
+    const sb = makeSandbox("owner");
+    mkdirSync(sb.testDir);
+    stubOtherOwner(sb);
+    writeGhStub(sb, scenario());
+    const r = spawnSync("sh", [path.join(sb.scriptsDir, script)], { encoding: "utf8", cwd: sb.root, env: { PATH: `${sb.binDir}:${process.env.PATH}`, PR: "7" } });
+    assert.notEqual(r.status, 0, script);
+    assert.match(r.stderr, /not owned by the current user/, script);
+    assert.deepEqual(readdirSyncSorted(sb.testDir), [], script);
+    assert.equal(ghCalls(sb), "", script);
+  }
+});
+
+test("owner: clean-test refuses a folder owned by someone else and removes nothing", { skip }, () => {
+  const sb = makeSandbox("owner-clean");
+  mkdirSync(path.join(sb.testDir, "pr-1"), { recursive: true });
+  stubOtherOwner(sb);
+  const { r, rmCalls } = runClean(sb, "y\n");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /not owned by the current user/);
+  assert.equal(rmCalls, "");
+  assert.ok(existsSync(path.join(sb.testDir, "pr-1")));
+});
+
+test("owner: a folder owned by the current user is accepted", { skip }, () => {
+  const sb = makeSandbox("owner-ok");
+  mkdirSync(sb.testDir);
+  const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test("location: the test folder is derived from LOCALAPPDATA with forward slashes", { skip }, () => {
+  const probe = path.join(mkdtempSync(path.join(tmpdir(), "pomar-probe-")), "probe.sh");
+  writeFileSync(probe, `#!/bin/sh\nset -eu\n. "${path.join(repoRoot, "tools", "win", "common.sh")}"\necho "$POMAR_TEST_DIR"\n`);
+  const r = spawnSync("sh", [probe], { encoding: "utf8", env: { PATH: process.env.PATH, LOCALAPPDATA: "C:\\Users\\Some One\\AppData\\Local" } });
+  assert.equal(r.stdout.trim(), "C:/Users/Some One/AppData/Local/pomar-teste");
+});
+
+test("location: without LOCALAPPDATA nothing is created and scripts stop", { skip }, () => {
+  const work = mkdtempSync(path.join(tmpdir(), "pomar-nolocal-"));
+  for (const script of ["test-config.sh", "restore.sh", "clean-test.sh"]) {
+    const r = spawnSync("sh", [path.join(repoRoot, "tools", "win", script)], { encoding: "utf8", cwd: work, input: "y\n", env: { PATH: process.env.PATH } });
+    assert.notEqual(r.status, 0, script);
+    assert.match(r.stderr, /LOCALAPPDATA is not set/, script);
+  }
+  assert.deepEqual(readdirSyncSorted(work), []);
+  assert.ok(!existsSync("/pomar-teste"));
+});
+
+const MAIN_SHA = "c".repeat(40);
+
+function mainRun(overrides = {}) {
+  return run({ id: 500, head_sha: MAIN_SHA, head_branch: "main", event: "push", ...overrides });
+}
+
+function mainScenario(overrides = {}) {
+  return scenario({
+    pr: null,
+    runs: [mainRun()],
+    artifacts: [{ name: `pomar-${MAIN_SHA}.exe`, expired: false }],
+    ...overrides,
+  });
+}
+
+test("try-main: runs the latest green push of main, takes the sha from the run, and never reads a PR", { skip }, () => {
+  const sb = makeSandbox("main-happy");
+  const r = runTry(sb, mainScenario({ runs: [mainRun({ id: 400, created_at: "2026-01-01T00:00:00Z", head_sha: "d".repeat(40) }), mainRun({ id: 500, created_at: "2026-01-05T00:00:00Z" })] }), { PR: "not-a-number" }, ["main"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /SHA256 ok/);
+  assert.match(r.stdout, /branch main/);
+  assert.match(r.stdout, /FAKE EXE RAN --config .*pomar-teste\/config.json --keep-taskbar/);
+  assert.doesNotMatch(ghCalls(sb), /pr view/);
+  assert.match(ghCalls(sb), /run download 500 --repo FernandoHaeser\/pomar --name pomar-c{40}\.exe/);
+  assert.match(ghCalls(sb), /runs\?branch=main&event=push/);
+  assert.equal(readFileSync(path.join(sb.testDir, "pr-main", "pomar.exe.sha256"), "utf8").trim(), EXE_HASH);
+});
+
+const mainDecoys = {
+  "event": mainRun({ id: 910, event: "pull_request" }),
+  "branch": mainRun({ id: 911, head_branch: "feat/x" }),
+  "head repository": mainRun({ id: 912, head_repository: { full_name: "someone-else/pomar" } }),
+  "workflow name": mainRun({ id: 913, name: "Release" }),
+  "conclusion": mainRun({ id: 914, conclusion: "failure" }),
+};
+
+for (const [filter, decoy] of Object.entries(mainDecoys)) {
+  test(`try-main: a run differing only by ${filter} is never used`, { skip }, () => {
+    const sb = makeSandbox(`main-decoy-${decoy.id}`);
+    const only = runTry(sb, mainScenario({ runs: [{ ...decoy, created_at: "2026-02-01T00:00:00Z" }] }), {}, ["main"]);
+    assert.notEqual(only.status, 0);
+    assert.match(only.stderr, /no successful CI run/);
+    assert.doesNotMatch(ghCalls(sb), new RegExp(`runs/${decoy.id}/`));
+    const sb2 = makeSandbox(`main-decoy2-${decoy.id}`);
+    const r = runTry(sb2, mainScenario({ runs: [mainRun({ id: 500, created_at: "2026-01-01T00:00:00Z" }), { ...decoy, created_at: "2026-02-01T00:00:00Z" }] }), {}, ["main"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(ghCalls(sb2), new RegExp(`runs/${decoy.id}/`));
+  });
+}
+
+test("try-main: the artifact must be pomar-<run head sha>.exe", { skip }, () => {
+  const sb = makeSandbox("main-artifact");
+  const r = runTry(sb, mainScenario({ artifacts: [{ name: `pomar-${SHA}.exe`, expired: false }] }), {}, ["main"]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /expected pomar-c{40}\.exe/);
+  assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+});
+
+test("try-main: hash mismatch, missing hash and duplicate hash lines stop before running", { skip }, () => {
+  for (const log of [`ts SHA256 ${"f".repeat(64)}\n`, "ts nothing\n", `ts SHA256 ${EXE_HASH}\nts SHA256 ${EXE_HASH}\n`]) {
+    const sb = makeSandbox("main-hash");
+    const r = runTry(sb, mainScenario({ log }), {}, ["main"]);
+    assert.notEqual(r.status, 0, log);
+    assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+    assert.ok(!existsSync(path.join(sb.testDir, "pr-main", "pomar.exe")));
+  }
+});
+
+test("try-main: refuses a symlinked pr-main folder", { skip }, () => {
+  const sb = makeSandbox("main-link");
+  const victim = path.join(sb.root, "victim");
+  mkdirSync(victim);
+  writeFileSync(path.join(victim, "keep.txt"), "keep");
+  mkdirSync(sb.testDir);
+  symlinkSync(victim, path.join(sb.testDir, "pr-main"));
+  const r = runTry(sb, mainScenario(), {}, ["main"]);
+  assert.notEqual(r.status, 0);
+  assert.ok(existsSync(path.join(victim, "keep.txt")));
+});
+
+test("try-main: restore can use the verified main download", { skip }, () => {
+  const sb = makeSandbox("main-restore");
+  assert.equal(runTry(sb, mainScenario(), {}, ["main"]).status, 0);
+  const r = runRestore(sb);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /pr-main\/pomar.exe/);
+});
+
+test("try: PR validation stays and an unknown mode is rejected", { skip }, () => {
+  const sb = makeSandbox("mode");
+  const bad = runTry(sb, scenario(), { PR: "x" }, []);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /usage: make try PR=<number>/);
+  const unknown = runTry(sb, scenario(), {}, ["nightly"]);
+  assert.notEqual(unknown.status, 0);
+  assert.match(unknown.stderr, /usage: try-pr.sh/);
+  assert.equal(ghCalls(sb), "");
 });

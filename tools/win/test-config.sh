@@ -5,6 +5,7 @@ set -eu
 
 require_real_test_dir
 mkdir -p "$POMAR_TEST_DIR"
+chmod 700 "$POMAR_TEST_DIR" 2>/dev/null || true
 require_real_test_dir
 
 if [ -f "$POMAR_TEST_CONFIG" ]; then

@@ -4,7 +4,7 @@ else
 IS_WINDOWS :=
 endif
 
-override TEST_DIR := C:/pomar-teste
+override TEST_DIR := $(subst \,/,$(LOCALAPPDATA))/pomar-teste
 override TEST_CONFIG := $(TEST_DIR)/config.json
 
 export POMAR_REQUIRE_NODE := 1
@@ -44,7 +44,7 @@ define windows_only
 endef
 endif
 
-HELP_TARGETS := help dev check build restore test-config try clean-test
+HELP_TARGETS := help dev check build restore test-config try try-main clean-test
 HELP.help := List the available targets
 HELP.dev := Windows: run with the test config and --keep-taskbar. Mac: explains, runs check
 HELP.check := Mac: tools/mac/check.sh. Windows: fmt, clippy -D warnings, cargo test, node tests
@@ -52,16 +52,17 @@ HELP.build := Windows: cargo build --release --locked -p pomar
 HELP.restore := Windows: pomar.exe --restore-taskbar (built or downloaded exe)
 HELP.test-config := Create the test folder and config.json only if missing
 HELP.try := Windows: run the CI exe of PR=<n> after checking its SHA256 (needs gh)
-HELP.clean-test := Delete only C:/pomar-teste (asks first)
+HELP.try-main := Windows: run the exe of the latest green CI push on main, same checks as try
+HELP.clean-test := Delete only %LOCALAPPDATA%/pomar-teste (asks first)
 
 print_help = $(info Pomar test commands (GNU make):)$(foreach target,$(HELP_TARGETS),$(info $(space)$(space)make $(target): $(HELP.$(target))))
 
 .DEFAULT_GOAL := help
 ifneq ($(filter help,$(if $(MAKECMDGOALS),$(MAKECMDGOALS),help)),)
 $(print_help)
-$(info Test config: $(TEST_CONFIG) - the installed Pomar config is never touched)
+$(info Test config: %LOCALAPPDATA%/pomar-teste/config.json - the installed Pomar config is never touched)
 endif
-.PHONY: help dev check build test-config try restore clean-test
+.PHONY: help dev check build test-config try try-main restore clean-test
 
 Makefile: ;
 
@@ -117,6 +118,13 @@ try:
 ifeq ($(IS_WINDOWS),1)
 	$(require_sh)
 	"$(SH_BIN)" tools/win/try-pr.sh
+endif
+
+try-main:
+	$(windows_only)
+ifeq ($(IS_WINDOWS),1)
+	$(require_sh)
+	"$(SH_BIN)" tools/win/try-pr.sh main
 endif
 
 clean-test:
