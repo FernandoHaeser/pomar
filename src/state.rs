@@ -1,5 +1,6 @@
 use crate::apps::{PinnedApp, resolve_pinned, window_matches};
 use crate::config::{self, BarSettings, Config, DesktopSettings, DockSettings, GlassSettings, LauncherSettings};
+use crate::icon_choice::{self, Chosen, Extracted, GlyphStore, IconMode, IconSources};
 use crate::icon_source::{self, OverrideError, ResolvedOverride};
 use crate::icons::{icon_data_uri, override_data_uri};
 use crate::running;
@@ -109,6 +110,8 @@ struct ItemView {
     id: String,
     name: String,
     icon: Option<String>,
+    #[serde(skip_serializing_if = "IconMode::is_raw")]
+    icon_mode: IconMode,
     running: bool,
     pinned: bool,
 }
@@ -239,6 +242,7 @@ const MAX_CACHED_ICONS: usize = 512;
 struct IconCache {
     entries: HashMap<String, Option<String>>,
     overrides: HashMap<String, Result<String, OverrideError>>,
+    glyphs: GlyphStore,
     warned: HashMap<String, String>,
     backoff: HashMap<String, (String, std::time::Instant)>,
     log_lines: u32,
@@ -248,7 +252,9 @@ impl IconCache {
     fn prune(&mut self) {
         if self.entries.len() > MAX_CACHED_ICONS {
             self.entries.clear();
+            self.glyphs.clear();
         }
+        self.glyphs.prune(MAX_CACHED_ICONS);
         if self.overrides.len() > MAX_CACHED_ICONS {
             self.overrides.clear();
         }
@@ -312,25 +318,83 @@ fn warn_once(cache: &mut IconCache, key: &str, raw: &str, problem: &OverrideErro
     }
 }
 
-fn extracted_icon(cache: &mut IconCache, aumid: Option<&str>, path: &str) -> Option<String> {
-    aumid.and_then(|id| cached_icon(cache, &crate::pins::app_folder_path(id))).or_else(|| cached_icon(cache, path))
+fn extracted_entry(cache: &mut IconCache, aumid: Option<&str>, path: &str) -> Option<Extracted> {
+    if let Some(id) = aumid {
+        let folder = crate::pins::app_folder_path(id);
+        if let Some(uri) = cached_icon(cache, &folder) {
+            return Some(Extracted { key: folder, uri });
+        }
+    }
+    cached_icon(cache, path).map(|uri| Extracted { key: path.to_string(), uri })
 }
 
-fn item_icon(cache: &mut IconCache, config: &Config, exe_key: &str, aumid: Option<&str>, path: &str) -> Option<String> {
-    let key = icon_source::override_key(exe_key);
-    if let Some(applied) = resolve_override(cache, config, exe_key, std::time::Instant::now()) {
-        match cached_override(cache, &applied) {
+struct CacheSources<'a> {
+    cache: &'a mut IconCache,
+    config: &'a Config,
+    exe_key: &'a str,
+    aumid: Option<&'a str>,
+    path: &'a str,
+}
+
+impl IconSources for CacheSources<'_> {
+    fn override_icon(&mut self) -> Option<String> {
+        let key = icon_source::override_key(self.exe_key);
+        let applied = resolve_override(self.cache, self.config, self.exe_key, std::time::Instant::now())?;
+        match cached_override(self.cache, &applied) {
             Ok(icon) => {
-                cache.warned.remove(&key);
-                return Some(icon);
+                self.cache.warned.remove(&key);
+                Some(icon)
             }
             Err(problem) => {
-                let raw = config.icon_overrides.get(&key).cloned().unwrap_or_default();
-                warn_once(cache, &key, &raw, &problem);
+                let raw = self.config.icon_overrides.get(&key).cloned().unwrap_or_default();
+                warn_once(self.cache, &key, &raw, &problem);
+                None
             }
         }
     }
-    extracted_icon(cache, aumid, path)
+
+    fn first_party_glyph(&mut self) -> Option<String> {
+        crate::builtin_icons::builtin_glyph(self.path, self.aumid)
+    }
+
+    fn extracted(&mut self) -> Option<Extracted> {
+        extracted_entry(self.cache, self.aumid, self.path)
+    }
+
+    fn automatic_glyph(&mut self, extracted: &Extracted) -> Option<String> {
+        let mut micros = None;
+        let lookup = self.cache.glyphs.get_or_compute(&extracted.key, crate::icon_glyph::ALGO_VERSION, || {
+            let started = std::time::Instant::now();
+            let result = crate::glyph_image::glyph_data_uri(&extracted.uri);
+            micros = Some(started.elapsed().as_micros());
+            result
+        });
+        if let Some(reason) = &lookup.rejection {
+            crate::log::write(&format!(
+                "glass glyph skipped for {} ({reason}); showing the original icon",
+                extracted.key
+            ));
+            self.cache.log_lines += 1;
+        }
+        if let Some(elapsed) = micros
+            && crate::glass::debug().stats
+        {
+            crate::log::write(&format!(
+                "glass glyph for {}: {elapsed} us ({} computed, {} fell back)",
+                extracted.key, self.cache.glyphs.computed, self.cache.glyphs.rejected
+            ));
+        }
+        lookup.glyph
+    }
+
+    fn generic_glyph(&mut self) -> String {
+        crate::builtin_icons::generic_glyph()
+    }
+}
+
+fn item_icon(cache: &mut IconCache, config: &Config, exe_key: &str, aumid: Option<&str>, path: &str) -> Chosen {
+    let glass = config.dock.glass_icons();
+    icon_choice::choose(glass, &mut CacheSources { cache, config, exe_key, aumid, path })
 }
 
 fn build_items(
@@ -345,10 +409,13 @@ fn build_items(
 
     for app in pinned {
         let window = windows.iter().find(|w| window_matches(app, w.aumid.as_deref(), &w.exe_key));
+        let Chosen { icon, mode: icon_mode } =
+            item_icon(icons, config, &app.exe_key, app.aumid.as_deref(), &app.launch_path);
         items.push(ItemView {
             id: app.exe_key.clone(),
             name: app.name.clone(),
-            icon: item_icon(icons, config, &app.exe_key, app.aumid.as_deref(), &app.launch_path),
+            icon,
+            icon_mode,
             running: window.is_some(),
             pinned: true,
         });
@@ -371,10 +438,13 @@ fn build_items(
             let Some(window) = unpinned.iter().find(|u| &u.exe_key == key) else {
                 continue;
             };
+            let Chosen { icon, mode: icon_mode } =
+                item_icon(icons, config, &window.exe_key, window.aumid.as_deref(), &window.exe_path);
             items.push(ItemView {
                 id: window.exe_key.clone(),
                 name: unpinned_name(window),
-                icon: item_icon(icons, config, &window.exe_key, window.aumid.as_deref(), &window.exe_path),
+                icon,
+                icon_mode,
                 running: true,
                 pinned: false,
             });
@@ -504,9 +574,11 @@ mod tests {
         let second = scratch_file("cache-b", "icon.png", &real_png(2));
         let mut cache = IconCache::default();
         let one =
-            item_icon(&mut cache, &config_with(MISSING_APP, &first.to_string_lossy()), MISSING_APP, None, MISSING_APP);
+            item_icon(&mut cache, &config_with(MISSING_APP, &first.to_string_lossy()), MISSING_APP, None, MISSING_APP)
+                .icon;
         let two =
-            item_icon(&mut cache, &config_with(MISSING_APP, &second.to_string_lossy()), MISSING_APP, None, MISSING_APP);
+            item_icon(&mut cache, &config_with(MISSING_APP, &second.to_string_lossy()), MISSING_APP, None, MISSING_APP)
+                .icon;
         assert!(one.as_deref().is_some_and(|uri| uri.starts_with("data:image/png;base64,")));
         assert_ne!(one, two);
         assert_eq!(cache.log_lines, 0);
@@ -519,8 +591,8 @@ mod tests {
         let path = scratch_file("corrupt", "icon.png", &truncated);
         let config = config_with(MISSING_APP, &path.to_string_lossy());
         let mut cache = IconCache::default();
-        let first = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
-        let second = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        let first = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).icon;
+        let second = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).icon;
         assert_eq!(first, None);
         assert_eq!(second, None);
         assert_eq!(cache.log_lines, 1);
@@ -569,13 +641,92 @@ mod tests {
         let path = scratch_file("svg", "icon.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>");
         let config = config_with(MISSING_APP, &path.to_string_lossy());
         let mut cache = IconCache::default();
-        assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP), None);
-        assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP), None);
+        assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).icon, None);
+        assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).icon, None);
         assert_eq!(cache.log_lines, 1);
         assert!(cache.warned.values().all(|line| line.contains("SVG is not supported")));
         let png = scratch_file("svg-then-png", "icon.png", &real_png(1));
         let config = config_with(MISSING_APP, &png.to_string_lossy());
-        let uri = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).unwrap();
+        let uri = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).icon.unwrap();
         assert!(uri.starts_with("data:image/png;base64,"));
+    }
+
+    fn glass_config() -> Config {
+        let mut config = Config::default();
+        config.dock.icon_style = "glass".into();
+        config
+    }
+
+    #[test]
+    fn original_style_items_serialize_without_an_icon_mode() {
+        let view = ItemView {
+            id: "a".into(),
+            name: "A".into(),
+            icon: Some("data:image/png;base64,AAAA".into()),
+            icon_mode: IconMode::Raw,
+            running: false,
+            pinned: true,
+        };
+        let json = serde_json::to_string(&view).unwrap();
+        assert!(!json.contains("icon_mode"));
+        let glyph = ItemView { icon_mode: IconMode::Glyph, ..view };
+        assert!(serde_json::to_string(&glyph).unwrap().contains("\"icon_mode\":\"glyph\""));
+    }
+
+    #[test]
+    fn glass_style_without_any_icon_shows_the_generic_glyph() {
+        let mut cache = IconCache::default();
+        let chosen = item_icon(&mut cache, &glass_config(), MISSING_APP, None, MISSING_APP);
+        assert_eq!(chosen.mode, IconMode::Glyph);
+        assert_eq!(chosen.icon, Some(crate::builtin_icons::generic_glyph()));
+    }
+
+    #[test]
+    fn glass_style_first_party_glyph_wins_over_extraction() {
+        let mut cache = IconCache::default();
+        let chosen = item_icon(
+            &mut cache,
+            &glass_config(),
+            "c:\\windows\\system32\\cmd.exe",
+            None,
+            "C:\\Windows\\System32\\cmd.exe",
+        );
+        assert_eq!(chosen.mode, IconMode::Glyph);
+        assert!(chosen.icon.is_some_and(|uri| uri.starts_with("data:image/svg+xml;base64,")));
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.glyphs.len(), 0);
+    }
+
+    #[test]
+    fn glass_style_override_is_raw_and_an_invalid_one_falls_into_the_glass_chain() {
+        let good = scratch_file("glass-override", "icon.png", &real_png(1));
+        let mut config = glass_config();
+        config.icon_overrides.insert(icon_source::override_key(MISSING_APP), good.to_string_lossy().to_string());
+        let mut cache = IconCache::default();
+        let chosen = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        assert_eq!(chosen.mode, IconMode::Raw);
+        assert!(chosen.icon.is_some_and(|uri| uri.starts_with("data:image/png;base64,")));
+
+        let bad = scratch_file("glass-bad-override", "icon.png", b"not a png");
+        let mut config = glass_config();
+        config.icon_overrides.insert(icon_source::override_key(MISSING_APP), bad.to_string_lossy().to_string());
+        let mut cache = IconCache::default();
+        let chosen = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        assert_eq!(chosen.mode, IconMode::Glyph);
+        assert_eq!(cache.log_lines, 1);
+        item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
+        assert_eq!(cache.log_lines, 1);
+    }
+
+    #[test]
+    fn prune_drops_computed_glyphs_together_with_the_extracted_entries() {
+        let mut cache = IconCache::default();
+        for index in 0..=MAX_CACHED_ICONS {
+            cache.entries.insert(format!("app{index}"), None);
+        }
+        cache.glyphs.get_or_compute("app0", 1, || Ok("glyph".into()));
+        cache.prune();
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.glyphs.len(), 0);
     }
 }
