@@ -200,6 +200,46 @@ pub fn save_sections(path: &Path, config: &Config) -> std::io::Result<()> {
     })
 }
 
+pub fn load_readonly(path: &Path) -> Result<Config, String> {
+    match read_limited(path)? {
+        None => Ok(Config::default()),
+        Some(_) => load_without_migration(path),
+    }
+}
+
+pub fn save_theme_import(
+    path: &Path,
+    config: &Config,
+    pins: Option<&crate::pins::PinList>,
+    stamp: &str,
+    slug: &str,
+) -> std::io::Result<Option<PathBuf>> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut root, original) = read_root_text(path).map_err(invalid)?;
+    let snapshot = original
+        .as_deref()
+        .map(|text| pomar_core::theme_import::create_snapshot(path, text, stamp, slug))
+        .transpose()?;
+    let object = root.as_object_mut().expect("validated object");
+    object.insert("dock".into(), serde_json::to_value(&config.dock).expect("dock serializes"));
+    object.insert("glass".into(), serde_json::to_value(&config.glass).expect("glass serializes"));
+    object.insert("bar".into(), serde_json::to_value(&config.bar).expect("bar serializes"));
+    if let Some(pins) = pins {
+        object.insert("apps".into(), serde_json::to_value(&pins.apps).expect("apps serialize"));
+        object.insert("pinned_order".into(), serde_json::to_value(&pins.order).expect("order serializes"));
+        object.insert("unpinned".into(), serde_json::to_value(&pins.unpinned).expect("unpinned serialize"));
+    }
+    match write_root(path, &root, original.as_deref()) {
+        Ok(()) => Ok(snapshot),
+        Err(error) => {
+            if let Some(snapshot) = &snapshot {
+                let _ = std::fs::remove_file(snapshot);
+            }
+            Err(error)
+        }
+    }
+}
+
 pub fn save_open_order(path: &Path, order: &[String]) -> std::io::Result<()> {
     update_root(path, |object| {
         object.insert("open_order".into(), serde_json::to_value(order).expect("order serializes"));

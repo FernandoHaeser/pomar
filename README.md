@@ -71,7 +71,7 @@ Roda como um programa comum, sem serviço, driver, administrador nem DLL injetad
   <tr>
     <td valign="top">
       <b>Pacote de tema</b><br>
-      Formato, esquema JSON e validador de um pacote com só configurações e lista de apps, nunca ícones nem arquivos. Veja <a href="docs/theme-bundle.md">docs/theme-bundle.md</a>. Importar pela interface ainda não existe.
+      Formato, esquema JSON e validador de um pacote com só configurações e lista de apps, nunca ícones nem arquivos. Aplique com <code>pomar.exe --import-theme &lt;pasta&gt; [--dry-run]</code>: o <code>--dry-run</code> só mostra o plano e nada é gravado; a importação guarda um snapshot do <code>config.json</code> anterior para restaurar. Veja <a href="docs/theme-bundle.md">docs/theme-bundle.md</a>. Importar pela interface ainda não existe.
     </td>
     <td valign="top">
       <b>Configurações em vidro</b><br>
