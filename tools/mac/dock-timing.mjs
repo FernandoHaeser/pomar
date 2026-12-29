@@ -140,6 +140,7 @@ function runEvents(eventsBinary, name) {
     const child = spawn(eventsBinary, [name], { stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout.on("data", (chunk) => (out += chunk));
+    child.on("error", () => resolve(""));
     child.on("close", () => resolve(out));
   });
 }

@@ -105,7 +105,7 @@ test("AX analysis rejects samples with no reveal", () => {
   assert.throws(() => analyzeAx({ marks: {}, samples }), /unreadable/);
 });
 
-test("CLI exits non-zero and prints no numbers when the recording is unreadable", () => {
+test("CLI exits non-zero and prints no numbers when the recording is unreadable", { skip: process.platform === "win32" }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pomar-timing-test-"));
   try {
     const capture = path.join(dir, "capture.sh");
