@@ -18,9 +18,9 @@ function makeSandbox(name, { roots, realShell = false }) {
   mkdirSync(binDir);
   cpSync(path.join(repoRoot, "tools", "win"), path.join(work, "tools", "win"), { recursive: true });
   const makefile = readFileSync(path.join(repoRoot, "Makefile"), "utf8");
-  const rootsValue = roots.map((r) => r.replaceAll(" ", "?")).join(" ");
-  const patched = makefile.replace(/^GIT_FOR_WINDOWS_ROOTS := .*$/m, `GIT_FOR_WINDOWS_ROOTS := ${rootsValue}`);
-  assert.notEqual(patched, makefile);
+  const rootsValue = (roots ?? []).map((r) => r.replaceAll(" ", "?")).join(" ");
+  const patched = roots === null ? makefile : makefile.replace(/^GIT_FOR_WINDOWS_ROOTS := .*$/m, `GIT_FOR_WINDOWS_ROOTS := ${rootsValue}`);
+  if (roots !== null) assert.notEqual(patched, makefile);
   const shelled = realShell ? patched.replace(/^SHELL := .*$/m, "SHELL := /bin/sh").replace(/^\.SHELLFLAGS := .*$/m, ".SHELLFLAGS := -c") : patched;
   writeFileSync(path.join(work, "Makefile"), shelled);
   const common = path.join(work, "tools", "win", "common.sh");
@@ -188,26 +188,70 @@ test("Windows make does not run git or any program while locating sh, so a plant
   assert.ok(!existsSync(marker));
 });
 
-test("sh lookup derives the Git root from absolute PATH entries holding git.exe and ignores relative ones", { skip }, () => {
+test("sh lookup: an empty git.exe plus a planted bin/sh.exe on PATH is never used or run", { skip }, () => {
   const missingRoot = path.join(realpathSync(tmpdir()), `Pomar Git ${process.pid}L0`);
-  const derivedRoot = path.join(realpathSync(tmpdir()), `Pomar Git ${process.pid}L1`);
-  const sb = makeSandbox("pathderive", { roots: [missingRoot] });
-  const makefilePath = path.join(sb.work, "Makefile");
-  writeFileSync(makefilePath, readFileSync(makefilePath, "utf8").replace("PATH_SEPARATOR := ;", "PATH_SEPARATOR := :"));
-  writeShStub(path.join(derivedRoot, "bin", "sh.exe"));
-  mkdirSync(path.join(derivedRoot, "cmd"), { recursive: true });
-  writeFileSync(path.join(derivedRoot, "cmd", "git.exe"), "");
-  const evilRelative = path.join(sb.work, "evil");
-  mkdirSync(path.join(evilRelative, "bin"), { recursive: true });
-  writeShStub(path.join(evilRelative, "bin", "sh.exe"));
-  writeFileSync(path.join(sb.work, "git.exe"), "");
-  const run = (pathValue) =>
-    spawnSync("make", ["-n", "OS=Windows_NT", "test-config"], { cwd: sb.work, encoding: "utf8", env: { PATH: pathValue } });
-  const ok = run(`.:evil:${path.join(derivedRoot, "cmd")}:${process.env.PATH}`);
-  assert.ok(ok.stdout.includes(`"${derivedRoot}/bin/sh.exe" tools/win/test-config.sh`), ok.stdout + ok.stderr);
-  const onlyRelative = run(`.:${path.join("evil", "bin")}:${process.env.PATH}`);
-  assert.notEqual(onlyRelative.status, 0);
-  assert.match(onlyRelative.stderr, /Git for Windows \(sh.exe\) not found/);
+  const plantedRoot = path.join(realpathSync(tmpdir()), `Pomar Git ${process.pid}L1`);
+  const sb = makeSandbox("planted", { roots: [missingRoot], realShell: true });
+  const marker = path.join(sb.root, "planted-ran");
+  mkdirSync(path.join(plantedRoot, "cmd"), { recursive: true });
+  writeFileSync(path.join(plantedRoot, "cmd", "git.exe"), "");
+  mkdirSync(path.join(plantedRoot, "bin"), { recursive: true });
+  writeFileSync(path.join(plantedRoot, "bin", "sh.exe"), `#!/bin/sh\ntouch "${marker}"\nexec /bin/sh "$@"\n`, { mode: 0o755 });
+  for (const target of ["test-config", "try", "dev", "restore", "clean-test", "try-main"]) {
+    const r = spawnSync("make", ["OS=Windows_NT", target], {
+      cwd: sb.work,
+      encoding: "utf8",
+      env: { PATH: `${path.join(plantedRoot, "cmd")}:${path.join(plantedRoot, "bin")}:${process.env.PATH}` },
+    });
+    assert.notEqual(r.status, 0, target);
+    assert.match(r.stderr, /Git for Windows \(sh.exe\) not found/, target);
+    assert.match(r.stderr, /POMAR_GIT_SH/, target);
+    assert.ok(!existsSync(marker), target);
+  }
+});
+
+test("sh lookup: POMAR_GIT_SH chosen by the owner is used, even with spaces and backslashes", { skip }, () => {
+  const missingRoot = path.join(realpathSync(tmpdir()), `Pomar Git ${process.pid}N0`);
+  const ownerRoot = path.join(realpathSync(tmpdir()), `Owner Git ${process.pid}N1`);
+  const sb = makeSandbox("explicit", { roots: [missingRoot] });
+  writeShStub(path.join(ownerRoot, "bin", "sh.exe"));
+  const viaEnv = spawnSync("make", ["-n", "OS=Windows_NT", "test-config"], { cwd: sb.work, encoding: "utf8", env: { PATH: process.env.PATH, POMAR_GIT_SH: path.join(ownerRoot, "bin", "sh.exe") } });
+  assert.equal(viaEnv.status, 0, viaEnv.stderr);
+  assert.ok(viaEnv.stdout.includes(`"${ownerRoot}/bin/sh.exe" tools/win/test-config.sh`), viaEnv.stdout);
+  const viaBackslash = spawnSync("make", ["-n", "OS=Windows_NT", "test-config"], { cwd: sb.work, encoding: "utf8", env: { PATH: process.env.PATH, POMAR_GIT_SH: `${ownerRoot}/bin/sh.exe`.replaceAll("/", "\\") } });
+  assert.equal(viaBackslash.status, 0, viaBackslash.stderr);
+  assert.ok(viaBackslash.stdout.includes(`"${ownerRoot}/bin/sh.exe"`), viaBackslash.stdout);
+});
+
+test("sh lookup: POMAR_GIT_SH pointing to a missing file stops and names the variable", { skip }, () => {
+  const sb = makeSandbox("explicit-missing", { roots: [] });
+  const r = spawnSync("make", ["-n", "OS=Windows_NT", "test-config"], { cwd: sb.work, encoding: "utf8", env: { PATH: process.env.PATH, POMAR_GIT_SH: "/nonexistent dir/sh.exe" } });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /POMAR_GIT_SH is set to '\/nonexistent dir\/sh.exe' but that file does not exist/);
+});
+
+test("sh lookup: the fixed roots come from ProgramFiles, ProgramW6432 and LOCALAPPDATA/Programs/Git", { skip }, () => {
+  const base = realpathSync(tmpdir());
+  const cases = [
+    { env: { ProgramFiles: path.join(base, `PF ${process.pid}`) }, sh: (e) => path.join(e.ProgramFiles, "Git", "bin", "sh.exe") },
+    { env: { ProgramW6432: path.join(base, `PW ${process.pid}`) }, sh: (e) => path.join(e.ProgramW6432, "Git", "usr", "bin", "sh.exe") },
+    { env: { LOCALAPPDATA: path.join(base, `LA ${process.pid}`) }, sh: (e) => path.join(e.LOCALAPPDATA, "Programs", "Git", "bin", "sh.exe") },
+  ];
+  for (const { env, sh } of cases) {
+    const sb = makeSandbox("fixedroots", { roots: null });
+    const shPath = sh(env);
+    writeShStub(shPath);
+    const r = spawnSync("make", ["-n", "OS=Windows_NT", "test-config"], { cwd: sb.work, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes(`"${shPath}" tools/win/test-config.sh`), r.stdout);
+  }
+});
+
+test("sh lookup: PATH is never consulted", { skip }, () => {
+  const sb = makeSandbox("nopath", { roots: null });
+  const src = readFileSync(path.join(sb.work, "Makefile"), "utf8");
+  assert.doesNotMatch(src, /\$\((PATH|Path)\)/);
+  assert.doesNotMatch(src, /git\.exe/);
 });
 
 test("the test config path in make comes from LOCALAPPDATA with forward slashes", { skip }, () => {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +15,11 @@ const SHA = "a".repeat(40);
 const MERGE_SHA = "b".repeat(40);
 const EXE_BYTES = "#!/bin/sh\necho FAKE EXE RAN \"$@\"\n";
 const EXE_HASH = createHash("sha256").update(EXE_BYTES).digest("hex");
+
+function privateTestDir(sb) {
+  mkdirSync(sb.testDir, { recursive: true });
+  chmodSync(sb.testDir, 0o700);
+}
 
 function makeSandbox(name) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), `pomar-win-${name}-`)));
@@ -306,7 +311,7 @@ test("clean-test: removes exactly the fixed folder after a yes", { skip }, () =>
 test("clean-test: keeps everything on no or empty answer", { skip }, () => {
   for (const input of ["n\n", "\n", ""]) {
     const sb = makeSandbox("clean-no");
-    mkdirSync(sb.testDir, { recursive: true });
+    privateTestDir(sb);
     const { r, rmCalls } = runClean(sb, input);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(existsSync(sb.testDir));
@@ -318,7 +323,7 @@ test("clean-test: ignores TEST_DIR and similar variables from the environment", 
   const sb = makeSandbox("clean-env");
   const victim = path.join(sb.root, "victim");
   mkdirSync(victim);
-  mkdirSync(sb.testDir);
+  privateTestDir(sb);
   const { r, rmCalls } = runClean(sb, "y\n", { TEST_DIR: victim, POMAR_TEST_DIR: victim, PR: victim });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(existsSync(victim));
@@ -367,6 +372,7 @@ test("test-config: creates the config once and keeps an existing one", { skip },
 });
 
 function installDownload(sb, pr, { bytes = EXE_BYTES, savedHash = EXE_HASH, withHashFile = true } = {}) {
+  privateTestDir(sb);
   const dir = path.join(sb.testDir, `pr-${pr}`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, "pomar.exe"), bytes, { mode: 0o755 });
@@ -404,7 +410,7 @@ test("restore: refuses a downloaded exe with no saved hash", { skip }, () => {
   assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
 });
 
-test("restore: prefers the local build over any downloaded exe", { skip }, () => {
+test("restore: prefers the owned local build without any hash check", { skip }, () => {
   const sb = makeSandbox("restore-local");
   installDownload(sb, 3);
   const work = path.join(sb.root, "repo");
@@ -590,7 +596,7 @@ test("links: try refuses a symlinked pr folder and a symlinked scratch folder", 
     const victim = path.join(sb.root, "victim");
     mkdirSync(victim);
     writeFileSync(path.join(victim, "keep.txt"), "keep");
-    mkdirSync(sb.testDir);
+    privateTestDir(sb);
     symlinkSync(victim, path.join(sb.testDir, sub));
     const r = runTry(sb, scenario());
     assert.notEqual(r.status, 0, sub);
@@ -643,7 +649,7 @@ test("links: restore skips an exe inside a symlinked pr folder", { skip }, () =>
   const victim = path.join(sb.root, "victim");
   mkdirSync(victim);
   writeFileSync(path.join(victim, "pomar.exe"), EXE_BYTES, { mode: 0o755 });
-  mkdirSync(sb.testDir);
+  privateTestDir(sb);
   symlinkSync(victim, path.join(sb.testDir, "pr-1"));
   const r = spawnSync("sh", [path.join(sb.scriptsDir, "restore.sh")], { encoding: "utf8", cwd: sb.root });
   assert.notEqual(r.status, 0);
@@ -725,7 +731,7 @@ function stubOtherOwner(sb) {
 test("owner: every script refuses an existing test folder owned by someone else", { skip }, () => {
   for (const script of ["test-config.sh", "restore.sh", "try-pr.sh"]) {
     const sb = makeSandbox("owner");
-    mkdirSync(sb.testDir);
+    privateTestDir(sb);
     stubOtherOwner(sb);
     writeGhStub(sb, scenario());
     const r = spawnSync("sh", [path.join(sb.scriptsDir, script)], { encoding: "utf8", cwd: sb.root, env: { PATH: `${sb.binDir}:${process.env.PATH}`, PR: "7" } });
@@ -749,7 +755,7 @@ test("owner: clean-test refuses a folder owned by someone else and removes nothi
 
 test("owner: a folder owned by the current user is accepted", { skip }, () => {
   const sb = makeSandbox("owner-ok");
-  mkdirSync(sb.testDir);
+  privateTestDir(sb);
   const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
 });
@@ -845,7 +851,7 @@ test("try-main: refuses a symlinked pr-main folder", { skip }, () => {
   const victim = path.join(sb.root, "victim");
   mkdirSync(victim);
   writeFileSync(path.join(victim, "keep.txt"), "keep");
-  mkdirSync(sb.testDir);
+  privateTestDir(sb);
   symlinkSync(victim, path.join(sb.testDir, "pr-main"));
   const r = runTry(sb, mainScenario(), {}, ["main"]);
   assert.notEqual(r.status, 0);
@@ -869,4 +875,135 @@ test("try: PR validation stays and an unknown mode is rejected", { skip }, () =>
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr, /usage: try-pr.sh/);
   assert.equal(ghCalls(sb), "");
+});
+
+function modeOf(file) {
+  return statSync(file).mode & 0o777;
+}
+
+test("private folder: a script-created test folder is mode 0700", { skip }, () => {
+  const sb = makeSandbox("mode-create");
+  const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(modeOf(sb.testDir), 0o700);
+});
+
+test("private folder: an owned but group or world accessible folder is refused by every entry point", { skip }, () => {
+  for (const mode of [0o777, 0o770, 0o750, 0o755, 0o707]) {
+    for (const script of ["test-config.sh", "restore.sh", "try-pr.sh"]) {
+      const sb = makeSandbox("mode-open");
+      privateTestDir(sb);
+      chmodSync(sb.testDir, mode);
+      writeGhStub(sb, scenario());
+      const r = spawnSync("sh", [path.join(sb.scriptsDir, script), ...(script === "try-pr.sh" ? ["main"] : [])], {
+        encoding: "utf8",
+        cwd: sb.root,
+        env: { PATH: `${sb.binDir}:${process.env.PATH}`, PR: "7" },
+      });
+      assert.notEqual(r.status, 0, `${script} ${mode.toString(8)}`);
+      assert.match(r.stderr, /must be private/, `${script} ${mode.toString(8)}`);
+      assert.equal(ghCalls(sb), "", script);
+    }
+  }
+});
+
+test("private folder: mode 0700 is accepted", { skip }, () => {
+  const sb = makeSandbox("mode-ok");
+  privateTestDir(sb);
+  const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+});
+
+function installIcaclsStub(sb, aclOutput) {
+  const calls = path.join(sb.root, "icacls.calls");
+  writeFileSync(path.join(sb.toolDir, "whoami"), "#!/bin/sh\necho 'DESKTOP\\me'\n");
+  chmodSync(path.join(sb.toolDir, "whoami"), 0o755);
+  const outputFile = path.join(sb.root, "icacls.out");
+  writeFileSync(outputFile, aclOutput);
+  writeFileSync(path.join(sb.toolDir, "icacls"), `#!/bin/sh\necho "$*" >> "${calls}"\ncase "$*" in *"/inheritance:r"*) exit 0;; esac\ncat "${outputFile}"\n`);
+  chmodSync(path.join(sb.toolDir, "icacls"), 0o755);
+  return calls;
+}
+
+const goodAcl = (dir) => `${dir} DESKTOP\\me:(OI)(CI)(F)\n${" ".repeat(dir.length)} NT AUTHORITY\\SYSTEM:(OI)(CI)(F)\n${" ".repeat(dir.length)} BUILTIN\\Administrators:(OI)(CI)(F)\n\nSuccessfully processed 1 files; Failed processing 0 files\n`;
+
+test("windows ACL: creation removes inheritance and grants only the user, SYSTEM and Administrators", { skip }, () => {
+  const sb = makeSandbox("acl-create");
+  const calls = installIcaclsStub(sb, goodAcl(sb.testDir));
+  const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const log = readFileSync(calls, "utf8");
+  assert.match(log, /\/inheritance:r \/grant:r DESKTOP\\me:\(OI\)\(CI\)F \*S-1-5-18:\(OI\)\(CI\)F \*S-1-5-32-544:\(OI\)\(CI\)F/);
+  assert.doesNotMatch(log, /Everyone|Users|Authenticated/);
+});
+
+test("windows ACL: a correct ACL is accepted before try, try-main and restore", { skip }, () => {
+  for (const args of [[], ["main"]]) {
+    const sb = makeSandbox("acl-good");
+    privateTestDir(sb);
+    installIcaclsStub(sb, goodAcl(sb.testDir));
+    const r = runTry(sb, args.length ? mainScenario() : scenario(), {}, args);
+    assert.equal(r.status, 0, r.stderr);
+  }
+});
+
+test("windows ACL: any other principal on the folder is refused before try, try-main, restore and test-config", { skip }, () => {
+  for (const extra of ["BUILTIN\\Users:(OI)(CI)(M)", "Everyone:(OI)(CI)(R)", "DESKTOP\\other:(OI)(CI)(F)", "NT AUTHORITY\\Authenticated Users:(I)(OI)(CI)(M)"]) {
+    for (const script of ["test-config.sh", "restore.sh", "try-pr.sh", "try-main"]) {
+      const sb = makeSandbox("acl-bad");
+      privateTestDir(sb);
+      installIcaclsStub(sb, `${goodAcl(sb.testDir)}${" ".repeat(10)} ${extra}\n`);
+      writeGhStub(sb, scenario());
+      const isMain = script === "try-main";
+      const r = spawnSync("sh", [path.join(sb.scriptsDir, isMain ? "try-pr.sh" : script), ...(isMain ? ["main"] : [])], {
+        encoding: "utf8",
+        cwd: sb.root,
+        env: { PATH: `${sb.binDir}:${process.env.PATH}`, PR: "7" },
+      });
+      assert.notEqual(r.status, 0, `${script} ${extra}`);
+      assert.match(r.stderr, /grants access to other principals/, `${script} ${extra}`);
+      assert.equal(ghCalls(sb), "", script);
+    }
+  }
+});
+
+test("restore: re-verifies the hash of the selected exe right before exec", { skip }, () => {
+  const sb = makeSandbox("restore-lasthash");
+  installDownload(sb, 3);
+  const counter = path.join(sb.root, "hash-calls");
+  writeFileSync(
+    path.join(sb.toolDir, "sha256sum"),
+    `#!/bin/sh\nn=$(cat "${counter}" 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > "${counter}"\nif [ "$n" -ge 2 ]; then echo "${"0".repeat(64)}  $1"; else /usr/bin/shasum -a 256 "$1"; fi\n`,
+    { mode: 0o755 },
+  );
+  const r = runRestore(sb);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /changed after it was selected/);
+  assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+});
+
+test("restore: a local build not owned by the current user is skipped in favor of a verified download", { skip }, () => {
+  const sb = makeSandbox("restore-foreign-local");
+  installDownload(sb, 3);
+  const work = path.join(sb.root, "repo");
+  mkdirSync(path.join(work, "target", "release"), { recursive: true });
+  writeFileSync(path.join(work, "target", "release", "pomar.exe"), '#!/bin/sh\necho LOCAL BUILD "$@"\n', { mode: 0o755 });
+  writeFileSync(path.join(sb.toolDir, "stat"), '#!/bin/sh\ncase "$*" in *target/release*) echo 99999;; *) exit 1;; esac\n', { mode: 0o755 });
+  const r = runRestore(sb, work);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /not owned by the current user/);
+  assert.match(r.stdout, /FAKE EXE RAN --restore-taskbar/);
+  assert.doesNotMatch(r.stdout, /LOCAL BUILD/);
+});
+
+test("restore: an owned local build runs without a hash check", { skip }, () => {
+  const sb = makeSandbox("restore-owned-local");
+  privateTestDir(sb);
+  const work = path.join(sb.root, "repo");
+  mkdirSync(path.join(work, "target", "release"), { recursive: true });
+  writeFileSync(path.join(work, "target", "release", "pomar.exe"), '#!/bin/sh\necho LOCAL BUILD "$@"\n', { mode: 0o755 });
+  const r = runRestore(sb, work);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /local build, no hash check/);
+  assert.match(r.stdout, /LOCAL BUILD --restore-taskbar/);
 });

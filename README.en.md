@@ -186,10 +186,10 @@ GNU make. On Windows install it with `winget install ezwinports.make` plus Git f
 | `make test-config` | Creates `%LOCALAPPDATA%\pomar-teste\config.json` only if missing (per-user folder; refuses a folder owned by someone else) |
 | `make try PR=<n>` | Windows: downloads `pomar-<sha>.exe` from the latest green CI run of the PR (needs `gh`), verifies its SHA256 against the log of the `check` job of the same run (fails on zero or several hash lines), stores the hash next to the exe, rechecks it at the final path, and only then runs it with the test config. Only PRs whose branch lives in `FernandoHaeser/pomar` are accepted |
 | `make try-main` | Windows: like `try` but for the latest green push CI run of branch `main`; the artifact is `pomar-<run sha>.exe`, with the same SHA256 checks |
-| `make restore` | Windows: `pomar.exe --restore-taskbar`; uses the local build if present, otherwise a downloaded exe whose hash matches the one `try` saved |
+| `make restore` | Windows: `pomar.exe --restore-taskbar`; uses the local build if present (no hash check, only if owned by your user), otherwise a downloaded exe whose hash matches the one `try` saved |
 | `make clean-test` | Deletes only `%LOCALAPPDATA%\pomar-teste` (asks first) |
 
-These commands never touch `%APPDATA%\Pomar\config.json`. `make` finds the Git for Windows `sh.exe` by itself (default folders, or derived from `git.exe`), so `sh` does not need to be on PATH. If it is not found, it stops with a message to install Git for Windows. An unknown target prints the command list.
+These commands never touch `%APPDATA%\Pomar\config.json`. `make` looks for the Git for Windows `sh.exe` only in fixed folders (`%ProgramFiles%\Git`, `%ProgramW6432%\Git` and `%LOCALAPPDATA%\Programs\Git`), never through PATH or the current folder. If Git lives elsewhere, set `POMAR_GIT_SH` to the full path of its `sh.exe`; if nothing is found `make` stops and names `POMAR_GIT_SH`. The test folder is kept private (ACL for your user, SYSTEM and Administrators only) and the commands refuse it if anyone else has access. `make restore` prefers the local build `target\release\pomar.exe` **without a hash check** (it trusts what you compiled yourself, as long as the file is owned by your user); only without a local build does it use a downloaded exe, and then it rechecks the hash right before running it. An unknown target prints the command list.
 
 ## Configuration
 

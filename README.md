@@ -222,10 +222,10 @@ Para gerar o instalador e o zip: `scripts\build-installer.ps1` (saída em `dist\
 | `make test-config` | Cria `%LOCALAPPDATA%\pomar-teste\config.json` só se não existir (pasta só sua; recusa uma pasta que seja de outro usuário) |
 | `make try PR=<n>` | Windows: baixa o `pomar-<sha>.exe` do último CI verde do PR (precisa do `gh`), confere o SHA256 contra o log do job `check` do mesmo run (falha se houver zero ou mais de uma linha de hash) guarda o hash ao lado do exe, confere de novo no caminho final e só então executa com a config de teste. Aceita só PRs com branch em `FernandoHaeser/pomar` |
 | `make try-main` | Windows: igual ao `try`, mas para o último CI verde (push) da branch `main`; o artifact é `pomar-<sha do run>.exe`, com o mesmo conferimento de SHA256 |
-| `make restore` | Windows: `pomar.exe --restore-taskbar`; usa a build local se existir, senão um exe baixado cujo hash bate com o que o `try` guardou |
+| `make restore` | Windows: `pomar.exe --restore-taskbar`; usa a build local se existir (sem checar hash, só se for do seu usuário), senão um exe baixado cujo hash bate com o que o `try` guardou |
 | `make clean-test` | Apaga só `%LOCALAPPDATA%\pomar-teste` (pergunta antes) |
 
-Os comandos de teste nunca tocam em `%APPDATA%\Pomar\config.json`. O `make` acha o `sh.exe` do Git para Windows sozinho (pastas padrão ou a partir do `git.exe`), sem precisar do `sh` no PATH. Se não achar, para com a mensagem para instalar o Git para Windows. `make` com um alvo desconhecido mostra a lista de comandos.
+Os comandos de teste nunca tocam em `%APPDATA%\Pomar\config.json`. O `make` acha o `sh.exe` do Git para Windows só nas pastas fixas (`%ProgramFiles%\Git`, `%ProgramW6432%\Git` e `%LOCALAPPDATA%\Programs\Git`), nunca pelo PATH nem pela pasta atual. Se o Git estiver em outro lugar, defina `POMAR_GIT_SH` com o caminho completo do `sh.exe`; se nada for achado, o `make` para e cita `POMAR_GIT_SH`. A pasta de teste fica privada (ACL só do seu usuário, SYSTEM e Administradores) e os comandos recusam a pasta se outro usuário tiver acesso. O `make restore` prefere a build local `target\release\pomar.exe` **sem checar hash** (confia no que você mesmo compilou, desde que o arquivo seja do seu usuário); só sem build local ele usa um exe baixado, e então reconfere o hash antes de executar. `make` com um alvo desconhecido mostra a lista de comandos.
 
 ### Barra de tarefas, bandeja e ajustes
 

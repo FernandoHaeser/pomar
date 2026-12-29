@@ -11,10 +11,11 @@ export POMAR_REQUIRE_NODE := 1
 
 empty :=
 space := $(empty) $(empty)
-GIT_FOR_WINDOWS_ROOTS := C:/Program?Files/Git C:/Program?Files?(x86)/Git
+ROOT_PROGRAM_FILES := $(if $(ProgramFiles),$(subst $(space),?,$(subst \,/,$(ProgramFiles)))/Git)
+ROOT_PROGRAM_W6432 := $(if $(ProgramW6432),$(subst $(space),?,$(subst \,/,$(ProgramW6432)))/Git)
+ROOT_LOCAL_PROGRAMS := $(if $(LOCALAPPDATA),$(subst $(space),?,$(subst \,/,$(LOCALAPPDATA)))/Programs/Git)
+GIT_FOR_WINDOWS_ROOTS := $(ROOT_PROGRAM_FILES) $(ROOT_PROGRAM_W6432) $(ROOT_LOCAL_PROGRAMS)
 SH_RELATIVE_PATHS := bin/sh.exe usr/bin/sh.exe
-
-PATH_SEPARATOR := ;
 
 ifeq ($(IS_WINDOWS),1)
 SYSTEM_ROOT := $(if $(SystemRoot),$(subst \,/,$(SystemRoot)),C:/Windows)
@@ -22,15 +23,12 @@ SHELL := $(SYSTEM_ROOT)/System32/cmd.exe
 .SHELLFLAGS := /c
 SH_CANDIDATES := $(foreach root,$(GIT_FOR_WINDOWS_ROOTS),$(addprefix $(root)/,$(SH_RELATIVE_PATHS)))
 SH_FOUND := $(firstword $(foreach candidate,$(SH_CANDIDATES),$(if $(wildcard $(candidate)),$(candidate))))
-ifeq ($(SH_FOUND),)
-PATH_ENTRIES := $(filter %:/% /%,$(subst $(PATH_SEPARATOR),$(space),$(subst $(space),?,$(subst \,/,$(if $(PATH),$(PATH),$(Path))))))
-GIT_DIRS := $(foreach entry,$(PATH_ENTRIES),$(if $(wildcard $(entry)/git.exe),$(entry)))
-GIT_ROOTS := $(patsubst %/cmd,%,$(patsubst %/bin,%,$(patsubst %/usr/bin,%,$(patsubst %/mingw64/bin,%,$(GIT_DIRS)))))
-SH_CANDIDATES := $(foreach root,$(GIT_ROOTS),$(addprefix $(root)/,$(SH_RELATIVE_PATHS)))
-SH_FOUND := $(firstword $(foreach candidate,$(SH_CANDIDATES),$(if $(wildcard $(candidate)),$(candidate))))
+ifneq ($(POMAR_GIT_SH),)
+POMAR_GIT_SH_PATH := $(subst $(space),?,$(subst \,/,$(POMAR_GIT_SH)))
+SH_FOUND := $(if $(wildcard $(POMAR_GIT_SH_PATH)),$(POMAR_GIT_SH_PATH),$(error POMAR_GIT_SH is set to '$(POMAR_GIT_SH)' but that file does not exist))
 endif
 SH_BIN := $(subst ?, ,$(SH_FOUND))
-require_sh = $(if $(SH_BIN),,$(error Git for Windows (sh.exe) not found. Install it from https://git-scm.com/download/win and run make again))
+require_sh = $(if $(SH_BIN),,$(error Git for Windows (sh.exe) not found in the standard folders. Install it from https://git-scm.com/download/win or set POMAR_GIT_SH to the full path of its sh.exe))
 else
 require_sh =
 endif
