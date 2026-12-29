@@ -16,6 +16,10 @@ src/
   config.rs       leitura, validação, valores padrão e arquivo padrão do usuário
   apps.rs         resolve itens fixados (pasta de atalhos + lista), resolve .lnk
   icons.rs        extrai ícone de .exe/.lnk e converte para PNG (base64)
+  icon_glyph.rs   algoritmo puro que transforma o PNG extraído em máscara e sombreado de glifo
+  glyph_image.rs  decodifica o PNG do cache, chama o algoritmo e codifica o glifo em PNG
+  icon_choice.rs  precedência do ícone de cada item (modo original ou vidro) e cache de glifos
+  builtin_icons.rs ícones e glifos próprios embutidos (`assets/glyphs/*.svg`)
   running.rs      enumera janelas de nível superior e agrupa por executável
   shelf.rs        janela Win32 com acrílico e cantos arredondados atrás do WebView
   appbar.rs       registro de appbar (reserva da área de trabalho)
@@ -31,7 +35,7 @@ ui/
 ### Fluxo de dados
 
 1. `config.rs` carrega o JSON e `apps.rs` monta a lista de itens fixados (nome, caminho do executável, argumentos).
-2. `icons.rs` extrai o ícone de cada item uma vez e guarda em cache por caminho.
+2. `icons.rs` extrai o ícone de cada item uma vez e guarda em cache por caminho. Com `dock.icon_style = "glass"`, `icon_choice.rs` escolhe a fonte na ordem: `icon_overrides` válido (sem azulejo), glifo próprio do app, glifo calculado por `icon_glyph.rs` a partir do PNG em cache, ícone extraído e, por fim, o glifo genérico. O glifo calculado é cacheado por `(caminho, versão do algoritmo)` e é descartado junto com o cache de ícones; trocar o estilo não extrai nem recalcula nada que já esteja em cache. O item chega à UI com `icon_mode: "glyph"` (ausente quando o ícone é bruto) e a UI desenha o azulejo em CSS.
 3. Uma thread de observação (`running.rs`) consulta as janelas abertas a cada segundo e, se mudar o conjunto de apps em execução, ou o arquivo de config, envia um evento ao loop principal.
 4. O loop principal entrega ao WebView um JSON `{items, settings}`; a UI renderiza.
 5. Clique na UI manda `{type: "activate", id}` por IPC; `launch.rs` ativa a janela do app se ele já roda, senão abre.

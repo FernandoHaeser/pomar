@@ -246,6 +246,7 @@ pub fn apply_setting(config: &mut Config, key: &str, value: &serde_json::Value) 
         "dock.magnify_radius" => number.map(|v| config.dock.magnify_radius = v as f32).is_some(),
         "dock.margin" => number.map(|v| config.dock.margin = v.round().clamp(0.0, 4096.0) as u32).is_some(),
         "dock.position" => text.map(|v| config.dock.position = v.to_string()).is_some(),
+        "dock.icon_style" => text.map(|v| config.dock.icon_style = v.to_string()).is_some(),
         "dock.auto_hide" => flag.map(|v| config.dock.auto_hide = v).is_some(),
         "dock.auto_hide_delay_ms" => {
             number.map(|v| config.dock.auto_hide_delay_ms = v.round().clamp(0.0, 2000.0) as u32).is_some()
@@ -700,6 +701,47 @@ mod tests {
         assert_eq!(saved["custom"], 1);
         assert_eq!(saved["dock"]["icon_size"], 72);
         assert_eq!(saved["icon_overrides"][" C:/Apps/Chrome.EXE "], " C:\\i\\c.png ");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_without_icon_style_loads_as_original() {
+        let legacy: Config = serde_json::from_str(r#"{"dock":{"icon_size":64}}"#).unwrap();
+        assert_eq!(legacy.dock.icon_style, "original");
+        assert!(!legacy.dock.glass_icons());
+        assert_eq!(Config::default().dock.icon_style, "original");
+    }
+
+    #[test]
+    fn unknown_icon_style_falls_back_to_original() {
+        let dock = DockSettings { icon_style: "neon".into(), ..Default::default() }.sanitized();
+        assert_eq!(dock.icon_style, "original");
+        let glass = DockSettings { icon_style: "glass".into(), ..Default::default() }.sanitized();
+        assert!(glass.glass_icons());
+    }
+
+    #[test]
+    fn apply_setting_accepts_icon_style_text_only() {
+        let mut config = Config::default();
+        assert!(apply_setting(&mut config, "dock.icon_style", &serde_json::json!("glass")));
+        assert_eq!(config.dock.icon_style, "glass");
+        assert!(!apply_setting(&mut config, "dock.icon_style", &serde_json::json!(true)));
+        assert!(!apply_setting(&mut config, "dock.icon_style", &serde_json::json!(3)));
+        assert_eq!(config.dock.icon_style, "glass");
+    }
+
+    #[test]
+    fn icon_style_survives_save_sections_with_unknown_keys_kept() {
+        let (dir, path) = scratch("icon-style");
+        std::fs::write(&path, r#"{"custom":1,"dock":{"icon_style":"original"}}"#).unwrap();
+        let mut config = Config::default();
+        config.dock.icon_style = "glass".into();
+        save_sections(&path, &config).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["custom"], 1);
+        assert_eq!(saved["dock"]["icon_style"], "glass");
+        let reloaded = load(&path).unwrap();
+        assert!(reloaded.dock.glass_icons());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

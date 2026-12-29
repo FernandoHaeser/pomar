@@ -126,14 +126,7 @@
       button.className = "item";
       button.type = "button";
       button.setAttribute("aria-label", item.name);
-      const image = document.createElement("img");
-      image.className = "icon";
-      image.alt = "";
-      image.draggable = false;
-      image.src = item.icon || FALLBACK_ICON;
-      image.addEventListener("error", () => {
-        image.src = FALLBACK_ICON;
-      });
+      const image = buildIcon(item);
       const dot = document.createElement("div");
       dot.className = "dot";
       button.appendChild(image);
@@ -164,6 +157,34 @@
     }
     animateRearrangement(before);
     reportLayout();
+  }
+
+  function buildIcon(item) {
+    if (DockGeometry.iconMode(item) === "glyph") return buildGlassIcon(item);
+    const image = document.createElement("img");
+    image.className = "icon";
+    image.alt = "";
+    image.draggable = false;
+    image.src = item.icon || FALLBACK_ICON;
+    image.addEventListener("error", () => {
+      image.src = FALLBACK_ICON;
+    });
+    return image;
+  }
+
+  function buildGlassIcon(item) {
+    const tile = document.createElement("div");
+    tile.className = "icon glass";
+    const glyph = document.createElement("img");
+    glyph.className = "glyph";
+    glyph.alt = "";
+    glyph.draggable = false;
+    glyph.src = item.icon || FALLBACK_ICON;
+    glyph.addEventListener("error", () => {
+      tile.classList.add("broken");
+    });
+    tile.appendChild(glyph);
+    return tile;
   }
 
   const REARRANGE_MS = 240;

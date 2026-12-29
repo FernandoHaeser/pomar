@@ -136,9 +136,13 @@
     return icon.length + ":" + hash.toString(16);
   }
 
-  function itemKey(item) {
-    return [item.id, item.name, item.pinned, iconFingerprint(item.icon)].join("|");
+  function iconMode(item) {
+    return item.icon_mode === "glyph" ? "glyph" : "raw";
   }
 
-  return { iconFingerprint, itemKey, layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter, gripMotion, gripTransform, outwardSign, removalDistance, isRemoval, outwardShift, resizeLimits, clampSize };
+  function itemKey(item) {
+    return [item.id, item.name, item.pinned, iconMode(item), iconFingerprint(item.icon)].join("|");
+  }
+
+  return { iconFingerprint, iconMode, itemKey, layoutShifts, fitIconSize, glassGrowth, crossReach, reorderTarget, reorderShift, movedOrder, iconTransform, dotTranslate, dotCenter, iconCenter, gripMotion, gripTransform, outwardSign, removalDistance, isRemoval, outwardShift, resizeLimits, clampSize };
 });
