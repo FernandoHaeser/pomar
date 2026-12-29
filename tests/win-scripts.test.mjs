@@ -422,11 +422,13 @@ test("trust filter: expired artifact is never used", { skip }, () => {
 });
 
 test("trust filter: artifact name must be pomar-<40 hex>.exe", { skip }, () => {
-  for (const name of ["pomar-latest.exe", `pomar-${SHA}.zip`, `evil-${SHA}.exe`, `pomar-${SHA}.exe.bak`, `xpomar-${SHA}.exe`]) {
-    const sb = makeSandbox("artname");
-    const r = runTry(sb, scenario({ artifacts: [{ name, expired: false }] }));
-    assert.notEqual(r.status, 0, name);
-    assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+  for (const event of ["push", "pull_request"]) {
+    for (const name of ["pomar-latest.exe", `pomar-${SHA}.zip`, `evil-${SHA}.exe`, `pomar-${SHA}.exe.bak`, `xpomar-${SHA}.exe`, `pomar-${SHA.toUpperCase()}.exe`]) {
+      const sb = makeSandbox("artname");
+      const r = runTry(sb, scenario({ runs: [run({ event })], artifacts: [{ name, expired: false }] }));
+      assert.notEqual(r.status, 0, `${event} ${name}`);
+      assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+    }
   }
 });
 
@@ -440,7 +442,7 @@ test("trust filter: only the successful check job is used", { skip }, () => {
 });
 
 test("trust filter: a hash line from a non-matching format is not accepted", { skip }, () => {
-  for (const log of [`ts SHA256: ${EXE_HASH}\n`, `ts sha256 ${EXE_HASH}\n`, `ts SHA256 ${EXE_HASH.slice(1)}\n`, `ts SHA256 ${EXE_HASH}0\n`, `ts SHA256 ${EXE_HASH.toUpperCase()}\n`]) {
+  for (const log of [`ts SHA256: ${EXE_HASH}\n`, `ts sha256 ${EXE_HASH}\n`, `ts SHA256 ${EXE_HASH.slice(1)}\n`, `ts SHA256 ${EXE_HASH}0\n`, `ts SHA256 ${EXE_HASH} trailing\n`, `ts SHA256 ${EXE_HASH}\textra\n`, `ts SHA256 ${EXE_HASH.toUpperCase()}\n`]) {
     const sb = makeSandbox("hashfmt");
     const r = runTry(sb, scenario({ log }));
     assert.notEqual(r.status, 0, log);
@@ -585,3 +587,15 @@ test("links: clean-test refuses a symlinked parent component", { skip }, () => {
 function readdirSyncSorted(dir) {
   return readdirSync(dir).sort();
 }
+
+test("links: restore skips an exe inside a symlinked pr folder", { skip }, () => {
+  const sb = makeSandbox("link-restore-sub");
+  const victim = path.join(sb.root, "victim");
+  mkdirSync(victim);
+  writeFileSync(path.join(victim, "pomar.exe"), EXE_BYTES, { mode: 0o755 });
+  mkdirSync(sb.testDir);
+  symlinkSync(victim, path.join(sb.testDir, "pr-1"));
+  const r = spawnSync("sh", [path.join(sb.scriptsDir, "restore.sh")], { encoding: "utf8", cwd: sb.root });
+  assert.notEqual(r.status, 0);
+  assert.doesNotMatch(r.stdout, /FAKE EXE RAN/);
+});

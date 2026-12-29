@@ -9,6 +9,7 @@ exe=""
 for candidate in "target/release/pomar.exe" "$POMAR_TEST_DIR"/pr-*/pomar.exe; do
   [ -f "$candidate" ] || continue
   [ ! -L "$candidate" ] || continue
+  [ ! -L "${candidate%/*}" ] || continue
   if [ -z "$exe" ] || [ "$candidate" -nt "$exe" ]; then
     exe="$candidate"
   fi
