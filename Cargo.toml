@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "installer"]
+members = [".", "installer", "crates/pomar-core"]
 
 [package]
 name = "pomar"

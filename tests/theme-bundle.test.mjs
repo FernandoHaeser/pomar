@@ -185,6 +185,23 @@ test('the schema forbids path, command and asset fields everywhere', () => {
   walk(schema);
 });
 
+test('schema limits match the constants of the Rust reader', () => {
+  const source = readFileSync(join(root, 'crates', 'pomar-core', 'src', 'theme.rs'), 'utf8');
+  const constant = (name) => {
+    const match = source.match(new RegExp(`pub const ${name}: [a-z0-9]+ = ([0-9 *]+);`));
+    assert.ok(match, name);
+    return match[1].split('*').reduce((total, part) => total * Number(part.trim()), 1);
+  };
+  assert.equal(constant('MAX_APPS'), schema.properties.apps.maxItems);
+  assert.equal(constant('MAX_NAME_CHARS'), schema.properties.name.maxLength);
+  const app = schema.properties.apps.items.properties;
+  assert.equal(constant('MAX_LABEL_CHARS'), app.label.maxLength);
+  assert.equal(constant('MAX_SOURCE_ID_CHARS'), app.source_id.maxLength);
+  assert.equal(constant('MAX_ORDER'), app.order.maximum);
+  assert.equal(constant('MAX_THEME_FILE_BYTES'), maxThemeFileBytes);
+  assert.equal(constant('FORMAT_VERSION'), schema.properties.format_version.const);
+});
+
 test('schema ranges match the sanitizers of the dock, glass and bar settings', () => {
   const settings = readFileSync(join(root, 'src', 'config_schema.rs'), 'utf8');
   const clamp = (field) => {

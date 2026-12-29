@@ -1613,6 +1613,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pomar-core"
+version = "0.0.1-rc.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "pomar-installer"
 version = "0.0.1-rc.1"
 dependencies = [
