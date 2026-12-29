@@ -136,6 +136,21 @@ cargo build --release
 
 Para gerar o instalador e o zip: `scripts\build-installer.ps1` (saída em `dist\`).
 
+**Atalhos com `make`** (GNU make; no Windows, `winget install ezwinports.make` e Git para Windows; funciona no PowerShell, no cmd e no Git Bash; sem `make`, use os comandos `cargo` acima):
+
+| Comando | O que faz |
+|---|---|
+| `make` ou `make help` | Lista os comandos |
+| `make dev` | Windows: roda uma build release com a config de teste `C:/pomar-teste/config.json` e `--keep-taskbar`. No Mac avisa que só roda no Windows e executa `make check` |
+| `make check` | Mac: `tools/mac/check.sh`. Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test` e testes Node |
+| `make build` | Windows: `cargo build --release --locked -p pomar` |
+| `make test-config` | Cria `C:/pomar-teste/config.json` só se não existir |
+| `make try PR=<n>` | Windows: baixa o `pomar-<sha>.exe` do último CI verde do PR (precisa do `gh`), confere o SHA256 contra o log do job `check` do mesmo run (falha se houver zero ou mais de uma linha de hash) e só então executa com a config de teste. Aceita só PRs com branch em `FernandoHaeser/pomar` |
+| `make restore` | Windows: `pomar.exe --restore-taskbar` |
+| `make clean-test` | Apaga só `C:/pomar-teste`, caminho fixo no script (pergunta antes) |
+
+Os comandos de teste nunca tocam em `%APPDATA%\Pomar\config.json`. O `make` acha o `sh.exe` do Git para Windows sozinho (pastas padrão ou a partir do `git.exe`), sem precisar do `sh` no PATH. Se não achar, para com a mensagem para instalar o Git para Windows. `make` com um alvo desconhecido mostra a lista de comandos.
+
 ### Barra de tarefas, bandeja e ajustes
 
 O Pomar **não aparece na barra de tarefas**: só tem um ícone na bandeja, com Configurações, Mostrar/ocultar dock, Iniciar com o Windows, Abrir pasta de configuração e Sair. Por padrão ele **oculta a barra de tarefas do Windows** enquanto roda e a **restaura** ao sair, no menu Sair, em falha (um vigia em segundo plano) e no próximo início caso encontre um estado preso. Para restaurar à mão: `pomar.exe --restore-taskbar`. Para manter a barra do Windows: opção em Configurações, `"hide_windows_taskbar": false` ou `--keep-taskbar`. Com a barra oculta o ícone da bandeja fica fora de alcance; use o menu da pera na barra superior (Configurações do Pomar, Mostrar ou ocultar o dock, Sair).

@@ -73,6 +73,23 @@ cargo build --release
 
 On first run `%APPDATA%\Pomar\config.json` is created. The config keys are listed in the [Portuguese README](README.md#configuração).
 
+### Shortcuts with `make`
+
+GNU make. On Windows install it with `winget install ezwinports.make` plus Git for Windows; it works from PowerShell, cmd and Git Bash; without `make`, use the `cargo` commands above.
+
+| Command | What it does |
+|---|---|
+| `make` or `make help` | Lists the commands |
+| `make dev` | Windows: runs a release build with the test config `C:/pomar-teste/config.json` and `--keep-taskbar`. On macOS it says the app is Windows-only and runs `make check` |
+| `make check` | macOS: `tools/mac/check.sh`. Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test` and the Node tests |
+| `make build` | Windows: `cargo build --release --locked -p pomar` |
+| `make test-config` | Creates `C:/pomar-teste/config.json` only if missing |
+| `make try PR=<n>` | Windows: downloads `pomar-<sha>.exe` from the latest green CI run of the PR (needs `gh`), verifies its SHA256 against the log of the `check` job of the same run (fails on zero or several hash lines), and only then runs it with the test config. Only PRs whose branch lives in `FernandoHaeser/pomar` are accepted |
+| `make restore` | Windows: `pomar.exe --restore-taskbar` |
+| `make clean-test` | Deletes only `C:/pomar-teste`, a path fixed in the script (asks first) |
+
+These commands never touch `%APPDATA%\Pomar\config.json`. `make` finds the Git for Windows `sh.exe` by itself (default folders, or derived from `git.exe`), so `sh` does not need to be on PATH. If it is not found, it stops with a message to install Git for Windows. An unknown target prints the command list.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) (both in Portuguese). Issues and pull requests in English are welcome.
