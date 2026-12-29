@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn removing_the_override_clears_the_warning_and_returns_to_the_extracted_icon() {
-        let path = scratch_file("remove", "icon.svg", b"<svg");
+        let path = scratch_file("remove", "icon.png", b"not a png");
         let config = config_with(MISSING_APP, &path.to_string_lossy());
         let mut cache = IconCache::default();
         item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP);
@@ -565,16 +565,17 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_svg_override_falls_back_and_logs_once() {
-        let path = scratch_file("svg-bad", "icon.svg", b"<svg xmlns=\"x\"><g></svg>");
+    fn an_svg_override_falls_back_to_the_extracted_icon_and_logs_once() {
+        let path = scratch_file("svg", "icon.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>");
         let config = config_with(MISSING_APP, &path.to_string_lossy());
         let mut cache = IconCache::default();
         assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP), None);
         assert_eq!(item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP), None);
         assert_eq!(cache.log_lines, 1);
-        let good = scratch_file("svg-good", "icon.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>");
-        let config = config_with(MISSING_APP, &good.to_string_lossy());
+        assert!(cache.warned.values().all(|line| line.contains("SVG is not supported")));
+        let png = scratch_file("svg-then-png", "icon.png", &real_png(1));
+        let config = config_with(MISSING_APP, &png.to_string_lossy());
         let uri = item_icon(&mut cache, &config, MISSING_APP, None, MISSING_APP).unwrap();
-        assert!(uri.starts_with("data:image/svg+xml;base64,"));
+        assert!(uri.starts_with("data:image/png;base64,"));
     }
 }

@@ -23,16 +23,15 @@ pub fn override_data_uri(resolved: &ResolvedOverride) -> Result<String, Override
     if !icon_source::content_matches(resolved.kind, &bytes) {
         return Err(OverrideError::BadContent(resolved.kind));
     }
-    let (mime, payload) = match resolved.kind {
+    let payload = match resolved.kind {
         OverrideKind::Png => {
             crate::icon_decode::validate_png(&bytes)?;
-            (icon_source::mime_type(OverrideKind::Png), bytes)
+            bytes
         }
-        OverrideKind::Svg => (icon_source::mime_type(OverrideKind::Svg), bytes),
-        OverrideKind::Ico => (icon_source::mime_type(OverrideKind::Png), crate::icon_decode::ico_to_png(&bytes)?),
+        OverrideKind::Ico => crate::icon_decode::ico_to_png(&bytes)?,
     };
     let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
-    Ok(format!("data:{mime};base64,{encoded}"))
+    Ok(format!("data:image/png;base64,{encoded}"))
 }
 
 fn icon_png(path: &str) -> Option<Vec<u8>> {

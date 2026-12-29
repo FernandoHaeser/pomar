@@ -9,7 +9,6 @@ pub const MAX_VALUE_CHARS: usize = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverrideKind {
     Png,
-    Svg,
     Ico,
 }
 
@@ -18,6 +17,7 @@ pub enum OverrideError {
     Empty,
     NotAbsolute,
     NotLocal,
+    SvgNotSupported,
     UnsupportedExtension,
     Unreadable,
     NotAFile,
@@ -34,7 +34,8 @@ impl std::fmt::Display for OverrideError {
             OverrideError::NotLocal => {
                 write!(f, "path is on a network drive or goes through a link, junction or reparse point")
             }
-            OverrideError::UnsupportedExtension => write!(f, "extension must be png, svg or ico"),
+            OverrideError::SvgNotSupported => write!(f, "SVG is not supported yet; use a PNG or ICO file"),
+            OverrideError::UnsupportedExtension => write!(f, "extension must be png or ico"),
             OverrideError::Unreadable => write!(f, "file not found or unreadable"),
             OverrideError::NotAFile => write!(f, "not a regular file"),
             OverrideError::TooLarge(size) => write!(f, "{size} bytes exceeds the {MAX_OVERRIDE_BYTES} byte limit"),
@@ -63,6 +64,13 @@ pub fn override_key(exe_key: &str) -> String {
     exe_key.replace('/', "\\").to_lowercase()
 }
 
+fn has_extension(path: &str, wanted: &str) -> bool {
+    path.rsplit(['\\', '/'])
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case(wanted))
+}
+
 pub fn kind_of(path: &str) -> Option<OverrideKind> {
     let name = path.rsplit(['\\', '/']).next()?;
     let (stem, extension) = name.rsplit_once('.')?;
@@ -71,7 +79,6 @@ pub fn kind_of(path: &str) -> Option<OverrideKind> {
     }
     match extension.to_ascii_lowercase().as_str() {
         "png" => Some(OverrideKind::Png),
-        "svg" => Some(OverrideKind::Svg),
         "ico" => Some(OverrideKind::Ico),
         _ => None,
     }
@@ -114,6 +121,9 @@ pub fn resolve_override(
     if !is_local_absolute(&expanded) {
         return Err(OverrideError::NotAbsolute);
     }
+    if has_extension(&expanded, "svg") {
+        return Err(OverrideError::SvgNotSupported);
+    }
     let kind = kind_of(&expanded).ok_or(OverrideError::UnsupportedExtension)?;
     let found = facts(&expanded)?;
     if !found.is_file {
@@ -129,166 +139,7 @@ pub fn content_matches(kind: OverrideKind, bytes: &[u8]) -> bool {
     match kind {
         OverrideKind::Png => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
         OverrideKind::Ico => bytes.starts_with(&[0, 0, 1, 0]),
-        OverrideKind::Svg => svg_is_well_formed(bytes),
     }
-}
-
-const MAX_SVG_DEPTH: usize = 64;
-const MAX_SVG_ELEMENTS: usize = 20_000;
-const FORBIDDEN_SVG_ELEMENTS: [&str; 2] = ["script", "foreignobject"];
-
-fn is_name_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_' || c == ':'
-}
-
-fn is_name_char(c: char) -> bool {
-    is_name_start(c) || c.is_ascii_digit() || c == '-' || c == '.'
-}
-
-fn take_name(text: &str) -> Option<(&str, &str)> {
-    let mut chars = text.char_indices();
-    let (_, first) = chars.next()?;
-    if !is_name_start(first) {
-        return None;
-    }
-    let end = chars.find(|(_, c)| !is_name_char(*c)).map(|(i, _)| i).unwrap_or(text.len());
-    Some((&text[..end], &text[end..]))
-}
-
-fn references_are_valid(text: &str) -> bool {
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        let after = &rest[at + 1..];
-        let Some(end) = after.find(';') else { return false };
-        let name = &after[..end];
-        let valid = match name.strip_prefix('#') {
-            Some(number) => match number.strip_prefix(['x', 'X']) {
-                Some(hex) => !hex.is_empty() && hex.len() <= 6 && hex.chars().all(|c| c.is_ascii_hexdigit()),
-                None => !number.is_empty() && number.len() <= 7 && number.chars().all(|c| c.is_ascii_digit()),
-            },
-            None => matches!(name, "lt" | "gt" | "amp" | "quot" | "apos"),
-        };
-        if !valid {
-            return false;
-        }
-        rest = &after[end + 1..];
-    }
-    true
-}
-
-fn parse_attributes(mut rest: &str) -> Option<bool> {
-    let mut seen: Vec<&str> = Vec::new();
-    loop {
-        let trimmed = rest.trim_start();
-        let had_space = trimmed.len() != rest.len();
-        if trimmed.is_empty() {
-            return Some(false);
-        }
-        if trimmed == "/" {
-            return Some(true);
-        }
-        if !had_space {
-            return None;
-        }
-        let (name, after) = take_name(trimmed)?;
-        if seen.contains(&name) {
-            return None;
-        }
-        seen.push(name);
-        let after = after.trim_start().strip_prefix('=')?.trim_start();
-        let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-        let body = &after[1..];
-        let close = body.find(quote)?;
-        let value = &body[..close];
-        if value.contains('<') || !references_are_valid(value) {
-            return None;
-        }
-        rest = &body[close + 1..];
-    }
-}
-
-fn svg_is_well_formed(bytes: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(bytes) else { return false };
-    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
-    let mut stack: Vec<&str> = Vec::new();
-    let mut root_closed = false;
-    let mut root_seen = false;
-    let mut elements = 0usize;
-    if let Some(after) = rest.strip_prefix("<?xml") {
-        let Some(end) = after.find("?>") else { return false };
-        rest = &after[end + 2..];
-    }
-    while !rest.is_empty() {
-        let Some(open) = rest.find('<') else {
-            return stack.is_empty() && rest.trim().is_empty() && root_closed;
-        };
-        let text_before = &rest[..open];
-        if stack.is_empty() && !text_before.trim().is_empty() {
-            return false;
-        }
-        if text_before.contains("]]>") || !references_are_valid(text_before) {
-            return false;
-        }
-        rest = &rest[open..];
-        if let Some(after) = rest.strip_prefix("<!--") {
-            let Some(end) = after.find("-->") else { return false };
-            if after[..end].contains("--") {
-                return false;
-            }
-            rest = &after[end + 3..];
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("<![CDATA[") {
-            let Some(end) = after.find("]]>") else { return false };
-            if stack.is_empty() {
-                return false;
-            }
-            rest = &after[end + 3..];
-            continue;
-        }
-        if rest.starts_with("<!") || rest.starts_with("<?") {
-            return false;
-        }
-        let Some(close) = rest.find('>') else { return false };
-        let inner = &rest[1..close];
-        rest = &rest[close + 1..];
-        if let Some(name) = inner.strip_prefix('/') {
-            let name = name.trim_end();
-            if stack.pop() != Some(name) {
-                return false;
-            }
-            if stack.is_empty() {
-                root_closed = true;
-            }
-            continue;
-        }
-        if root_closed {
-            return false;
-        }
-        let Some((name, after_name)) = take_name(inner) else { return false };
-        let Some(self_closing) = parse_attributes(after_name) else { return false };
-        elements += 1;
-        if elements > MAX_SVG_ELEMENTS || FORBIDDEN_SVG_ELEMENTS.contains(&name.to_ascii_lowercase().as_str()) {
-            return false;
-        }
-        if !root_seen {
-            if name != "svg" {
-                return false;
-            }
-            root_seen = true;
-        }
-        if self_closing {
-            if stack.is_empty() {
-                root_closed = true;
-            }
-        } else {
-            stack.push(name);
-            if stack.len() > MAX_SVG_DEPTH {
-                return false;
-            }
-        }
-    }
-    root_seen && root_closed && stack.is_empty()
 }
 
 pub fn is_reparse_attribute(attributes: u32) -> bool {
@@ -347,14 +198,6 @@ pub fn local_drive_of_final_path(final_path: &str) -> Option<char> {
     }
 }
 
-pub fn mime_type(kind: OverrideKind) -> &'static str {
-    match kind {
-        OverrideKind::Png => "image/png",
-        OverrideKind::Svg => "image/svg+xml",
-        OverrideKind::Ico => "image/x-icon",
-    }
-}
-
 pub fn cache_key(icon_path: &str, applied: Option<&ResolvedOverride>) -> String {
     match applied {
         None => icon_path.to_string(),
@@ -377,14 +220,20 @@ mod tests {
     }
 
     #[test]
-    fn accepts_png_svg_and_ico_case_insensitively() {
-        for (name, kind) in [
-            ("C:\\icons\\a.png", OverrideKind::Png),
-            ("C:\\icons\\a.SVG", OverrideKind::Svg),
-            ("D:/icons/a.Ico", OverrideKind::Ico),
-        ] {
+    fn accepts_png_and_ico_case_insensitively() {
+        for (name, kind) in [("C:\\icons\\a.png", OverrideKind::Png), ("D:/icons/a.Ico", OverrideKind::Ico)] {
             assert_eq!(resolve_override(name, same, facts(10)).unwrap().kind, kind);
         }
+    }
+
+    #[test]
+    fn svg_is_refused_with_its_own_message_in_any_case() {
+        for name in ["C:\\icons\\a.svg", "C:\\icons\\A.SVG", "D:/icons/a.Svg"] {
+            assert_eq!(resolve_override(name, same, facts(10)), Err(OverrideError::SvgNotSupported), "{name}");
+        }
+        assert_eq!(kind_of("C:\\a.svg"), None);
+        assert!(OverrideError::SvgNotSupported.to_string().contains("SVG is not supported"));
+        assert_eq!(resolve_override("C:\\.svg", same, facts(10)), Err(OverrideError::UnsupportedExtension));
     }
 
     #[test]
@@ -441,9 +290,6 @@ mod tests {
         assert!(!content_matches(OverrideKind::Png, b"GIF89a"));
         assert!(content_matches(OverrideKind::Ico, &[0, 0, 1, 0, 1, 0]));
         assert!(!content_matches(OverrideKind::Ico, &png));
-        assert!(content_matches(OverrideKind::Svg, b"\xef\xbb\xbf  <?xml version=\"1.0\"?><svg xmlns=\"x\"/>"));
-        assert!(!content_matches(OverrideKind::Svg, b"MZ<svg"));
-        assert!(!content_matches(OverrideKind::Svg, b""));
     }
 
     #[test]
@@ -484,49 +330,6 @@ mod tests {
     fn override_key_matches_the_pinned_key_normalization() {
         assert_eq!(override_key("C:/Windows/Notepad.exe"), "c:\\windows\\notepad.exe");
         assert_eq!(override_key("aumid:Microsoft.Foo!App"), "aumid:microsoft.foo!app");
-    }
-
-    #[test]
-    fn well_formed_svg_documents_are_accepted() {
-        for text in [
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0\"/></svg>\n",
-            "<svg xmlns=\"x\"/>",
-            "\u{feff}<?xml version=\"1.0\"?>\n<!-- c --><svg xmlns='x' viewBox='0 0 1 1'><g><rect width=\"1\" height=\"1\"/></g></svg>",
-            "<svg xmlns=\"x\"><text>a &amp; b &#169; &#xA9;</text><![CDATA[ < ]]></svg>",
-        ] {
-            assert!(content_matches(OverrideKind::Svg, text.as_bytes()), "{text}");
-        }
-    }
-
-    #[test]
-    fn malformed_svg_documents_are_rejected() {
-        for text in [
-            "<svg xmlns=\"x\"><path/>",
-            "<svg xmlns=\"x\"><g></svg>",
-            "<svg xmlns=\"x\"></g></svg>",
-            "<svg xmlns=\"x\"><path d=\"M0 0",
-            "<svg",
-            "",
-            "<svg/><svg/>",
-            "<svg/>junk",
-            "junk<svg/>",
-            "<html></html>",
-            "<svg a=1/>",
-            "<svg a=\"1\" a=\"2\"/>",
-            "<svg a=\"1\"b=\"2\"/>",
-            "<svg a=\"<\"/>",
-            "<svg>&bogus;</svg>",
-            "<svg>& </svg>",
-            "<!DOCTYPE svg [<!ENTITY x \"y\">]><svg/>",
-            "<svg><script>alert(1)</script></svg>",
-            "<svg><foreignObject/></svg>",
-            "<svg><!-- a -- b --></svg>",
-            "<svg><1bad/></svg>",
-        ] {
-            assert!(!content_matches(OverrideKind::Svg, text.as_bytes()), "{text}");
-        }
-        assert!(!content_matches(OverrideKind::Svg, &[0xff, 0xfe, b'<']));
-        assert!(!content_matches(OverrideKind::Svg, "<svg>".repeat(MAX_SVG_DEPTH + 1).as_bytes()));
     }
 
     fn attrs_of(entries: &'static [(&'static str, u32)]) -> impl Fn(&str) -> Option<u32> {
