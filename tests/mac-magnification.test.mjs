@@ -32,8 +32,8 @@ const pitchPx = Number(defaultsMatch[1]) + Number(gapMatch[1]);
 const pomarDefaults = { max_scale: Number(defaultsMatch[2]), magnify_radius: Number(defaultsMatch[3]) };
 
 function parseRows(text) {
-  const [header, ...lines] = text.trim().split("\n");
-  const columns = header.split(",");
+  const [header, ...lines] = text.trim().split(/\r?\n/);
+  const columns = header.split(",").map((name) => name.trim());
   return lines.map((line) => {
     const cells = line.split(",");
     const row = {};
