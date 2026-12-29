@@ -73,6 +73,23 @@ cargo build --release
 
 On first run `%APPDATA%\Pomar\config.json` is created. The config keys are listed in the [Portuguese README](README.md#configuração).
 
+### Shortcuts with `make`
+
+GNU make. On Windows install it with `winget install ezwinports.make` and run it from Git Bash; without `make`, use the `cargo` commands above.
+
+| Command | What it does |
+|---|---|
+| `make` or `make help` | Lists the commands |
+| `make dev` | Windows: runs a release build with the test config `C:/pomar-teste/config.json` and `--keep-taskbar`. On macOS it says the app is Windows-only and runs `make check` |
+| `make check` | macOS: `tools/mac/check.sh`. Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test` and the Node tests |
+| `make build` | Windows: `cargo build --release --locked -p pomar` |
+| `make test-config` | Creates `C:/pomar-teste/config.json` only if missing |
+| `make try PR=<n>` | Windows: downloads `pomar-<sha>.exe` from the latest green CI run of the PR (needs `gh`), verifies its SHA256 against the run log, and only then runs it with the test config |
+| `make restore` | Windows: `pomar.exe --restore-taskbar` |
+| `make clean-test` | Deletes only `C:/pomar-teste` (asks first) |
+
+These commands never touch `%APPDATA%\Pomar\config.json`. If `make` cannot find `sh`, run it from Git Bash or pass `SHELL="C:/Program Files/Git/bin/sh.exe"`.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) (both in Portuguese). Issues and pull requests in English are welcome.

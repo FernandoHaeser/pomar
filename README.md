@@ -135,6 +135,21 @@ cargo build --release
 
 Para gerar o instalador e o zip: `scripts\build-installer.ps1` (saída em `dist\`).
 
+**Atalhos com `make`** (GNU make; no Windows, `winget install ezwinports.make` e rode no Git Bash; sem `make`, use os comandos `cargo` acima):
+
+| Comando | O que faz |
+|---|---|
+| `make` ou `make help` | Lista os comandos |
+| `make dev` | Windows: roda uma build release com a config de teste `C:/pomar-teste/config.json` e `--keep-taskbar`. No Mac avisa que só roda no Windows e executa `make check` |
+| `make check` | Mac: `tools/mac/check.sh`. Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test` e testes Node |
+| `make build` | Windows: `cargo build --release --locked -p pomar` |
+| `make test-config` | Cria `C:/pomar-teste/config.json` só se não existir |
+| `make try PR=<n>` | Windows: baixa o `pomar-<sha>.exe` do último CI verde do PR (precisa do `gh`), confere o SHA256 contra o log do run e só então executa com a config de teste |
+| `make restore` | Windows: `pomar.exe --restore-taskbar` |
+| `make clean-test` | Apaga só `C:/pomar-teste` (pergunta antes) |
+
+Os comandos de teste nunca tocam em `%APPDATA%\Pomar\config.json`. Se o `make` não achar o `sh`, rode a partir do Git Bash ou passe `SHELL="C:/Program Files/Git/bin/sh.exe"`.
+
 ### Barra de tarefas, bandeja e ajustes
 
 O Pomar **não aparece na barra de tarefas**: só tem um ícone na bandeja, com Configurações, Mostrar/ocultar dock, Iniciar com o Windows, Abrir pasta de configuração e Sair. Por padrão ele **oculta a barra de tarefas do Windows** enquanto roda e a **restaura** ao sair, no menu Sair, em falha (um vigia em segundo plano) e no próximo início caso encontre um estado preso. Para restaurar à mão: `pomar.exe --restore-taskbar`. Para manter a barra do Windows: opção em Configurações, `"hide_windows_taskbar": false` ou `--keep-taskbar`. Com a barra oculta o ícone da bandeja fica fora de alcance; use o menu da pera na barra superior (Configurações do Pomar, Mostrar ou ocultar o dock, Sair).
