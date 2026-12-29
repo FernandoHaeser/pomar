@@ -12,7 +12,7 @@ Formato do pacote que o Pomar lê para importar um visual (medidas do dock, vidr
 
 Um pacote é uma **pasta** que contém exatamente um arquivo, `theme.json`, em UTF-8 sem BOM. Qualquer outro arquivo ou subpasta (inclusive `icons/`) faz o pacote ser recusado. A pasta é o formato da v1; não há `.zip` (o Pomar não tem dependência de compactação).
 
-Exemplo completo em `themes/examples/pomar-default/theme.json`.
+Exemplo completo em `themes/examples/pomar-default/theme.json`. Como aplicar: [Importar um pacote](#importar-um-pacote).
 
 ## Campos de `theme.json`
 
@@ -71,7 +71,7 @@ Cada item de `apps`:
 
 Regras que o esquema JSON não expressa e o leitor aplica: nome de membro repetido no mesmo objeto recusa o pacote (também quando escrito com escape, como `"format\u005fversion"`, e em qualquer profundidade), `order` único entre os apps, `source_id` único entre os apps, pasta só com `theme.json`.
 
-`theme.json` precisa ser arquivo regular. O leitor abre o arquivo uma única vez, sem seguir link simbólico nem ponto de reanálise (`O_NOFOLLOW` e `O_NONBLOCK` no Unix, `FILE_FLAG_OPEN_REPARSE_POINT` no Windows), confere no handle aberto que é arquivo regular e que cabe no limite, e lê desse mesmo handle. Link, FIFO, dispositivo e pasta são recusados sem bloquear. A pasta pai em si é confiada depois que o dono a escolhe; o leitor não protege contra quem troca diretórios acima dela.
+`theme.json` precisa ser arquivo regular. O leitor abre o arquivo uma única vez, sem seguir link simbólico nem ponto de reanálise (`O_NOFOLLOW` e `O_NONBLOCK` no Unix, `FILE_FLAG_OPEN_REPARSE_POINT` no Windows), confere no handle aberto que é arquivo regular e que cabe no limite, e lê desse mesmo handle. Link, FIFO, dispositivo e pasta são recusados sem bloquear. A própria pasta do pacote não pode ser link simbólico nem junção (qualquer ponto de reanálise no Windows): o leitor confere o último componente com `symlink_metadata` antes de abrir, sem barra final ou `.` que escondam o link, e recusa com o código `linked_directory`. Os diretórios acima da pasta continuam confiados (muitos sistemas têm links legítimos ali, como `/var` no Mac e pastas redirecionadas para o OneDrive no Windows); o leitor não protege contra quem os troca depois que o dono escolhe a pasta.
 
 ## Limites
 
@@ -117,6 +117,18 @@ node tools/mac/export-theme.mjs --name "Meu Dock" [--out <pasta>] [--no-finder]
 - App pulado sai com o motivo: `no_equivalent`, `not_installed`, `ambiguous` (dois apps instalados diferentes com o mesmo nome) ou `duplicate_target` (dois apps do Mac apontariam para o mesmo app do Windows; o de menor `order` fica).
 - `pomar.exe --resolve-theme <pasta>` lê o pacote com o leitor validador, resolve contra o Windows local e imprime cada app, o motivo dos pulados e a taxa de acerto. Só lê; não altera configuração nem arquivo algum. Sem a pasta, imprime o uso e sai com código 2 antes de iniciar o app; pacote recusado sai com código 1. Um app instalado que aparece no Menu Iniciar e na Loja com o mesmo título conta uma vez, como no índice do lançador. O Pomar é um app de janela: redirecione a saída (`pomar.exe --resolve-theme <pasta> | Out-String` no PowerShell) ou use o build de debug.
 
+## Importar um pacote
+
+`pomar.exe --import-theme <pasta> [--dry-run]` aplica o pacote ao `config.json` (o de `%APPDATA%\Pomar\` ou o de `--config <arquivo>`). Sem a pasta, imprime o uso e sai com código 2 antes de iniciar o app; pacote recusado ou falha de gravação sai com código 1. Como o Pomar é um app de janela, redirecione a saída (`| Out-String` no PowerShell) ou use o build de debug.
+
+- **Recusa antes de gravar:** o pacote passa pelo leitor validador antes de qualquer outra coisa. Campo `path` (ou qualquer campo desconhecido), arquivo ou pasta além de `theme.json`, link simbólico, pasta do pacote que é link simbólico ou junção (ponto de reanálise), `theme.json` acima de 64 KiB ou valor fora da faixa saem com `theme bundle refused: ...` e nenhum arquivo é tocado.
+- **`--dry-run`:** imprime o plano (valores de dock, vidro e barra, cada app mapeado com o programa do Windows escolhido, cada app pulado com o motivo, taxa de acerto) e termina com `dry run: no file was changed`. Só lê o `config.json`: não cria, não migra e não grava nada.
+- **O que muda:** `dock`, `glass` e `bar` recebem só os campos que o pacote define, já ajustados por `sanitized()`; os outros campos e qualquer membro desconhecido dentro dessas seções ficam como estão, e uma seção que o pacote não toca nem é criada. Os apps que acharam equivalente viram os apps fixados do dock (`apps` e `pinned_order`), na ordem do pacote, e saem da lista de ocultos (`unpinned`). Se nenhum app casar, os apps do dock ficam como estão. Atalhos que estão na pasta `Pinned` não são alterados. Ícones, atalhos da área de trabalho, caminhos e `icon_overrides` não são tocados: o pacote v1 não carrega ícones (o `icon_source` de cada app é lido, mas ainda não muda o dock).
+- **Uma gravação só:** tudo vai para o `config.json` em uma única troca atômica pelo mesmo caminho de gravação das Configurações. O plano parte do texto exato do `config.json` lido no começo; se o arquivo mudou antes da gravação (por exemplo, o Pomar aberto salvou uma margem ou a lista de apps ocultos), nada é aplicado, nenhum snapshot fica e o comando sai com código 1 e `config.json changed while the import was being prepared; run the import again`. Rode de novo: o plano é refeito sobre o arquivo novo e a edição é preservada.
+- **Snapshot imutável:** antes da gravação, o `config.json` anterior é copiado, byte a byte, para `config.import-<AAAAMMDD>T<HHMMSS>Z-<nome>.json` na mesma pasta (hora UTC; `<nome>` é o nome do pacote reduzido a letras minúsculas, dígitos, `-` e `_`, no máximo 32 caracteres, então nunca sai da pasta). O arquivo é criado só se não existir; duas importações no mesmo segundo ganham `-1`, `-2`... e nenhum snapshot é sobrescrito. O `config.json.bak` também passa a guardar a versão anterior, mas é sobrescrito a cada gravação do Pomar; o snapshot não. Se não havia `config.json`, não há snapshot.
+- **Idempotente:** importar o mesmo pacote duas vezes dá o mesmo `config.json` (a segunda importação ainda cria um snapshot, com o resultado da primeira).
+- **Restaurar:** com o Pomar aberto ele recarrega o arquivo quando ele muda; feche-o antes se quiser evitar que uma gravação dele no meio atrapalhe. Escolha o snapshot que quer (`dir %APPDATA%\Pomar\config.import-*.json`) e copie-o de volta: `Copy-Item "$env:APPDATA\Pomar\config.import-20261229T120000Z-meu-dock.json" "$env:APPDATA\Pomar\config.json"`. O comando que a importação imprime já traz os dois caminhos. Para desfazer só a última gravação, copiar o `config.json.bak` também serve.
+
 ## Arquivos de teste
 
 - Esquema: `docs/theme-bundle.schema.json`.
@@ -125,4 +137,4 @@ node tools/mac/export-theme.mjs --name "Meu Dock" [--out <pasta>] [--no-finder]
 
 ## Códigos de erro do leitor
 
-`io`, `not_directory`, `missing_theme_file`, `unexpected_entry`, `not_regular_file`, `file_too_large`, `invalid_json`, `duplicate_key`, `unsupported_format_version`, `unknown_field`, `missing_field`, `invalid_value`, `too_many_apps`, `duplicate_order`, `duplicate_source_id`.
+`io`, `not_directory`, `linked_directory`, `missing_theme_file`, `unexpected_entry`, `not_regular_file`, `file_too_large`, `invalid_json`, `duplicate_key`, `unsupported_format_version`, `unknown_field`, `missing_field`, `invalid_value`, `too_many_apps`, `duplicate_order`, `duplicate_source_id`.

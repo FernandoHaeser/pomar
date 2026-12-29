@@ -70,7 +70,7 @@ It runs as ordinary processes with no service, driver, administrator rights or D
   <tr>
     <td valign="top">
       <b>Theme bundle</b><br>
-      Format, JSON schema and validator for a bundle that carries only settings and an app list, never icons or files. See <a href="docs/theme-bundle.md">docs/theme-bundle.md</a> (Portuguese). Importing from the UI does not exist yet.
+      Format, JSON schema and validator for a bundle that carries only settings and an app list, never icons or files. Apply it with <code>pomar.exe --import-theme &lt;folder&gt; [--dry-run]</code>: <code>--dry-run</code> only prints the plan and writes nothing; a real import keeps a snapshot of the previous <code>config.json</code> so you can restore it. See <a href="docs/theme-bundle.md">docs/theme-bundle.md</a> (Portuguese). Importing from the UI does not exist yet.
     </td>
     <td valign="top">
       <b>Glass Settings window</b><br>

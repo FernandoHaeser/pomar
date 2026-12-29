@@ -37,6 +37,7 @@ mod settings_window;
 mod state;
 mod system;
 mod taskbar;
+mod theme_apply;
 mod theme_resolve;
 mod tray;
 mod ui;
@@ -1243,6 +1244,24 @@ fn main() {
         }
         pomar_core::cli::FlagArg::Value(folder) => {
             match theme_resolve::report(std::path::Path::new(&folder)) {
+                Ok(text) => println!("{text}"),
+                Err(message) => {
+                    eprintln!("{message}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+    }
+    match pomar_core::cli::flag_arg(&cli_args, "--import-theme") {
+        pomar_core::cli::FlagArg::Absent => {}
+        pomar_core::cli::FlagArg::MissingValue => {
+            eprintln!("usage: pomar --import-theme <folder> [--dry-run]");
+            std::process::exit(2);
+        }
+        pomar_core::cli::FlagArg::Value(folder) => {
+            let config_path = config::config_path(cli_flag_value("--config"));
+            match theme_resolve::import(std::path::Path::new(&folder), &config_path, cli_has("--dry-run")) {
                 Ok(text) => println!("{text}"),
                 Err(message) => {
                     eprintln!("{message}");

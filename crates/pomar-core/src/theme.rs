@@ -45,6 +45,7 @@ const GLASS_MODES: &[&str] = &["auto", "light", "dark"];
 pub enum ThemeError {
     Io(String),
     NotDirectory,
+    LinkedDirectory,
     MissingThemeFile,
     UnexpectedEntry(String),
     NotRegularFile,
@@ -65,6 +66,7 @@ impl ThemeError {
         match self {
             ThemeError::Io(_) => "io",
             ThemeError::NotDirectory => "not_directory",
+            ThemeError::LinkedDirectory => "linked_directory",
             ThemeError::MissingThemeFile => "missing_theme_file",
             ThemeError::UnexpectedEntry(_) => "unexpected_entry",
             ThemeError::NotRegularFile => "not_regular_file",
@@ -87,6 +89,9 @@ impl fmt::Display for ThemeError {
         match self {
             ThemeError::Io(message) => write!(f, "could not read the theme bundle: {message}"),
             ThemeError::NotDirectory => write!(f, "the theme bundle must be a folder"),
+            ThemeError::LinkedDirectory => {
+                write!(f, "the theme bundle folder must not be a symbolic link or a junction")
+            }
             ThemeError::MissingThemeFile => write!(f, "the folder has no {THEME_FILE_NAME}"),
             ThemeError::UnexpectedEntry(name) => {
                 write!(f, "the folder must contain only {THEME_FILE_NAME}, found \"{name}\"")
@@ -166,7 +171,20 @@ pub struct ThemeBundle {
     pub accent: Option<String>,
 }
 
+fn refuse_linked_directory(dir: &Path) -> Result<(), ThemeError> {
+    let exact: std::path::PathBuf = dir.components().collect();
+    let metadata = fs::symlink_metadata(&exact).map_err(|error| ThemeError::Io(error.kind().to_string()))?;
+    let mut linked = metadata.file_type().is_symlink();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        linked |= metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    }
+    if linked { Err(ThemeError::LinkedDirectory) } else { Ok(()) }
+}
+
 pub fn read_theme_dir(dir: &Path) -> Result<ThemeBundle, ThemeError> {
+    refuse_linked_directory(dir)?;
     let metadata = fs::metadata(dir).map_err(|error| ThemeError::Io(error.kind().to_string()))?;
     if !metadata.is_dir() {
         return Err(ThemeError::NotDirectory);
