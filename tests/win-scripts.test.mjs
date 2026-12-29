@@ -967,6 +967,19 @@ test("windows ACL: any other principal on the folder is refused before try, try-
   }
 });
 
+test("windows ACL: the user name comes from the Windows whoami, not the Git one, ignoring case", { skip }, () => {
+  const sb = makeSandbox("acl-system-whoami");
+  const calls = installIcaclsStub(sb, goodAcl(sb.testDir));
+  const systemDir = path.join(sb.root, "System 32");
+  mkdirSync(systemDir);
+  writeFileSync(path.join(systemDir, "whoami.exe"), "#!/bin/sh\nprintf '%s\\r\\n' 'desktop\\me'\n", { mode: 0o755 });
+  writeFileSync(path.join(sb.toolDir, "whoami"), "#!/bin/sh\necho me\n", { mode: 0o755 });
+  writeFileSync(path.join(sb.toolDir, "cygpath"), `#!/bin/sh\ncase "$1" in -S) echo "${systemDir}";; -w) echo "$2";; esac\n`, { mode: 0o755 });
+  const r = spawnSync("sh", [path.join(sb.scriptsDir, "test-config.sh")], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(readFileSync(calls, "utf8"), /\/grant:r desktop\\me:\(OI\)\(CI\)F/);
+});
+
 test("restore: re-verifies the hash of the selected exe right before exec", { skip }, () => {
   const sb = makeSandbox("restore-lasthash");
   installDownload(sb, 3);

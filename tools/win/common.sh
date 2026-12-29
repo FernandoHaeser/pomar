@@ -43,9 +43,22 @@ windows_path_of() {
   fi
 }
 
+windows_user_name() {
+  if system_dir="$(cygpath -S 2>/dev/null)" && [ -x "$system_dir/whoami.exe" ]; then
+    system_user="$("$system_dir/whoami.exe")" || return 1
+    printf '%s\n' "$system_user" | tr -d '\r'
+  else
+    whoami
+  fi
+}
+
+lowercase() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
 secure_private_dir() {
   if command -v icacls >/dev/null 2>&1; then
-    secure_user="$(whoami)" || fail "cannot read the current user name"
+    secure_user="$(windows_user_name)" || fail "cannot read the current user name"
     MSYS2_ARG_CONV_EXCL="*" icacls "$(windows_path_of "$1")" /inheritance:r /grant:r "$secure_user:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" >/dev/null || fail "could not restrict the permissions of $1"
   else
     chmod 700 "$1" || fail "could not restrict the permissions of $1"
@@ -54,7 +67,7 @@ secure_private_dir() {
 
 require_private_dir() {
   if command -v icacls >/dev/null 2>&1; then
-    check_user="$(whoami)" || fail "cannot read the current user name"
+    check_user="$(windows_user_name)" || fail "cannot read the current user name"
     acl_dir="$(windows_path_of "$1")"
     acl_output="$(MSYS2_ARG_CONV_EXCL="*" icacls "$acl_dir")" || fail "could not read the permissions of $1"
     user_seen=0
@@ -72,8 +85,10 @@ require_private_dir() {
       ace_count=$((ace_count + 1))
       case "$principal" in
         "NT AUTHORITY\\SYSTEM" | "BUILTIN\\Administrators") ;;
-        "$check_user") user_seen=1 ;;
-        *) fail "$1 grants access to '$principal'. Refusing to use it. Remove it or run 'make clean-test'." ;;
+        *)
+          [ "$(lowercase "$principal")" = "$(lowercase "$check_user")" ] || fail "$1 grants access to '$principal'. Refusing to use it. Remove it or run 'make clean-test'."
+          user_seen=1
+          ;;
       esac
     done <<EOF_ACL
 $acl_output
