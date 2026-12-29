@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pomar theme bundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "name"],
+  "properties": {
+    "format_version": { "const": 1 },
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]*$", "minLength": 1, "maxLength": 48 },
+    "dock": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "icon_size": { "type": "integer", "minimum": 24, "maximum": 128 },
+        "max_scale": { "type": "number", "minimum": 1, "maximum": 2.5 },
+        "magnify_radius": { "type": "number", "minimum": 40, "maximum": 400 },
+        "margin": { "type": "integer", "minimum": 0, "maximum": 200 },
+        "position": { "enum": ["bottom", "left", "right"] },
+        "auto_hide": { "type": "boolean" },
+        "auto_hide_delay_ms": { "type": "integer", "minimum": 0, "maximum": 2000 },
+        "magnify": { "type": "boolean" },
+        "show_indicators": { "type": "boolean" }
+      }
+    },
+    "glass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "quality": { "enum": ["auto", "high", "balanced", "simple", "flat"] },
+        "mode": { "enum": ["auto", "light", "dark"] },
+        "intensity": { "type": "number", "minimum": 0, "maximum": 1.5 },
+        "blur": { "type": "number", "minimum": 0, "maximum": 40 },
+        "frost": { "type": "number", "minimum": 0.3, "maximum": 1.8 }
+      }
+    },
+    "bar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "height": { "type": "integer", "minimum": 22, "maximum": 48 },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "apps": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "source_id", "order"],
+        "properties": {
+          "label": { "type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069/\\\\<>]+$", "minLength": 1, "maxLength": 64 },
+          "source_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "minLength": 1, "maxLength": 128 },
+          "order": { "type": "integer", "minimum": 0, "maximum": 255 },
+          "icon_source": { "enum": ["exe", "glass_glyph"] }
+        }
+      }
+    },
+    "accent": { "type": "string", "pattern": "^#[0-9a-f]{6}$" }
+  }
+}

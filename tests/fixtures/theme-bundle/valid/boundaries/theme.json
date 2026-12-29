@@ -1,0 +1,8 @@
+{
+  "format_version": 1,
+  "name": "a",
+  "dock": { "icon_size": 24, "max_scale": 1, "magnify_radius": 40, "margin": 0, "position": "left", "auto_hide_delay_ms": 0 },
+  "glass": { "intensity": 0, "blur": 0, "frost": 0.3 },
+  "bar": { "height": 22, "opacity": 0 },
+  "apps": [{ "label": "A", "source_id": "a", "order": 255 }]
+}

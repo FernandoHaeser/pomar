@@ -1,0 +1,8 @@
+{
+  "format_version": 1,
+  "name": "Max Boundaries",
+  "dock": { "icon_size": 128, "max_scale": 2.5, "magnify_radius": 400, "margin": 200, "position": "right", "auto_hide_delay_ms": 2000 },
+  "glass": { "intensity": 1.5, "blur": 40, "frost": 1.8 },
+  "bar": { "height": 48, "opacity": 1 },
+  "apps": []
+}

@@ -1,0 +1,24 @@
+{
+  "format_version": 1,
+  "name": "Pomar Default",
+  "dock": {
+    "icon_size": 56,
+    "max_scale": 1.5,
+    "magnify_radius": 140,
+    "margin": 10,
+    "position": "bottom",
+    "auto_hide": false,
+    "auto_hide_delay_ms": 150,
+    "magnify": true,
+    "show_indicators": true
+  },
+  "glass": { "quality": "auto", "mode": "auto", "intensity": 1, "blur": 14, "frost": 1 },
+  "bar": { "enabled": true, "height": 28, "opacity": 0.55 },
+  "apps": [
+    { "label": "File Explorer", "source_id": "pomar.example.file-manager", "order": 0 },
+    { "label": "Browser", "source_id": "pomar.example.browser", "order": 1 },
+    { "label": "Notepad", "source_id": "pomar.example.text-editor", "order": 2 },
+    { "label": "Calculator", "source_id": "pomar.example.calculator", "order": 3, "icon_source": "glass_glyph" },
+    { "label": "Terminal", "source_id": "pomar.example.terminal", "order": 4 }
+  ]
+}

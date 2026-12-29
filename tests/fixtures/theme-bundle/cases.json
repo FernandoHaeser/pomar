@@ -1,0 +1,433 @@
+{
+  "cases": [
+    {
+      "id": "boundaries",
+      "dir": "valid/boundaries",
+      "valid": true
+    },
+    {
+      "id": "full",
+      "dir": "valid/full",
+      "valid": true
+    },
+    {
+      "id": "label-just-outside-controls",
+      "dir": "valid/label-just-outside-controls",
+      "valid": true
+    },
+    {
+      "id": "max-boundaries",
+      "dir": "valid/max-boundaries",
+      "valid": true
+    },
+    {
+      "id": "minimal",
+      "dir": "valid/minimal",
+      "valid": true
+    },
+    {
+      "id": "accent-invalid",
+      "dir": "invalid/accent-invalid",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "apps-not-array",
+      "dir": "invalid/apps-not-array",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "args-field",
+      "dir": "invalid/args-field",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "id": "bar-height-out-of-range",
+      "dir": "invalid/bar-height-out-of-range",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "command-field",
+      "dir": "invalid/command-field",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "id": "dock-position-unknown",
+      "dir": "invalid/dock-position-unknown",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "dock-scale-out-of-range",
+      "dir": "invalid/dock-scale-out-of-range",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "dock-size-out-of-range",
+      "dir": "invalid/dock-size-out-of-range",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "dock-size-wrong-type",
+      "dir": "invalid/dock-size-wrong-type",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "duplicate-app-field",
+      "dir": "invalid/duplicate-app-field",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-escaped-key",
+      "dir": "invalid/duplicate-escaped-key",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-format-version",
+      "dir": "invalid/duplicate-format-version",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-hidden-path",
+      "dir": "invalid/duplicate-hidden-path",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-name",
+      "dir": "invalid/duplicate-name",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-nested-hidden-path",
+      "dir": "invalid/duplicate-nested-hidden-path",
+      "valid": false,
+      "error": "duplicate_key"
+    },
+    {
+      "id": "duplicate-order",
+      "dir": "invalid/duplicate-order",
+      "valid": false,
+      "error": "duplicate_order"
+    },
+    {
+      "id": "duplicate-source-id",
+      "dir": "invalid/duplicate-source-id",
+      "valid": false,
+      "error": "duplicate_source_id"
+    },
+    {
+      "id": "extra-file",
+      "dir": "invalid/extra-file",
+      "valid": false,
+      "error": "unexpected_entry"
+    },
+    {
+      "id": "extra-icons-dir",
+      "dir": "invalid/extra-icons-dir",
+      "valid": false,
+      "error": "unexpected_entry"
+    },
+    {
+      "id": "format-version-2",
+      "dir": "invalid/format-version-2",
+      "valid": false,
+      "error": "unsupported_format_version"
+    },
+    {
+      "id": "format-version-missing",
+      "dir": "invalid/format-version-missing",
+      "valid": false,
+      "error": "missing_field"
+    },
+    {
+      "id": "format-version-string",
+      "dir": "invalid/format-version-string",
+      "valid": false,
+      "error": "unsupported_format_version"
+    },
+    {
+      "id": "glass-quality-unknown",
+      "dir": "invalid/glass-quality-unknown",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "icon-field",
+      "dir": "invalid/icon-field",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "id": "icon-source-unknown",
+      "dir": "invalid/icon-source-unknown",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-bidi-isolate",
+      "dir": "invalid/label-bidi-isolate",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-bidi-mark",
+      "dir": "invalid/label-bidi-mark",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-bidi-override",
+      "dir": "invalid/label-bidi-override",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-c1-first",
+      "dir": "invalid/label-c1-first",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-c1-last",
+      "dir": "invalid/label-c1-last",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-c1-next-line",
+      "dir": "invalid/label-c1-next-line",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-control-char",
+      "dir": "invalid/label-control-char",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-del",
+      "dir": "invalid/label-del",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-line-separator",
+      "dir": "invalid/label-line-separator",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-markup",
+      "dir": "invalid/label-markup",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-slash",
+      "dir": "invalid/label-slash",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "label-too-long",
+      "dir": "invalid/label-too-long",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "missing-label",
+      "dir": "invalid/missing-label",
+      "valid": false,
+      "error": "missing_field"
+    },
+    {
+      "id": "missing-order",
+      "dir": "invalid/missing-order",
+      "valid": false,
+      "error": "missing_field"
+    },
+    {
+      "id": "missing-source-id",
+      "dir": "invalid/missing-source-id",
+      "valid": false,
+      "error": "missing_field"
+    },
+    {
+      "id": "name-backslash",
+      "dir": "invalid/name-backslash",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "name-colon",
+      "dir": "invalid/name-colon",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "name-dotdot",
+      "dir": "invalid/name-dotdot",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "name-empty",
+      "dir": "invalid/name-empty",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "name-missing",
+      "dir": "invalid/name-missing",
+      "valid": false,
+      "error": "missing_field"
+    },
+    {
+      "id": "name-traversal",
+      "dir": "invalid/name-traversal",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "not-json",
+      "dir": "invalid/not-json",
+      "valid": false,
+      "error": "invalid_json"
+    },
+    {
+      "id": "order-fraction",
+      "dir": "invalid/order-fraction",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "order-out-of-range",
+      "dir": "invalid/order-out-of-range",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "other-file-without-theme-json",
+      "dir": "invalid/other-file-without-theme-json",
+      "valid": false,
+      "error": "unexpected_entry"
+    },
+    {
+      "id": "path-field",
+      "dir": "invalid/path-field",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "id": "source-id-backslash",
+      "dir": "invalid/source-id-backslash",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "source-id-colon",
+      "dir": "invalid/source-id-colon",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "source-id-traversal",
+      "dir": "invalid/source-id-traversal",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "source-id-url",
+      "dir": "invalid/source-id-url",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "top-level-array",
+      "dir": "invalid/top-level-array",
+      "valid": false,
+      "error": "invalid_value"
+    },
+    {
+      "id": "top-level-path",
+      "dir": "invalid/top-level-path",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "id": "unknown-dock-field",
+      "dir": "invalid/unknown-dock-field",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "id": "wallpaper-field",
+      "dir": "invalid/wallpaper-field",
+      "valid": false,
+      "error": "unknown_field"
+    },
+    {
+      "id": "oversized-theme-file",
+      "generated": "oversized-theme-file",
+      "valid": false,
+      "error": "file_too_large"
+    },
+    {
+      "id": "too-many-apps",
+      "generated": "too-many-apps",
+      "valid": false,
+      "error": "too_many_apps"
+    },
+    {
+      "id": "empty-directory",
+      "generated": "empty-directory",
+      "valid": false,
+      "error": "missing_theme_file"
+    },
+    {
+      "id": "theme-json-is-directory",
+      "generated": "theme-json-is-directory",
+      "valid": false,
+      "error": "not_regular_file"
+    },
+    {
+      "id": "theme-json-is-symlink",
+      "generated": "theme-json-is-symlink",
+      "valid": false,
+      "error": "not_regular_file"
+    },
+    {
+      "id": "theme-json-is-fifo",
+      "generated": "theme-json-is-fifo",
+      "valid": false,
+      "error": "not_regular_file",
+      "platform": "posix"
+    },
+    {
+      "id": "theme-json-is-dangling-symlink",
+      "generated": "theme-json-is-dangling-symlink",
+      "valid": false,
+      "error": "not_regular_file"
+    },
+    {
+      "id": "theme-json-is-junction",
+      "generated": "theme-json-is-junction",
+      "valid": false,
+      "error": "not_regular_file",
+      "platform": "windows"
+    }
+  ]
+}
