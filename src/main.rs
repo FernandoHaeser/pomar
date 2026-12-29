@@ -16,6 +16,7 @@ mod exit_request;
 mod glass;
 mod hotkey;
 mod icon_decode;
+mod icon_glyph;
 mod icon_source;
 mod icons;
 mod launch;
