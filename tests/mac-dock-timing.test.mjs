@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { analyzeAx, analyzeEdgeVideo, median } from "../tools/mac/dock-timing.mjs";
 import { buildGrid, collectObservations, localLinear } from "../tools/mac/magnification-grid.mjs";
 
@@ -73,4 +78,56 @@ test("grid has 33 offsets from -4 to +4 tiles", () => {
   assert.equal(rows.length, 33);
   assert.equal(rows[0].offset, -4);
   assert.equal(rows[32].offset, 4);
+});
+
+test("video analysis rejects a recording with no change", () => {
+  const frames = Array.from({ length: 10 }, () => flatFrame(7));
+  assert.throws(() => analyzeEdgeVideo(frames, stepTimes(10, 0.02), WIDTH, HEIGHT, "bottom"), /no reveal/);
+});
+
+test("video analysis rejects a recording that ends before the hide completes", () => {
+  const levels = [0, 0, 20, 60, 100, 100, 100, 100];
+  const frames = levels.map(flatFrame);
+  assert.throws(() => analyzeEdgeVideo(frames, stepTimes(levels.length, 0.02), WIDTH, HEIGHT, "bottom"), /hide/);
+});
+
+test("video analysis rejects mismatched, short or misordered recordings", () => {
+  const frames = [flatFrame(0), flatFrame(50), flatFrame(0)];
+  assert.throws(() => analyzeEdgeVideo(frames, [0, 0.1], WIDTH, HEIGHT, "bottom"), /unreadable/);
+  assert.throws(() => analyzeEdgeVideo([flatFrame(0)], [0], WIDTH, HEIGHT, "bottom"), /unreadable/);
+  assert.throws(() => analyzeEdgeVideo(frames, [0, 0.2, 0.1], WIDTH, HEIGHT, "bottom"), /timestamps/);
+  assert.throws(() => analyzeEdgeVideo(frames, [0, Number.NaN, 0.2], WIDTH, HEIGHT, "bottom"), /timestamps/);
+});
+
+test("AX analysis rejects samples with no reveal", () => {
+  const samples = Array.from({ length: 50 }, (_, i) => [i * 10, 982]);
+  assert.throws(() => analyzeAx({ marks: { jump: 100, back: 300 }, samples }), /no complete reveal/);
+  assert.throws(() => analyzeAx({ marks: {}, samples }), /unreadable/);
+});
+
+test("CLI exits non-zero and prints no numbers when the recording is unreadable", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pomar-timing-test-"));
+  try {
+    const capture = path.join(dir, "capture.sh");
+    const events = path.join(dir, "events.sh");
+    fs.writeFileSync(capture, '#!/bin/sh\nfor last; do :; done\necho not a video > "$last"\n', { mode: 0o755 });
+    fs.writeFileSync(events, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const tool = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "mac", "dock-timing.mjs");
+    const result = spawnSync(process.execPath, [tool, "edge-top", events, "2", "1512", "982"], {
+      encoding: "utf8",
+      env: { ...process.env, DOCK_TIMING_SCREENCAPTURE: capture },
+    });
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /unreadable recording/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI rejects bad arguments before recording", () => {
+  const tool = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "mac", "dock-timing.mjs");
+  const result = spawnSync(process.execPath, [tool, "bogus", "x", "1", "1512", "982"], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, "");
 });
