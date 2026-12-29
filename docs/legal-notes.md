@@ -71,6 +71,12 @@ O Pomar não coleta telemetria nem envia dados. A lista de redes Wi-Fi e de disp
 
 Os ícones de Calculadora, Terminal, Bloco de Notas, Configurações e Paint exibidos no dock (`assets/icons/*.svg`) são desenhos originais do projeto, licenciados em Apache-2.0 junto com o código. Eles substituem o ícone do executável só nesses apps; os demais continuam usando o ícone do próprio executável, que o Windows entrega via `IShellItemImageFactory`. Ícones quadrados sem canto transparente ganham máscara arredondada em tempo de execução.
 
+## Modo de ícone vidro e glifos próprios
+
+- Os dez glifos de `assets/glyphs/*.svg` (Explorer, terminal, bloco de notas, configurações, calculadora, paint, gerenciador de tarefas, lixeira, símbolo do Pomar e ícone genérico) são desenhos originais, construídos a partir de primitivas geométricas e licenciados em Apache-2.0. Nenhum foi copiado, traçado ou vetorizado a partir de ícones da Apple (SF Symbols), da Microsoft (Segoe Fluent Icons, ícones do Windows) ou de bibliotecas de terceiros. A proveniência de cada um e o gate de três camadas (construção registrada, revisão cruzada, comparação do dono) estão em `docs/glyphs.md`.
+- Logos de marcas de terceiros nunca entram no repositório. No modo `glass`, o glifo de um app de terceiros é uma silhueta calculada em tempo de execução, no PC do usuário, a partir do ícone do executável dele, sem redistribuição. É uma alteração local da imagem da marca; por isso o padrão continua sendo `original` e a documentação não promete fidelidade ao logo.
+- Fixtures de teste do algoritmo são geradas por código; nenhuma captura de ícone de terceiros é versionada.
+
 ## Rodada 2: APIs, dados e instalador
 
 - APIs públicas e documentadas: `SHAppBarMessage`, `SystemParametersInfo`, `ShowWindow` em janelas do shell (`Shell_TrayWnd`), `Shell_NotifyIconW`, `DwmSetWindowAttribute` (acrílico e cantos) e `IShellLinkW`. Ocultar a janela da barra de tarefas não é um recurso documentado para isso, é um recurso do sistema de janelas; por isso o estado é sempre restaurado e há `--restore-taskbar`.
