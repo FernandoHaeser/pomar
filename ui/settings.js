@@ -55,6 +55,7 @@
         { kind: "switch", key: "dock.magnify", label: "Magnification", words: "zoom hover" },
         { kind: "range", key: "dock.max_scale", label: "Magnification amount", words: "zoom intensity", min: 1.1, max: 2.2, step: 0.05, format: (v) => Math.round((v - 1) * 100) + "%" },
         { kind: "segmented", key: "dock.position", label: "Position on screen", words: "edge left right bottom", options: [["bottom", "Bottom"], ["left", "Left"], ["right", "Right"]] },
+        { kind: "segmented", key: "dock.icon_style", label: "Icon style", hint: "Glass shows a light glyph on a glass tile", words: "glyph tile glass original icons", options: [["original", "Original"], ["glass", "Glass"]] },
         { kind: "range", key: "dock.margin", label: "Distance from edge", min: 0, max: 60, step: 1, unit: "px" },
         { kind: "switch", key: "dock.auto_hide", label: "Automatically hide and show", hint: "Slides away until the pointer reaches the edge", words: "autohide" },
         { kind: "range", key: "dock.auto_hide_delay_ms", label: "Reveal delay", words: "autohide", min: 0, max: 1000, step: 10, unit: " ms" },

@@ -97,8 +97,7 @@ fn bilinear(data: &[f32], width: usize, height: usize, fx: f32, fy: f32) -> f32 
 
 fn blur(data: &[f32], size: usize, sigma: f32) -> Vec<f32> {
     let radius = ((sigma * 3.0) as i64).max(1);
-    let mut kernel: Vec<f32> =
-        (-radius..=radius).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
+    let mut kernel: Vec<f32> = (-radius..=radius).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
     let total: f32 = kernel.iter().sum();
     kernel.iter_mut().for_each(|k| *k /= total);
     let clamp = |v: i64| v.clamp(0, size as i64 - 1) as usize;
@@ -239,7 +238,8 @@ fn plate_colors_by_row(
         if ((last - first + 1) as f32) < width as f32 * 0.45 {
             continue;
         }
-        let candidates = (first + margin..first + margin + 3).chain((last.saturating_sub(margin + 2))..=(last.saturating_sub(margin)));
+        let candidates = (first + margin..first + margin + 3)
+            .chain((last.saturating_sub(margin + 2))..=(last.saturating_sub(margin)));
         let samples: Vec<[f32; 3]> = candidates
             .filter(|x| *x < SIZE && solid[y * SIZE + *x])
             .map(|x| [image.r[y * SIZE + x], image.g[y * SIZE + x], image.b[y * SIZE + x]])
@@ -394,11 +394,7 @@ fn extract(image: &Image) -> Result<Extracted, Rejection> {
     }
     let bounds = (x0, x1, y0, y1);
     let fill = solid.iter().filter(|s| **s).count() as f32 / ((x1 - x0) * (y1 - y0)) as f32;
-    if fill >= PLATE_FILL {
-        extract_plate(image, &solid, &spans, bounds)
-    } else {
-        Ok(extract_shape(image))
-    }
+    if fill >= PLATE_FILL { extract_plate(image, &solid, &spans, bounds) } else { Ok(extract_shape(image)) }
 }
 
 fn normalize(extracted: &Extracted) -> Result<Glyph, Rejection> {
@@ -627,8 +623,10 @@ mod tests {
 
     #[test]
     fn small_solid_block_on_a_plate_is_a_blob_and_is_refused() {
-        let image =
-            plate(|_, _| [30, 90, 200], |x, y| ((x - 63.5).abs() < 20.0 && (y - 63.5).abs() < 20.0).then_some([255, 255, 255]));
+        let image = plate(
+            |_, _| [30, 90, 200],
+            |x, y| ((x - 63.5).abs() < 20.0 && (y - 63.5).abs() < 20.0).then_some([255, 255, 255]),
+        );
         assert!(matches!(glyph(&image), Err(Rejection::Coverage(_))));
     }
 
@@ -670,25 +668,34 @@ mod tests {
             |_, _| [30, 90, 200],
             |x, y| {
                 let d = distance(x, y, 63.5, 63.5);
-                if d < 30.0 { Some([255, 255, 255]) } else if d < 40.0 { Some([150, 190, 255]) } else { None }
+                if d < 30.0 {
+                    Some([255, 255, 255])
+                } else if d < 40.0 {
+                    Some([150, 190, 255])
+                } else {
+                    None
+                }
             },
         );
         let result = glyph(&image).unwrap();
         let floor = (SHADE_FLOOR * 255.0).round() as u8;
         assert!(result.shade.iter().all(|v| *v >= floor));
-        assert!(result.shade.iter().any(|v| *v == 255));
+        assert!(result.shade.contains(&255));
         assert!(result.shade.iter().any(|v| *v < 255));
     }
 
     #[test]
     fn corners_choose_the_plate_or_the_shape_path() {
-        let squircle = plate(|_, _| [30, 90, 200], |x, y| (distance(x, y, 63.5, 63.5) < 22.0).then_some([255, 255, 255]));
-        let opaque_square = render(|x, y| {
-            if distance(x, y, 63.5, 63.5) < 22.0 { [255, 255, 255, 255] } else { [30, 90, 200, 255] }
-        });
-        let loose = render(|x, y| {
-            if (x - 63.5).abs() < 8.0 || (y - 63.5).abs() < 8.0 { [255, 255, 255, 255] } else { [0, 0, 0, 0] }
-        });
+        let squircle =
+            plate(|_, _| [30, 90, 200], |x, y| (distance(x, y, 63.5, 63.5) < 22.0).then_some([255, 255, 255]));
+        let opaque_square =
+            render(|x, y| if distance(x, y, 63.5, 63.5) < 22.0 { [255, 255, 255, 255] } else { [30, 90, 200, 255] });
+        let loose =
+            render(
+                |x, y| {
+                    if (x - 63.5).abs() < 8.0 || (y - 63.5).abs() < 8.0 { [255, 255, 255, 255] } else { [0, 0, 0, 0] }
+                },
+            );
         assert!(glyph(&squircle).is_ok());
         assert!(glyph(&opaque_square).is_ok());
         let cross = glyph(&loose).unwrap();

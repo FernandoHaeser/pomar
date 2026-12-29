@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub const ICON_STYLE_ORIGINAL: &str = "original";
+pub const ICON_STYLE_GLASS: &str = "glass";
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct DockSettings {
@@ -16,6 +19,7 @@ pub struct DockSettings {
     pub magnify: bool,
     pub show_indicators: bool,
     pub launch_animation: bool,
+    pub icon_style: String,
 }
 
 impl Default for DockSettings {
@@ -32,6 +36,7 @@ impl Default for DockSettings {
             magnify: true,
             show_indicators: true,
             launch_animation: true,
+            icon_style: ICON_STYLE_ORIGINAL.into(),
         }
     }
 }
@@ -46,7 +51,14 @@ impl DockSettings {
         if !["bottom", "left", "right"].contains(&self.position.as_str()) {
             self.position = "bottom".into();
         }
+        if ![ICON_STYLE_ORIGINAL, ICON_STYLE_GLASS].contains(&self.icon_style.as_str()) {
+            self.icon_style = ICON_STYLE_ORIGINAL.into();
+        }
         self
+    }
+
+    pub fn glass_icons(&self) -> bool {
+        self.icon_style == ICON_STYLE_GLASS
     }
 
     pub fn shelf_height(&self) -> u32 {
