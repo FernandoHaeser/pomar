@@ -1,0 +1,484 @@
+{
+  "format_version": 1,
+  "apps": [
+    {
+      "source_id": "com.apple.finder",
+      "windows_names": [
+        "File Explorer",
+        "Explorador de Arquivos",
+        "Explorador de Ficheiros"
+      ]
+    },
+    {
+      "source_id": "com.apple.Safari",
+      "windows_names": [
+        "Microsoft Edge"
+      ]
+    },
+    {
+      "source_id": "com.apple.Notes",
+      "windows_names": [
+        "Sticky Notes",
+        "Notas Autoadesivas",
+        "Notepad",
+        "Bloco de Notas"
+      ]
+    },
+    {
+      "source_id": "com.apple.calculator",
+      "windows_names": [
+        "Calculator",
+        "Calculadora"
+      ]
+    },
+    {
+      "source_id": "com.apple.Terminal",
+      "windows_names": [
+        "Terminal",
+        "Windows Terminal",
+        "Windows PowerShell",
+        "Command Prompt",
+        "Prompt de Comando"
+      ]
+    },
+    {
+      "source_id": "com.apple.systempreferences",
+      "windows_names": [
+        "Settings",
+        "Configurações",
+        "Configuracoes"
+      ]
+    },
+    {
+      "source_id": "com.apple.mail",
+      "windows_names": [
+        "Mail",
+        "Outlook",
+        "Outlook (new)",
+        "Email"
+      ]
+    },
+    {
+      "source_id": "com.apple.iCal",
+      "windows_names": [
+        "Calendar",
+        "Calendário",
+        "Outlook"
+      ]
+    },
+    {
+      "source_id": "com.apple.Photos",
+      "windows_names": [
+        "Photos",
+        "Fotos"
+      ]
+    },
+    {
+      "source_id": "com.apple.Music",
+      "windows_names": [
+        "Media Player",
+        "Reprodutor de Mídia",
+        "Windows Media Player"
+      ]
+    },
+    {
+      "source_id": "com.apple.Maps",
+      "windows_names": [
+        "Maps",
+        "Mapas"
+      ]
+    },
+    {
+      "source_id": "com.apple.MobileSMS",
+      "windows_names": [
+        "Phone Link",
+        "Vínculo com o Celular"
+      ]
+    },
+    {
+      "source_id": "com.apple.Preview",
+      "windows_names": [
+        "Photos",
+        "Fotos",
+        "Paint"
+      ]
+    },
+    {
+      "source_id": "com.apple.TextEdit",
+      "windows_names": [
+        "Notepad",
+        "Bloco de Notas",
+        "WordPad"
+      ]
+    },
+    {
+      "source_id": "com.apple.ActivityMonitor",
+      "windows_names": [
+        "Task Manager",
+        "Gerenciador de Tarefas"
+      ]
+    },
+    {
+      "source_id": "com.apple.AppStore",
+      "windows_names": [
+        "Microsoft Store",
+        "Loja Microsoft"
+      ]
+    },
+    {
+      "source_id": "com.apple.AddressBook",
+      "windows_names": [
+        "People",
+        "Pessoas"
+      ]
+    },
+    {
+      "source_id": "com.apple.reminders",
+      "windows_names": [
+        "Microsoft To Do",
+        "To Do"
+      ]
+    },
+    {
+      "source_id": "com.apple.clock",
+      "windows_names": [
+        "Clock",
+        "Relógio",
+        "Alarms & Clock",
+        "Alarmes e Relógio"
+      ]
+    },
+    {
+      "source_id": "com.apple.weather",
+      "windows_names": [
+        "Weather",
+        "Clima",
+        "MSN Weather"
+      ]
+    },
+    {
+      "source_id": "com.apple.VoiceMemos",
+      "windows_names": [
+        "Sound Recorder",
+        "Gravador de Voz",
+        "Voice Recorder"
+      ]
+    },
+    {
+      "source_id": "com.apple.Stickies",
+      "windows_names": [
+        "Sticky Notes",
+        "Notas Autoadesivas"
+      ]
+    },
+    {
+      "source_id": "com.apple.Podcasts",
+      "windows_names": [
+        "Podcasts"
+      ]
+    },
+    {
+      "source_id": "com.apple.TV",
+      "windows_names": [
+        "Movies & TV",
+        "Filmes e TV"
+      ]
+    },
+    {
+      "source_id": "com.apple.apps.launcher",
+      "windows_names": []
+    },
+    {
+      "source_id": "com.apple.launchpad.launcher",
+      "windows_names": []
+    },
+    {
+      "source_id": "com.apple.exposelauncher",
+      "windows_names": []
+    },
+    {
+      "source_id": "com.apple.siri.launcher",
+      "windows_names": []
+    },
+    {
+      "source_id": "com.apple.FaceTime",
+      "windows_names": []
+    },
+    {
+      "source_id": "com.google.Chrome",
+      "windows_names": [
+        "Google Chrome",
+        "Chrome"
+      ]
+    },
+    {
+      "source_id": "org.mozilla.firefox",
+      "windows_names": [
+        "Firefox",
+        "Mozilla Firefox"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.edgemac",
+      "windows_names": [
+        "Microsoft Edge"
+      ]
+    },
+    {
+      "source_id": "com.brave.Browser",
+      "windows_names": [
+        "Brave"
+      ]
+    },
+    {
+      "source_id": "com.operasoftware.Opera",
+      "windows_names": [
+        "Opera"
+      ]
+    },
+    {
+      "source_id": "company.thebrowser.Browser",
+      "windows_names": [
+        "Arc"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.VSCode",
+      "windows_names": [
+        "Visual Studio Code",
+        "VS Code",
+        "Code"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.Word",
+      "windows_names": [
+        "Word",
+        "Microsoft Word"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.Excel",
+      "windows_names": [
+        "Excel",
+        "Microsoft Excel"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.Powerpoint",
+      "windows_names": [
+        "PowerPoint",
+        "Microsoft PowerPoint"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.Outlook",
+      "windows_names": [
+        "Outlook",
+        "Outlook (new)"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.onenote.mac",
+      "windows_names": [
+        "OneNote",
+        "Microsoft OneNote"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.teams2",
+      "windows_names": [
+        "Microsoft Teams",
+        "Teams"
+      ]
+    },
+    {
+      "source_id": "com.microsoft.teams",
+      "windows_names": [
+        "Microsoft Teams",
+        "Teams"
+      ]
+    },
+    {
+      "source_id": "com.tinyspeck.slackmacgap",
+      "windows_names": [
+        "Slack"
+      ]
+    },
+    {
+      "source_id": "com.hnc.Discord",
+      "windows_names": [
+        "Discord"
+      ]
+    },
+    {
+      "source_id": "com.spotify.client",
+      "windows_names": [
+        "Spotify"
+      ]
+    },
+    {
+      "source_id": "net.whatsapp.WhatsApp",
+      "windows_names": [
+        "WhatsApp"
+      ]
+    },
+    {
+      "source_id": "ru.keepcoder.Telegram",
+      "windows_names": [
+        "Telegram",
+        "Telegram Desktop"
+      ]
+    },
+    {
+      "source_id": "org.whispersystems.signal-desktop",
+      "windows_names": [
+        "Signal"
+      ]
+    },
+    {
+      "source_id": "us.zoom.xos",
+      "windows_names": [
+        "Zoom Workplace",
+        "Zoom"
+      ]
+    },
+    {
+      "source_id": "md.obsidian",
+      "windows_names": [
+        "Obsidian"
+      ]
+    },
+    {
+      "source_id": "notion.id",
+      "windows_names": [
+        "Notion"
+      ]
+    },
+    {
+      "source_id": "com.postmanlabs.mac",
+      "windows_names": [
+        "Postman"
+      ]
+    },
+    {
+      "source_id": "com.obsproject.obs-studio",
+      "windows_names": [
+        "OBS Studio"
+      ]
+    },
+    {
+      "source_id": "org.videolan.vlc",
+      "windows_names": [
+        "VLC media player",
+        "VLC"
+      ]
+    },
+    {
+      "source_id": "com.docker.docker",
+      "windows_names": [
+        "Docker Desktop",
+        "Docker"
+      ]
+    },
+    {
+      "source_id": "com.valvesoftware.steam",
+      "windows_names": [
+        "Steam"
+      ]
+    },
+    {
+      "source_id": "com.1password.1password",
+      "windows_names": [
+        "1Password"
+      ]
+    },
+    {
+      "source_id": "com.figma.Desktop",
+      "windows_names": [
+        "Figma"
+      ]
+    },
+    {
+      "source_id": "org.blenderfoundation.blender",
+      "windows_names": [
+        "Blender"
+      ]
+    },
+    {
+      "source_id": "dev.warp.Warp-Stable",
+      "windows_names": [
+        "Warp"
+      ]
+    },
+    {
+      "source_id": "com.googlecode.iterm2",
+      "windows_names": [
+        "Windows Terminal",
+        "Terminal"
+      ]
+    },
+    {
+      "source_id": "com.jetbrains.intellij",
+      "windows_names": [
+        "IntelliJ IDEA",
+        "IntelliJ IDEA Community Edition",
+        "IntelliJ IDEA Ultimate"
+      ]
+    },
+    {
+      "source_id": "com.sublimetext.4",
+      "windows_names": [
+        "Sublime Text"
+      ]
+    },
+    {
+      "source_id": "com.todesktop.230313mzl4w4u92",
+      "windows_names": [
+        "Cursor"
+      ]
+    },
+    {
+      "source_id": "com.apple.dt.Xcode",
+      "windows_names": []
+    },
+    {
+      "source_id": "com.adobe.Photoshop",
+      "windows_names": [
+        "Adobe Photoshop",
+        "Photoshop"
+      ]
+    },
+    {
+      "source_id": "com.adobe.Illustrator",
+      "windows_names": [
+        "Adobe Illustrator",
+        "Illustrator"
+      ]
+    },
+    {
+      "source_id": "com.getdropbox.dropbox",
+      "windows_names": [
+        "Dropbox"
+      ]
+    },
+    {
+      "source_id": "com.github.GitHubClient",
+      "windows_names": [
+        "GitHub Desktop"
+      ]
+    },
+    {
+      "source_id": "com.anthropic.claudefordesktop",
+      "windows_names": [
+        "Claude"
+      ]
+    },
+    {
+      "source_id": "com.openai.chat",
+      "windows_names": [
+        "ChatGPT"
+      ]
+    }
+  ]
+}

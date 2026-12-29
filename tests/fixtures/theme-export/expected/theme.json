@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "name": "Fixture Dock",
+  "dock": {
+    "icon_size": 48,
+    "magnify": true,
+    "max_scale": 2,
+    "position": "left",
+    "auto_hide": true,
+    "auto_hide_delay_ms": 250,
+    "show_indicators": false
+  },
+  "apps": [
+    {
+      "label": "Finder",
+      "source_id": "com.apple.finder",
+      "order": 0
+    },
+    {
+      "label": "Safari",
+      "source_id": "com.apple.Safari",
+      "order": 1
+    },
+    {
+      "label": "Obsidian",
+      "source_id": "md.obsidian",
+      "order": 2
+    },
+    {
+      "label": "Terminal",
+      "source_id": "com.apple.Terminal",
+      "order": 3
+    }
+  ]
+}

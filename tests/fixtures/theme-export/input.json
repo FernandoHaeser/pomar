@@ -1,0 +1,48 @@
+{
+  "prefs": {
+    "tilesize": 48,
+    "largesize": 96,
+    "magnification": true,
+    "orientation": "left",
+    "autohide": true,
+    "autohide-delay": 0.25,
+    "show-process-indicators": false,
+    "wvous-br-corner": 14,
+    "persistent-others": [{ "tile-data": { "file-data": { "_CFURLString": "file:///Users/someone/Downloads/" } } }]
+  },
+  "persistentApps": [
+    {
+      "tile-type": "file-tile",
+      "tile-data": {
+        "bundle-identifier": "com.apple.Safari",
+        "file-label": "Safari",
+        "file-data": { "_CFURLString": "file:///Applications/Safari.app/", "_CFURLStringType": 15 }
+      }
+    },
+    {
+      "tile-type": "file-tile",
+      "tile-data": {
+        "bundle-identifier": "com.example.Notes Pro",
+        "file-label": "Bad Id",
+        "file-data": { "_CFURLString": "file:///Users/someone/Applications/Bad.app/" }
+      }
+    },
+    {
+      "tile-type": "file-tile",
+      "tile-data": {
+        "bundle-identifier": "md.obsidian",
+        "file-label": "Obs/idi\u202ean<>",
+        "file-data": { "_CFURLString": "file:///Applications/Obsidian.app/" }
+      }
+    },
+    { "tile-type": "spacer-tile", "tile-data": {} },
+    {
+      "tile-type": "file-tile",
+      "tile-data": { "bundle-identifier": "md.OBSIDIAN", "file-label": "Obsidian Again" }
+    },
+    {
+      "tile-type": "file-tile",
+      "tile-data": { "bundle-identifier": "com.apple.Terminal", "file-label": "Terminal" }
+    }
+  ]
+}

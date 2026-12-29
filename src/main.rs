@@ -37,6 +37,7 @@ mod settings_window;
 mod state;
 mod system;
 mod taskbar;
+mod theme_resolve;
 mod tray;
 mod ui;
 
@@ -1232,6 +1233,24 @@ fn main() {
     if cli_has("--taskbar-state") {
         println!("autohide={} tray_visible={}", taskbar::autohide_enabled(), taskbar::tray_visible());
         return;
+    }
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    match pomar_core::cli::flag_arg(&cli_args, "--resolve-theme") {
+        pomar_core::cli::FlagArg::Absent => {}
+        pomar_core::cli::FlagArg::MissingValue => {
+            eprintln!("usage: pomar --resolve-theme <folder>");
+            std::process::exit(2);
+        }
+        pomar_core::cli::FlagArg::Value(folder) => {
+            match theme_resolve::report(std::path::Path::new(&folder)) {
+                Ok(text) => println!("{text}"),
+                Err(message) => {
+                    eprintln!("{message}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
     }
     if cli_has("--probe") {
         println!("{}", system::probe(cli_flag_value("--do").as_deref()));
